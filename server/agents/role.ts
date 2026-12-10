@@ -12,6 +12,8 @@ export type RoleContext = {
   now: string;
   newId: () => string;
   materials: { meta: MaterialMeta; text: string }[];
+  /** Những gì đã học ở các buổi khác cùng môn (formatSubjectMemory); null nếu không có. */
+  subjectMemory?: string | null;
   /** Buổi học gốc khi session.reviewOf khác null. */
   source?: Session | null;
 };

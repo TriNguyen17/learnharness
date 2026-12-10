@@ -50,7 +50,7 @@ test("SessionStore.list returns summaries sorted by updatedAt desc", async () =>
 test("loadSettings returns DEFAULT_SETTINGS when missing; saveSettings persists vaultPath", async () => {
   const s = await loadSettings(dir);
   expect(s).toEqual(DEFAULT_SETTINGS);
-  expect(s.roles.planner).toEqual({ engine: "claude", model: "opus", effort: "xhigh" });
+  expect(s.roles.planner).toEqual({ engine: "claude", model: "opus", effort: "high" });
   expect(s.roles.profiler).toEqual({ engine: "claude", model: "sonnet", effort: "medium" });
   expect(s.roles.teacher.effort).toBe("high");
   expect(s.enabledMethods.length).toBe(14);

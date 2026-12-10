@@ -16,6 +16,8 @@ import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
+import { SubjectNotFound, SubjectStore } from "./store/subjects";
+import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
   constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
@@ -74,7 +76,11 @@ export class Orchestrator {
 
   // ---------- tạo buổi
 
-  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[] }): Promise<Session> {
+  private get subjects(): SubjectStore {
+    return new SubjectStore(this.d.dir);
+  }
+
+  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null }): Promise<Session> {
     const goal = i.goal.trim();
     if (!goal) throw new InputError("Hãy nhập điều bạn muốn học.");
     const mats = i.materials ?? [];
@@ -82,7 +88,10 @@ export class Orchestrator {
     const now = this.now();
     let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe" });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: i.goalType }]);
+    if (i.subjectId && !(await this.subjects.load()).subjects.some((x) => x.id === i.subjectId)) throw new SubjectNotFound();
     for (const m of mats) s = await this.attach(s, m);
+    // Gán môn trước khi chạy lượt đầu, để AI đo hiểu biết thấy được những gì đã học trong môn.
+    if (i.subjectId) await this.subjects.assign(s.id, i.subjectId);
     return this.start(s, "prober", "ask_or_done");
   }
 
@@ -266,6 +275,18 @@ export class Orchestrator {
     while (cur) cur = await this.turn(id, cur.role, cur.expect);
   }
 
+  /** Trí nhớ theo môn: các buổi khác cùng môn, bỏ buổi này và buổi gốc (buổi gốc đã có mục riêng). */
+  private async memoryFor(s: Session, all: Session[]): Promise<string | null> {
+    if (s.kind !== "learn") return null;
+    const subjects = this.subjects;
+    const [file, subjectOf] = await Promise.all([subjects.load(), subjects.resolver()]);
+    const id = subjectOf(s);
+    const sub = id ? file.subjects.find((x) => x.id === id) : undefined;
+    if (!sub) return null;
+    const peers = all.filter((x) => x.kind === "learn" && x.id !== s.id && x.id !== s.reviewOf && subjectOf(x) === id);
+    return formatSubjectMemory(sub, peers);
+  }
+
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
   private async turn(id: string, roleName: RoleName, expect: Expect): Promise<{ role: RoleName; expect: Expect } | null> {
     const controller = new AbortController();
@@ -279,6 +300,7 @@ export class Orchestrator {
         session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
         materials: await loadMaterialTexts(this.d.dir, s.id, s.materials),
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
+        subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);

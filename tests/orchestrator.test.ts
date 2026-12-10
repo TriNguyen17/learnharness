@@ -322,7 +322,7 @@ test("usage appended per engine call; exportSession called after each save; expo
   const s = (await t.sessions.load(s0.id))!;
   expect(s.turn.status).toBe("idle");
   expect(s.usage).toHaveLength(1);
-  expect(s.usage[0]).toMatchObject({ role: "prober", engine: "fake", input: 20, output: 10, model: "opus", effort: "high" });
+  expect(s.usage[0]).toMatchObject({ role: "prober", engine: "fake", input: 20, output: 10, model: "sonnet", effort: "medium" });
   expect(t.exported.sessions.length).toBeGreaterThanOrEqual(2);
   expect(t.published.length).toBe(t.exported.sessions.length);
   expect(t.published.at(-1)?.turn.status).toBe("idle");

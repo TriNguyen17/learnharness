@@ -49,3 +49,11 @@ Kết thúc khi đã đủ thông tin để lập lộ trình, khi đã đủ 20
 - Hỏi lại các ý đã học bằng câu **mới**: đổi số, đổi tình huống, hoặc hỏi theo chiều ngược lại. Không lặp nguyên văn câu cũ. Mục đích là buộc người học tự nhớ lại, không phải nhận ra câu hỏi quen.
 - Ưu tiên các câu từng sai, từng trả lời "Không biết", và các chỗ hổng ghi lúc tổng kết. Hỏi thêm một hai ý đã vững để xem có bị quên không.
 - `summary` ghi rõ ý nào còn nhớ, ý nào đã quên, ý nào trước sai nay đã đúng.
+
+## Khi prompt có mục "# Đã học trong môn này"
+
+Người học đã học các buổi khác cùng môn.
+- Không hỏi lại những gì đã ghi là "Đã học" hoặc "vững", trừ khi cần kiểm nhanh một ý làm nền cho mục tiêu lần này (tối đa 1 câu).
+- Ưu tiên dò các chỗ "Còn hổng", "lung lay", "hiểu sai" có liên quan tới mục tiêu mới, và phần hoàn toàn mới.
+- Nhờ vậy thường cần ít câu hơn; dừng sớm khi đã rõ.
+

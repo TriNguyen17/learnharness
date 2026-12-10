@@ -5,8 +5,9 @@ import { readJson, writeJsonAtomic } from "./files";
 export const DEFAULT_SETTINGS: Settings = {
   roles: {
     profiler: { engine: "claude", model: "sonnet", effort: "medium" },
-    prober: { engine: "claude", model: "opus", effort: "high" },
-    planner: { engine: "claude", model: "opus", effort: "xhigh" },
+    // Đo hiểu biết chạy nhiều lượt ngắn: sonnet là đủ. Lập lộ trình chỉ 1–2 lượt mỗi buổi: opus/high, không cần xhigh.
+    prober: { engine: "claude", model: "sonnet", effort: "medium" },
+    planner: { engine: "claude", model: "opus", effort: "high" },
     teacher: { engine: "claude", model: "opus", effort: "high" },
   },
   enabledMethods: [...METHOD_IDS],

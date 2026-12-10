@@ -25,6 +25,7 @@ export const planner: Role<PlanTurn> = {
       probeSection(s),
       formatAssessment(s.assessment),
       ctx.source ? formatSourceSession(ctx.source) : "",
+      ctx.subjectMemory ?? "",
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.probeSummary ?? ""}`, 24_000)),
       revising ? `# Lộ trình trước\n${s.plan!.nodes.map((n) => `- ${n.id}: ${n.title} (cần: ${n.dependsOn.join(", ") || "không"})`).join("\n")}` : "",

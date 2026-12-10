@@ -129,13 +129,9 @@ export function createApp(d: AppDeps): Hono {
     const subjectOf = await subjects.resolver();
     return c.json((await store.list()).map((s) => ({ ...s, subjectId: subjectOf(s) })));
   });
-  /** Tạo buổi rồi gán môn; môn không tồn tại thì báo lỗi trước khi tạo buổi. */
+  /** Tạo buổi trong môn đã chọn (orchestrator gán môn trước lượt AI đầu tiên). */
   const createIn = async (info: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
-    const { subjectId, ...rest } = info;
-    if (subjectId && !(await subjects.load()).subjects.some((x) => x.id === subjectId)) throw new SubjectNotFound();
-    const s = await d.orch.createLearnSession({ ...rest, materials });
-    if (subjectId) await subjects.assign(s.id, subjectId);
-    return s;
+    return d.orch.createLearnSession({ ...info, materials });
   };
   app.post("/api/sessions", async (c) => {
     if (tooBig(c, MAX_MATERIALS_PER_SESSION * MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("Tổng dung lượng file quá lớn.");

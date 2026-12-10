@@ -427,3 +427,9 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - **Thanh bên:** mục "Môn học" liệt kê các môn học gần nhất kèm tiến độ thay cho "Gần đây". **Trang buổi học:** đầu trang có ô chọn môn để chuyển buổi sang môn khác.
 
 **Không làm lần này:** môn lồng nhau, ghi môn vào note Obsidian, AI tự xếp môn.
+
+### Trí nhớ theo môn và mặc định tiết kiệm
+
+- Mỗi lượt AI là một lần gọi mới; app không gửi lại lịch sử chat mà dựng prompt từ dữ liệu buổi học (bước cũ chỉ còn tóm tắt). Giữa các buổi, AI chỉ biết hồ sơ học và (với buổi ôn) buổi gốc.
+- **Trí nhớ theo môn:** khi buổi học thuộc một môn, vai Đo hiểu biết và Lập lộ trình nhận mục "# Đã học trong môn này": các buổi khác cùng môn, mới nhất trước, mỗi buổi gồm bước đã học, mức hiểu theo kết quả kiểm tra, chỗ còn hổng, bước tiếp. Dựng từ dữ liệu đã lưu, không gọi AI thêm, tối đa 1500 ký tự. Không gửi cho vai Giảng dạy để giữ prompt ngắn. Môn được gán trước lượt AI đầu tiên.
+- **Mặc định model:** Phỏng vấn hồ sơ sonnet/medium, Đo hiểu biết sonnet/medium, Lập lộ trình opus/high, Giảng dạy opus/high.

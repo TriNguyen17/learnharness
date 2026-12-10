@@ -96,7 +96,7 @@ test("GET /api/sessions/:id/events sends an initial 'session' event", async () =
 test("GET/PUT /api/settings round-trip; PUT rejects an unknown method id", async () => {
   const t = await setup();
   const s = await (await t.app.request("/api/settings")).json();
-  expect(s.roles.planner.effort).toBe("xhigh");
+  expect(s.roles.planner.effort).toBe("high");
   const next = { ...s, vaultPath: "/tmp/vault", enabledMethods: ["feynman"] };
   expect((await t.json("PUT", "/api/settings", next)).status).toBe(200);
   expect((await (await t.app.request("/api/settings")).json()).vaultPath).toBe("/tmp/vault");
