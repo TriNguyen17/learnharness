@@ -78,7 +78,7 @@ export type OrchestratorDeps = {
   hub: SessionHub;
   exporter: Exporter | null;
   /** Kiểm link nguồn tìm được; mặc định checkLinks (chặn địa chỉ nội bộ). Test thay để kiểm với server cục bộ. */
-  checkLinks?: (urls: string[]) => Promise<Source["link"][]>;
+  checkLinks?: (urls: string[], signal?: AbortSignal) => Promise<Source["link"][]>;
   /** Xáo thứ tự phương án trắc nghiệm do AI viết (bật khi chạy thật; test để tắt cho dễ đoán). */
   shuffleChoices?: boolean;
   /** Truyền vào để dùng chung một hàng đợi ghi đồ thị với phần đồng bộ Obsidian. */

@@ -1,6 +1,8 @@
 // Vai researcher: tìm nguồn đáng đọc trên web (chỉ khi người học bấm nút), rồi server tự kiểm lại từng link.
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
 import { z } from "zod";
 import type { ModelRef, Settings, Source, UsageEntry } from "../shared/schemas";
 import { buildSystemPrompt } from "./agents/prompts";
@@ -14,54 +16,111 @@ const Found = z.strictObject({
   })),
 });
 
-/** Địa chỉ trong máy hoặc trong mạng nội bộ: loopback, mạng riêng, link-local, CGNAT, multicast, IPv6 ULA… */
+/** Một địa chỉ IPv6 (Node đã xác nhận là IPv6) thành 8 nhóm 16 bit; nhận cả dạng có IPv4 ở cuối (::ffff:127.0.0.1). */
+function ipv6Groups(ip: string): number[] | null {
+  const halves = ip.toLowerCase().replace(/%.*$/, "").split("::");
+  if (halves.length > 2) return null;
+  const groups = (part: string): number[] | null => {
+    if (!part) return [];
+    const out: number[] = [];
+    for (const seg of part.split(":")) {
+      if (seg.includes(".")) {
+        if (isIP(seg) !== 4) return null;
+        const [a, b, c, d] = seg.split(".").map(Number);
+        out.push((a << 8) | b, (c << 8) | d);
+      } else if (/^[0-9a-f]{1,4}$/.test(seg)) {
+        out.push(parseInt(seg, 16));
+      } else {
+        return null;
+      }
+    }
+    return out;
+  };
+  const head = groups(halves[0]);
+  const tail = halves.length === 2 ? groups(halves[1]) : [];
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const fill = 8 - head.length - tail.length;
+  return fill >= 1 ? [...head, ...Array<number>(fill).fill(0), ...tail] : null;
+}
+
+/**
+ * Địa chỉ không được gọi tới khi kiểm link. IPv4: loopback, mạng riêng, link-local, CGNAT, 0/8, multicast và dải dành riêng.
+ * IPv6 chỉ cho dải unicast toàn cầu 2000::/3, trừ 2001:db8::/32 (tài liệu) và 2002::/16 (6to4, nhúng một IPv4 bất kỳ):
+ * mọi dải khác (::1, ::ffff:IPv4 ở mọi cách viết, NAT64, ULA, link-local, site-local…) đều chặn. Không phải IP thì cũng chặn.
+ */
 export function isPrivateAddress(ip: string): boolean {
-  const v4 = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip;
-  if (isIP(v4) === 4) {
-    const [a, b] = v4.split(".").map(Number);
+  const h = ip.replace(/^\[|\]$/g, "");
+  const version = isIP(h);
+  if (version === 4) {
+    const [a, b] = h.split(".").map(Number);
     return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
       || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
-  const x = ip.toLowerCase();
-  return x === "::" || x === "::1" || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith("ff");
+  if (version !== 6) return true;
+  const g = ipv6Groups(h);
+  if (!g || (g[0] & 0xe000) !== 0x2000) return true;
+  return (g[0] === 0x2001 && g[1] === 0x0db8) || g[0] === 0x2002;
 }
 
-/** Host có ra Internet không. Tên miền thì tra DNS: tên trỏ về địa chỉ nội bộ cũng bị chặn. */
-async function isPublicHost(hostname: string): Promise<boolean> {
-  const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-  if (isIP(h)) return !isPrivateAddress(h);
-  try {
-    const all = await lookup(h, { all: true });
-    return all.length > 0 && all.every((a) => !isPrivateAddress(a.address));
-  } catch {
-    return false;
-  }
+/**
+ * dns.lookup có chặn: kiểm địa chỉ ngay lúc mở kết nối, nên tên miền đổi IP giữa hai lần phân giải (DNS rebinding) cũng
+ * không lọt. Một địa chỉ bị chặn là chặn cả tên miền.
+ */
+function guardedLookup(allow: (address: string) => boolean): LookupFunction {
+  return (hostname, options, callback) => {
+    const done = callback as (err: Error | null, address?: string | LookupAddress[], family?: number) => void;
+    dnsLookup(hostname, { ...options, all: true }, (err, list) => {
+      if (err) return done(err);
+      if (!list.length || list.some((a) => !allow(a.address))) {
+        return done(Object.assign(new Error(`Không kiểm link trỏ vào máy này hay mạng nội bộ (${hostname}).`), { code: "EBLOCKED" }));
+      }
+      if (options.all) done(null, list);
+      else done(null, list[0].address, list[0].family);
+    });
+  };
+}
+
+/** Gửi GET, chỉ đọc mã trạng thái và Location rồi đóng kết nối (không tải nội dung, không tự theo redirect). */
+function probe(u: URL, lookup: LookupFunction, signal: AbortSignal): Promise<{ status: number; location: string | null }> {
+  return new Promise((resolve, reject) => {
+    const send = u.protocol === "https:" ? httpsRequest : httpRequest;
+    const req = send(u, { method: "GET", agent: false, lookup, signal, headers: { "user-agent": "Mozilla/5.0 (LearnHarness link check)" } }, (res) => {
+      resolve({ status: res.statusCode ?? 0, location: typeof res.headers.location === "string" ? res.headers.location : null });
+      res.destroy();
+    });
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 const MAX_REDIRECTS = 5;
 
 /**
  * Kiểm link: 2xx là ok, 404/410 là chết, còn lại (403, hết giờ, lỗi mạng) là chưa rõ.
- * URL do model viết sau khi đọc trang web lạ, nên có thể bị cài: không gọi vào máy này hay mạng nội bộ (kể cả qua
- * redirect, tự theo từng bước để kiểm từng địa chỉ); link như vậy là chưa rõ. allowPrivate chỉ dùng cho test.
+ * URL do model viết sau khi đọc trang web lạ, nên có thể bị cài: không gọi vào máy này hay mạng nội bộ. Địa chỉ IP viết
+ * thẳng được kiểm trước khi gửi, tên miền được kiểm lúc mở kết nối, redirect được theo từng bước và kiểm lại từng bước;
+ * link như vậy là chưa rõ. `allow` chỉ đổi trong test (kiểm với server cục bộ). Hủy `signal` thì thôi chờ.
  */
-export async function checkLinks(urls: string[], timeoutMs = 10_000, opts: { allowPrivate?: boolean } = {}): Promise<Source["link"][]> {
+export async function checkLinks(
+  urls: string[], timeoutMs = 10_000, opts: { signal?: AbortSignal; allow?: (address: string) => boolean } = {},
+): Promise<Source["link"][]> {
+  const allow = opts.allow ?? ((a: string) => !isPrivateAddress(a));
+  const lookup = guardedLookup(allow);
   return Promise.all(urls.map(async (start) => {
     try {
-      const signal = AbortSignal.timeout(timeoutMs);
+      const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
       let u = new URL(start);
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         if (u.protocol !== "http:" && u.protocol !== "https:") return "unknown";
-        if (!opts.allowPrivate && !(await isPublicHost(u.hostname))) return "unknown";
-        const r = await fetch(u, { redirect: "manual", signal, headers: { "user-agent": "Mozilla/5.0 (LearnHarness link check)" } });
-        void r.body?.cancel();
-        const to = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
-        if (to) {
-          u = new URL(to, u);
+        const host = u.hostname.replace(/^\[|\]$/g, "");
+        if (isIP(host) && !allow(host)) return "unknown";
+        const r = await probe(u, lookup, signal);
+        if (r.status >= 300 && r.status < 400 && r.location) {
+          u = new URL(r.location, u);
           continue;
         }
-        return r.ok ? "ok" : r.status === 404 || r.status === 410 ? "dead" : "unknown";
+        return r.status >= 200 && r.status < 300 ? "ok" : r.status === 404 || r.status === 410 ? "dead" : "unknown";
       }
       return "unknown";
     } catch {
@@ -72,7 +131,7 @@ export async function checkLinks(urls: string[], timeoutMs = 10_000, opts: { all
 
 export async function research(
   topic: { goal: string; context: string; steps: string[]; subject: string | null },
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal; checkLinks?: (urls: string[]) => Promise<Source["link"][]> },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal; checkLinks?: (urls: string[], signal?: AbortSignal) => Promise<Source["link"][]> },
 ): Promise<{ sources: Source[]; usage: UsageEntry }> {
   const ref = d.settings.roles.researcher;
   const engine = d.engineFor(ref);
@@ -93,7 +152,8 @@ export async function research(
     return errs;
   });
   const found = res.output.sources.slice(0, 10);
-  const links = await (d.checkLinks ?? checkLinks)(found.map((s) => s.url));
+  const urls = found.map((s) => s.url);
+  const links = await (d.checkLinks ? d.checkLinks(urls, d.signal) : checkLinks(urls, undefined, { signal: d.signal }));
   const at = new Date().toISOString();
   const sources: Source[] = found.map((s, i) => ({ ...s, link: links[i], checkedAt: at })).sort((a, b) => a.priority - b.priority || (a.link === "ok" ? -1 : 1));
   const usage: UsageEntry = { at, role: "researcher", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };

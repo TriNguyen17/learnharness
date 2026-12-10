@@ -610,6 +610,9 @@ Mỗi mục được kiểm lại với code trước khi sửa, và có test k�
   - Server dừng các lượt AI trước, rồi mới xả hàng đợi Obsidian, vì lượt bị dừng còn xếp ghi note. Tối đa 2,5 giây.
   - Electron gửi lệnh tắt rồi chờ server thoát hẳn (`stopServer` hỏi `/api/health`, tối đa 4 giây) mới thoát. Lý do: Electron thoát thì Windows dừng luôn `wsl.exe` con.
 - **Bảo mật:** `checkLinks` không gọi vào máy này hay mạng nội bộ (loopback, mạng riêng, link-local, CGNAT, ULA, tên miền trỏ về các địa chỉ đó). Redirect được theo từng bước, kiểm từng địa chỉ. Lý do: URL do model viết sau khi đọc trang lạ, có thể bị cài vào.
+  - Tên miền được kiểm ngay lúc mở kết nối (`lookup` riêng cho `http.request`), không tra DNS trước rồi `fetch` sau. Lý do: tên miền có thể đổi IP giữa hai lần phân giải (DNS rebinding).
+  - IPv6 được tách đủ 8 nhóm rồi mới xét: chỉ cho dải unicast toàn cầu `2000::/3`, trừ `2001:db8::/32` và `2002::/16` (6to4). Lý do: IPv4 nhúng trong IPv6 có nhiều cách viết (`::ffff:7f00:1`, NAT64…), lọc theo tiền tố chuỗi bị lọt.
+  - Người học hủy lượt tìm nguồn thì việc kiểm link cũng dừng, không chờ hết 10 giây.
 - **Giao diện:**
   - Bản nháp có hàm `clear` xóa thẳng khỏi `sessionStorage`. Lý do: SSE báo "đang chạy" thường tới trước khi request trả về, nên ô nhập đã bị gỡ và `setState` không còn tác dụng. Trước đây bài luyện vừa nộp hiện lại trong ô nhập.
   - Phím tắt ở trang Ôn thẻ bỏ qua phím gõ trong ô nhập (kể cả ô tìm nhanh), phím có Ctrl/Alt/Meta và lúc có hộp thoại mở.

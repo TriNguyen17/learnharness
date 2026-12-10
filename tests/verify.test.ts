@@ -25,21 +25,78 @@ beforeAll(async () => { await new Promise<void>((r) => srv.listen(0, "127.0.0.1"
 afterAll(() => srv.close());
 
 test("checkLinks follows redirects: 2xx ok, 404 dead, 403/unreachable unknown", async () => {
-  const r = await checkLinks([`${base}/ok`, `${base}/moved`, `${base}/gone`, `${base}/blocked`, "http://127.0.0.1:1/x"], 3000, { allowPrivate: true });
+  const r = await checkLinks([`${base}/ok`, `${base}/moved`, `${base}/gone`, `${base}/blocked`, "http://127.0.0.1:1/x"], 3000, { allow: () => true });
   expect(r).toEqual(["ok", "ok", "dead", "unknown", "unknown"]);
 });
 
-test("checkLinks never calls this machine or the local network (each redirect hop goes through the same check)", async () => {
-  let hits = 0;
-  const local = createServer((_, res) => { hits++; res.writeHead(200); res.end("ok"); });
-  await new Promise<void>((r) => local.listen(0, "127.0.0.1", r));
-  const port = (local.address() as AddressInfo).port;
-  const r = await checkLinks([`http://127.0.0.1:${port}/`, `http://localhost:${port}/`, `http://[::1]:${port}/`, "http://192.168.1.1/", "file:///etc/passwd"], 3000);
+/** Server cục bộ đếm số request; `to` (nếu có) là chỗ nó redirect tới. */
+async function counter(to?: (port: number) => string) {
+  const s = { hits: 0, port: 0, close: () => {} };
+  const srv = createServer((req, res) => {
+    s.hits++;
+    if (to && req.url === "/start") res.writeHead(302, { location: to(s.port) });
+    else res.writeHead(200);
+    res.end();
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  s.port = (srv.address() as AddressInfo).port;
+  s.close = () => srv.close();
+  return s;
+}
+
+test("checkLinks never calls this machine or the local network, however the address is written", async () => {
+  const local = await counter();
+  const p = local.port;
+  const r = await checkLinks([
+    `http://127.0.0.1:${p}/`, `http://localhost:${p}/`, `http://[::1]:${p}/`, `http://[::ffff:127.0.0.1]:${p}/`, `http://[::ffff:7f00:1]:${p}/`,
+    `http://0x7f000001:${p}/`, `http://2130706433:${p}/`, `http://127.1:${p}/`, "http://192.168.1.1/", "file:///etc/passwd",
+  ], 3000);
   local.close();
-  expect(r).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown"]);
-  expect(hits).toBe(0);
-  for (const ip of ["10.1.2.3", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::ffff:127.0.0.1", "fd00::1", "fe80::1"]) expect(isPrivateAddress(ip)).toBe(true);
-  for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) expect(isPrivateAddress(ip)).toBe(false);
+  expect(r.every((x) => x === "unknown")).toBe(true);
+  expect(local.hits).toBe(0);
+});
+
+test("checkLinks checks every redirect hop again: a redirect to this machine is not followed", async () => {
+  // Chỉ cho đúng 127.0.0.1 (đóng vai trang công khai); trang đó redirect sang cùng máy viết kiểu IPv6.
+  const seen: string[] = [];
+  const allow = (a: string) => { seen.push(a); return a === "127.0.0.1"; };
+  const site = await counter((port) => `http://[::ffff:127.0.0.1]:${port}/after`);
+  const r = await checkLinks([`http://127.0.0.1:${site.port}/start`], 3000, { allow });
+  site.close();
+  expect(r).toEqual(["unknown"]);
+  expect(site.hits).toBe(1);
+  expect(seen).toEqual(["127.0.0.1", "::ffff:7f00:1"]);
+});
+
+test("checkLinks checks host names when connecting, and stops when the request is cancelled", async () => {
+  const local = await counter();
+  // localhost được phân giải lúc mở kết nối rồi mới bị chặn: không có request nào tới server.
+  const seen: string[] = [];
+  expect(await checkLinks([`http://localhost:${local.port}/`], 3000, { allow: (a) => { seen.push(a); return false; } })).toEqual(["unknown"]);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.every((a) => a === "127.0.0.1" || a === "::1")).toBe(true);
+  expect(local.hits).toBe(0);
+  // Hủy: không chờ hết 10 giây của link treo.
+  const hang = createServer(() => {});
+  await new Promise<void>((r) => hang.listen(0, "127.0.0.1", r));
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const pending = checkLinks([`http://127.0.0.1:${(hang.address() as AddressInfo).port}/`], 10_000, { allow: () => true, signal: ac.signal });
+  setTimeout(() => ac.abort(), 50);
+  expect(await pending).toEqual(["unknown"]);
+  expect(Date.now() - t0).toBeLessThan(2000);
+  hang.closeAllConnections();
+  hang.close();
+  local.close();
+});
+
+test("isPrivateAddress: only public unicast passes; IPv4 written inside IPv6 in any form is blocked", () => {
+  for (const ip of [
+    "10.1.2.3", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "127.0.0.1", "192.168.1.1", "224.0.0.1", "255.255.255.255",
+    "::", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:c0a8:101", "::7f00:1", "::ffff:0:7f00:1", "64:ff9b::7f00:1",
+    "fd00::1", "fe80::1", "fe80::1%eth0", "fec0::1", "ff02::1", "100::1", "2002:7f00:1::", "2001:db8::1", "[::1]", "không-phải-ip", "",
+  ]) expect(isPrivateAddress(ip), ip).toBe(true);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2a00:1450:4001::200e", "[2606:4700::1111]"]) expect(isPrivateAddress(ip), ip).toBe(false);
 });
 
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
@@ -62,7 +119,7 @@ async function setup(review: (req: EngineRequest) => unknown, on = true) {
   const hub = new SessionHub();
   const orch = new Orchestrator({
     dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null,
-    checkLinks: (urls) => checkLinks(urls, 3000, { allowPrivate: true }),
+    checkLinks: (urls, signal) => checkLinks(urls, 3000, { allow: () => true, signal }),
   });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   return { dir, engine, sessions, orch, app };
