@@ -144,10 +144,12 @@ export function renderClaimNote(c: Claim, g: GraphData, sessions: Map<string, { 
   const byId = new Map(g.claims.map((x) => [x.id, x]));
   const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
   const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
-  const srcs = [...new Set(c.sources.map((s) => s.sessionId))].map((id) => {
+  const srcs = [...new Set(c.sources.map((s) => s.sessionId).filter((x): x is string => !!x))].map((id) => {
     const s = sessions.get(id);
     return s ? link(noteFileName(s.title, s.createdAt, id)) : null;
   }).filter(Boolean);
+  // Ghi chú của chính người học trong vault: link tới note gốc (bỏ đuôi .md).
+  for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
   const m = mastery(c);
   const body = [
     frontmatter({ lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]" }),

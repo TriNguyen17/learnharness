@@ -96,6 +96,16 @@ export const api = {
   startRoadmapItem: (id: string, item: string) => call<Session>("POST", `/subjects/${id}/roadmap/${item}/start`),
   research: (id: string) => call<Session>("POST", `/sessions/${id}/research`),
   researchSubject: (id: string) => call<Subject>("POST", `/subjects/${id}/research`),
+  vaultNotes: () => call<{ vault: string | null; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", "/notes/vault"),
+  importNotes: (i: { paths?: string[]; files?: File[]; subjectId: string | null }) => {
+    if (i.files?.length) {
+      const f = new FormData();
+      for (const file of i.files) f.append("files", file);
+      if (i.subjectId) f.append("subjectId", i.subjectId);
+      return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", f);
+    }
+    return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", { paths: i.paths ?? [], subjectId: i.subjectId });
+  },
   graph: () => call<GraphData>("GET", "/graph"),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

@@ -53,6 +53,10 @@ export function demoResponder(req: EngineRequest): unknown {
     case "carder":
       return { ok: false, issues: ["(Demo) Mặt trước nên hỏi \"vì sao\" thay vì hỏi định nghĩa."], front: "Vì sao độ dốc tại một điểm phải lấy giới hạn?", back: "Vì một điểm không cho được tỉ số thay đổi; phải xét hai điểm sát dần." };
     case "extractor":
+      if (req.expect === "notes") {
+        const labels = [...req.prompt.matchAll(/^## \[(n\d+)\] (.+)$/gm)];
+        return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], edges: [] };
+      }
       return {
         claims: [
           { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x.", kind: "concept", nodeId: "n1" },

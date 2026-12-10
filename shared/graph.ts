@@ -2,7 +2,8 @@
 import { fold } from "./subjects";
 
 export type ClaimKind = "concept" | "fact" | "procedure";
-export type ClaimSource = { sessionId: string; nodeId: string | null; eventId: string | null };
+/** Mệnh đề đến từ một buổi học (sessionId) hoặc từ một ghi chú người học nhập vào (note: đường dẫn trong vault hoặc tên file). */
+export type ClaimSource = { sessionId: string | null; nodeId: string | null; eventId: string | null; note?: string | null };
 export type Claim = {
   id: string;
   text: string;
@@ -15,7 +16,8 @@ export type Claim = {
   updatedAt: string;
 };
 export type Edge = { from: string; to: string };
-export type GraphData = { version: 1; claims: Claim[]; edges: Edge[] };
+/** notes: ghi chú đã nhập (đường dẫn → thời điểm sửa lúc nhập) để biết note nào mới hoặc đã đổi. */
+export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string> };
 
 /** Độ sâu suy luận: chuỗi tiền đề dài nhất dẫn tới mỗi mệnh đề (0 nếu không có tiền đề). */
 export function depths(ids: string[], edges: Edge[]): Map<string, number> {

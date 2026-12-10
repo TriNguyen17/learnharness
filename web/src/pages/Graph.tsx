@@ -1,5 +1,7 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from "d3-force";
-import { ArrowRight, BookOpen, Dumbbell, Layers3, Network, Search, X } from "lucide-react";
+import { ArrowRight, BookOpen, Dumbbell, Layers3, Network, NotebookPen, Search, X } from "lucide-react";
+import { ImportNotes } from "../components/ImportNotes";
+import { useDropTarget } from "../drop";
 import { CardEditor } from "../components/CardEditor";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../../../shared/graph";
@@ -45,8 +47,8 @@ function layout(claims: Claim[], edges: GraphData["edges"], mode: Mode): Map<str
   return new Map(nodes.map((n) => [n.id, { x: (n.x ?? 0) - cx, y: (n.y ?? 0) - cy }]));
 }
 
-function Detail({ c, g, onPick, sessions, colorOf, subjectName }: {
-  c: Claim; g: GraphData; onPick: (id: string) => void;
+function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: {
+  c: Claim; g: GraphData; onPick: (id: string) => void; vault: string | null;
   sessions: Map<string, string>; colorOf: (c: Claim) => string; subjectName: (id: string | null) => string | null;
 }) {
   const byId = new Map(g.claims.map((x) => [x.id, x]));
@@ -87,13 +89,21 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName }: {
       <List title="Tiền đề (cần hiểu trước)" items={pre} />
       <List title="Dẫn tới" items={post} />
       <div>
-        <p className="mb-1.5 text-xs text-faint">Học ở buổi</p>
+        <p className="mb-1.5 text-xs text-faint">Nguồn</p>
         <ul className="flex flex-col gap-1">
-          {c.sources.map((s, i) => (
+          {c.sources.map((s, i) => s.note ? (
+            <li key={`note-${s.note}-${i}`}>
+              <a href={vault ? `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(s.note)}` : undefined} className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-text hover:bg-raised">
+                <NotebookPen className="size-3.5 shrink-0 text-faint" />
+                <span className="min-w-0 flex-1 truncate">Ghi chú: {s.note}</span>
+                {vault && <span className="flex items-center gap-1 text-xs text-muted group-hover:text-star">Mở trong Obsidian<ArrowRight className="size-3" /></span>}
+              </a>
+            </li>
+          ) : s.sessionId && (
             <li key={`${s.sessionId}-${i}`}>
               <a href={`#/s/${s.sessionId}${s.eventId ? `?e=${s.eventId}` : ""}`} className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-text hover:bg-raised">
                 <BookOpen className="size-3.5 shrink-0 text-faint" />
-                <span className="min-w-0 flex-1 truncate">{sessions.get(s.sessionId) ?? "Buổi học đã xóa"}</span>
+                <span className="min-w-0 flex-1 truncate">{sessions.get(s.sessionId!) ?? "Buổi học đã xóa"}</span>
                 <span className="flex items-center gap-1 text-xs text-muted group-hover:text-star">{s.eventId ? "Mở đoạn đã học" : "Mở buổi"}<ArrowRight className="size-3" /></span>
               </a>
             </li>
@@ -117,7 +127,13 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
 
-  useEffect(() => { api.graph().then(setG).catch((e) => setError((e as Error).message)); }, []);
+  const loadGraph = () => api.graph().then(setG).catch((e) => setError((e as Error).message));
+  useEffect(() => { void loadGraph(); }, []);
+  // Tên vault Obsidian (thư mục cuối của đường dẫn) để mở note gốc bằng obsidian://.
+  const [vaultName, setVaultName] = useState<string | null>(null);
+  useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
+  const [importing, setImporting] = useState<File[] | null>(null);
+  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", onFiles: (fs) => setImporting(fs.filter((f) => /\.(md|markdown|txt)$/i.test(f.name))) });
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -191,6 +207,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
           {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           <option value="_none">Chưa xếp môn</option>
         </Select>
+        <Button onClick={() => setImporting([])}><NotebookPen />Nhập ghi chú</Button>
         <div role="radiogroup" aria-label="Cách sắp xếp" className="flex gap-0.5 rounded-md border border-line-strong p-0.5">
           {([["free", "Tự do"], ["depth", "Theo độ sâu suy luận"]] as const).map(([id, label]) => (
             <button key={id} type="button" role="radio" aria-checked={mode === id} onClick={() => setMode(id)}
@@ -199,6 +216,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
         </div>
       </header>
       <ErrorNote message={error} />
+      <ImportNotes open={importing !== null} files={importing ?? []} subjects={subjects} onClose={() => setImporting(null)} onDone={() => { void loadGraph(); }} />
       <div className="flex min-h-0 flex-1">
         <div ref={box} className="relative min-w-0 flex-1 overflow-hidden bg-[#060709]">
           {g && claims.length === 0 ? (
@@ -262,7 +280,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
             <div className="mb-3 flex justify-end">
               <button type="button" aria-label="Đóng" onClick={() => pick(null)} className="cursor-pointer rounded p-1 text-muted hover:bg-raised hover:text-text"><X className="size-4" /></button>
             </div>
-            <Detail c={selected} g={g} onPick={pick} sessions={sessionTitles} colorOf={colorOf} subjectName={(id) => (id ? subjectById.get(id)?.name ?? null : null)} />
+            <Detail c={selected} g={g} onPick={pick} sessions={sessionTitles} vault={vaultName} colorOf={colorOf} subjectName={(id) => (id ? subjectById.get(id)?.name ?? null : null)} />
           </aside>
         )}
       </div>

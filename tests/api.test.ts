@@ -253,7 +253,7 @@ test("subject library: add and remove files; a new session in that subject sees 
 
 test("GET /api/graph returns claims and edges; POST /api/sessions/:id/graph refuses unfinished sessions", async () => {
   const t = await setup();
-  expect(await (await t.json("GET", "/api/graph")).json()).toEqual({ version: 1, claims: [], edges: [] });
+  expect(await (await t.json("GET", "/api/graph")).json()).toEqual({ version: 1, claims: [], edges: [], notes: {} });
   const s = await (await t.json("POST", "/api/sessions", goal)).json();
   await t.orch.idle(s.id);
   expect((await t.json("POST", `/api/sessions/${s.id}/graph`)).status).toBe(400);

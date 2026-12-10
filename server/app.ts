@@ -20,6 +20,7 @@ import { GraphStore } from "./store/graph";
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
+import { MAX_IMPORT, listVaultNotes } from "./importer";
 import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
@@ -242,6 +243,22 @@ export function createApp(d: AppDeps): Hono {
   });
   app.post("/api/subjects/:id/roadmap/:item/start", async (c) => c.json(await d.orch.startRoadmapItem(c.req.param("id"), c.req.param("item")), 201));
   app.post("/api/subjects/:id/research", async (c) => c.json(await d.orch.researchSubject(c.req.param("id"))));
+  app.get("/api/notes/vault", async (c) => {
+    const vault = (await loadSettings(d.dir)).vaultPath;
+    if (!vault) return c.json({ vault: null, notes: [] });
+    return c.json({ vault, notes: await listVaultNotes(vault, (await graphStore.load()).notes ?? {}) });
+  });
+  app.post("/api/notes/import", async (c) => {
+    if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
+      if (tooBig(c, MAX_IMPORT * 2_000_000)) throw new TooLarge("Ghi chú quá lớn.");
+      const form = await c.req.parseBody({ all: true });
+      const files = asFiles(form.files).filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+      if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
+      return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }));
+    }
+    const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional() }));
+    return c.json(await d.orch.importNotes(i));
+  });
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
   app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));

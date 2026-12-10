@@ -3,8 +3,9 @@ import { wouldCycle, type Claim, type ClaimKind, type GraphData } from "../share
 import { fold } from "../shared/subjects";
 
 export type Extraction = {
-  sessionId: string;
-  claims: { key: string; text: string; kind: ClaimKind; nodeId: string | null; eventId: string | null; evidence: { correct: number; total: number } }[];
+  /** Buổi học sinh ra mệnh đề; null khi nhập từ ghi chú. */
+  sessionId: string | null;
+  claims: { key: string; text: string; kind: ClaimKind; nodeId: string | null; eventId: string | null; evidence: { correct: number; total: number }; note?: string | null }[];
   /** Mệnh đề mới trùng nghĩa với mệnh đề cũ (id). */
   same: { key: string; id: string }[];
   /** Cạnh giữa key mới hoặc id cũ: from là tiền đề của to. */
@@ -21,7 +22,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   const touched = new Set<string>();
   let added = 0;
   for (const n of x.claims) {
-    const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId };
+    const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId, note: n.note ?? null };
     const hit = byId.get(sameAs.get(n.key) ?? "") ?? byText.get(fold(n.text));
     if (hit) {
       hit.sources.push(src);
@@ -49,5 +50,5 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     edges.push({ from, to });
     has.add(`${from}>${to}`);
   }
-  return { graph: { version: 1, claims, edges }, added, touched: [...touched] };
+  return { graph: { version: 1, claims, edges, notes: g.notes ?? {} }, added, touched: [...touched] };
 }

@@ -1,0 +1,103 @@
+import { FileText, Loader2, NotebookPen } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Subject } from "../../../server/store/subjects";
+import { api } from "../api";
+import { relTime } from "../labels";
+import { cn } from "../lib/cn";
+import { ErrorNote } from "./ErrorNote";
+import { Button } from "./ui/button";
+import { Label, Select } from "./ui/field";
+
+const MAX = 20;
+const STATUS = { new: "mới", changed: "đã sửa từ lần nhập trước", imported: "đã nhập" } as const;
+
+/** Nhập ghi chú tự viết vào đồ thị: chọn note trong vault Obsidian, hoặc file .md/.txt thả vào. */
+export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: boolean; files: File[]; subjects: Subject[]; onClose: () => void; onDone: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [list, setList] = useState<Awaited<ReturnType<typeof api.vaultNotes>> | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [subjectId, setSubjectId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      setResult(null);
+      setError(null);
+      setPicked(new Set());
+      if (!files.length) api.vaultNotes().then((l) => { setList(l); setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path))); }).catch((e) => setError((e as Error).message));
+      d.showModal();
+    } else if (!open && d.open) d.close();
+  }, [open, files.length]);
+
+  const toggle = (p: string) => setPicked((s) => {
+    const n = new Set(s);
+    if (n.has(p)) n.delete(p); else if (n.size < MAX) n.add(p);
+    return n;
+  });
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.importNotes(files.length ? { files: files.slice(0, MAX), subjectId: subjectId || null } : { paths: [...picked], subjectId: subjectId || null });
+      setResult(`Đã đọc ${r.notes} ghi chú: thêm ${r.added} mệnh đề mới, cập nhật ${r.touched - r.added} mệnh đề đã có.`);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}
+      className="m-auto w-[620px] rounded-xl border border-line-strong bg-surface p-0 text-text shadow-[0_30px_80px_-20px_#000] backdrop:bg-black/60 backdrop:backdrop-blur-[2px]">
+      <div className="flex flex-col gap-4 p-5">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold"><NotebookPen className="size-4 text-star" />Nhập ghi chú vào đồ thị</h2>
+        <p className="text-[13px] text-muted">AI đọc ghi chú bạn tự viết, rút các mệnh đề và nối với kiến thức đã có. Mỗi lần tối đa {MAX} ghi chú; ghi chú dài tốn nhiều hạn mức hơn.</p>
+        {files.length > 0 ? (
+          <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto">
+            {files.slice(0, MAX).map((f) => <li key={f.name} className="flex items-center gap-2 text-[13px]"><FileText className="size-3.5 text-muted" />{f.name}</li>)}
+          </ul>
+        ) : !list ? <p className="flex items-center gap-2 text-[13px] text-muted"><Loader2 className="size-4 animate-spin" />Đang đọc vault…</p>
+          : !list.vault ? <p className="rounded-lg border border-line px-4 py-3 text-[13px] text-muted">Chưa đặt vault Obsidian trong Cài đặt. Bạn vẫn có thể thả file .md hoặc .txt vào màn đồ thị để nhập.</p>
+          : (
+            <div>
+              <p className="mb-1.5 text-xs text-faint">Vault: {list.vault} · đã chọn <span className="tabular">{picked.size}/{MAX}</span></p>
+              <ul className="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-line">
+                {list.notes.map((n) => (
+                  <li key={n.path}>
+                    <label className={cn("flex cursor-pointer items-center gap-3 border-b border-line px-3 py-2 text-[13px] last:border-0 hover:bg-raised/50", n.status === "imported" && "text-muted")}>
+                      <input type="checkbox" checked={picked.has(n.path)} onChange={() => toggle(n.path)} className="size-3.5 accent-[#d2a85b]" />
+                      <span className="min-w-0 flex-1 truncate">{n.path}</span>
+                      <span className={cn("shrink-0 text-[11px]", n.status === "new" ? "text-star" : n.status === "changed" ? "text-nebula" : "text-faint")}>{STATUS[n.status]}</span>
+                      <span className="w-24 shrink-0 text-right text-[11px] text-faint">{relTime(n.mtime)}</span>
+                    </label>
+                  </li>
+                ))}
+                {!list.notes.length && <li className="px-3 py-4 text-center text-[13px] text-muted">Vault chưa có ghi chú nào (ngoài thư mục LearnHarness).</li>}
+              </ul>
+            </div>
+          )}
+        <div>
+          <Label htmlFor="imp-subject">Gắn vào môn</Label>
+          <Select id="imp-subject" className="h-9" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+            <option value="">Chưa xếp môn</option>
+            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+        </div>
+        {result && <p className="rounded-lg border border-good/30 px-4 py-3 text-[13px] text-good">{result}</p>}
+        <ErrorNote message={error} />
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={onClose}>{result ? "Đóng" : "Hủy"}</Button>
+          <Button variant="primary" disabled={busy || (!files.length && !picked.size)} onClick={run}>
+            {busy ? <Loader2 className="animate-spin" /> : <NotebookPen />}{busy ? "AI đang đọc ghi chú…" : "Nhập vào đồ thị"}
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}

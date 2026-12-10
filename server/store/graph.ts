@@ -8,7 +8,7 @@ const Claim = z.strictObject({
   text: z.string(),
   kind: z.enum(["concept", "fact", "procedure"]),
   subjectId: z.string().nullable(),
-  sources: z.array(z.strictObject({ sessionId: z.string(), nodeId: z.string().nullable(), eventId: z.string().nullable() })),
+  sources: z.array(z.strictObject({ sessionId: z.string().nullable(), nodeId: z.string().nullable(), eventId: z.string().nullable(), note: z.string().nullable().default(null) })),
   evidence: z.strictObject({ correct: z.number().int(), total: z.number().int() }),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -17,6 +17,7 @@ const GraphFile = z.strictObject({
   version: z.literal(1),
   claims: z.array(Claim),
   edges: z.array(z.strictObject({ from: z.string(), to: z.string() })),
+  notes: z.record(z.string(), z.string()).default({}),
 });
 
 /** Đồ thị tri thức chung của mọi buổi học, lưu ở <dir>/graph.json; ghi tuần tự. */
@@ -28,7 +29,7 @@ export class GraphStore {
   }
 
   async load(): Promise<GraphData> {
-    return ((await readJson(this.path, GraphFile)) as GraphData | null) ?? { version: 1, claims: [], edges: [] };
+    return ((await readJson(this.path, GraphFile)) as GraphData | null) ?? { version: 1, claims: [], edges: [], notes: {} };
   }
 
   /** Đọc bản mới nhất, đổi, rồi ghi; fn trả đồ thị mới và giá trị cần trả ra. */

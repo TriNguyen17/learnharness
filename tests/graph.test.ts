@@ -49,7 +49,7 @@ test("mergeExtraction: same-as links and duplicate text merge into existing clai
   expect(added).toBe(1);
   expect(touched.sort()).toEqual(["new1", "old1", "old2"]);
   const old1 = graph.claims.find((c) => c.id === "old1")!;
-  expect(old1.sources).toEqual([{ sessionId: "s1", nodeId: "a", eventId: "e1" }]);
+  expect(old1.sources).toEqual([{ sessionId: "s1", nodeId: "a", eventId: "e1", note: null }]);
   expect(old1.evidence).toEqual({ correct: 3, total: 4 });
   expect(graph.claims.find((c) => c.id === "old2")!.sources[0].nodeId).toBe("b");
   expect(graph.claims.find((c) => c.id === "new1")).toMatchObject({ text: "Quy tắc lũy thừa", kind: "procedure", subjectId: "m" });

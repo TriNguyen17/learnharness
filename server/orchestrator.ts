@@ -28,6 +28,7 @@ import { research } from "./researcher";
 import { buildRoadmap, roadmapSection } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
+import { MAX_IMPORT, extractNotes, readVaultNote } from "./importer";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -260,6 +261,41 @@ export class Orchestrator {
     const s = await this.createLearnSession({ goal: item.goal, context: `Buổi "${item.title}" trong lộ trình dài hạn: ${sub.roadmap!.goal}`, goalType: "deep", subjectId, roadmapItemId: item.id });
     await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => y.id === itemId); if (it) it.sessionId = s.id; });
     return s;
+  }
+
+  /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
+  async importNotes(i: { paths?: string[]; files?: { name: string; text: string }[]; subjectId?: string | null }) {
+    const settings = await this.d.loadSettings();
+    const n = (i.paths?.length ?? 0) + (i.files?.length ?? 0);
+    if (!n) throw new InputError("Chọn ít nhất một ghi chú.");
+    if (n > MAX_IMPORT) throw new InputError(`Mỗi lần nhập tối đa ${MAX_IMPORT} ghi chú.`);
+    const notes: { path: string; text: string; mtime: string | null }[] = (i.files ?? []).map((f) => ({ path: f.name, text: f.text, mtime: null }));
+    if (i.paths?.length) {
+      if (!settings.vaultPath) throw new InputError("Chưa đặt đường dẫn vault Obsidian trong Cài đặt.");
+      for (const p of i.paths) {
+        try { notes.push(await readVaultNote(settings.vaultPath, p)); } catch (e) { throw new InputError((e as Error).message); }
+      }
+    }
+    const subjectId = i.subjectId && (await this.subjects.load()).subjects.some((x) => x.id === i.subjectId) ? i.subjectId : null;
+    const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor });
+    let added = 0;
+    const touched = new Set<string>();
+    const graph = await this.graph.change((g) => {
+      let cur = g;
+      for (const x of extractions) {
+        const r = mergeExtraction(cur, x, subjectId, this.now(), () => this.newId());
+        cur = r.graph;
+        added += r.added;
+        r.touched.forEach((t) => touched.add(t));
+      }
+      const marks = { ...(cur.notes ?? {}) };
+      for (const nt of notes) if (nt.mtime) marks[nt.path] = nt.mtime;
+      cur = { ...cur, notes: marks };
+      return { graph: cur, out: cur };
+    });
+    const all = await this.d.sessions.all();
+    await this.d.exporter?.exportClaims?.(graph, [...touched], new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]))).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+    return { added, touched: touched.size, notes: notes.length };
   }
 
   /** Tìm nguồn đáng đọc cho cả một môn. */
