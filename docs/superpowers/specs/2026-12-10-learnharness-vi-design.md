@@ -1,0 +1,269 @@
+# Kế hoạch: app học tập cá nhân kiểu LearnHarness (tiếng Việt, nhiều model)
+
+## Bối cảnh
+
+**Nguồn ý tưởng (đã xem hết transcript và đọc repo):**
+- Video 1: "Agent Harness for Learning Things" (Eero Alvar, 22:37). Repo `amosblomqvist/learnharness`: Next.js + Electron, TypeScript, AGPL-3.0, v0.8.0, khoảng 1.500 file. Ý chính: tối đa hiểu biết trên mỗi đơn vị công sức trí óc. Tránh để AI làm hộ phần vật lộn rồi tưởng mình đã hiểu.
+- Video 2: "How I Use AI to Learn Things" (18:58). Repo `amosblomqvist/learn` là bản đầu, chạy trên Pi agent, không có license. Ý chính: học truyền thống là quan hệ nhiều–nhiều, lý tưởng là 1–1. Ý cốt lõi: "một giao diện, may cho một bộ óc, gom mọi nguồn". Niềm tin phải được xây sẵn vào hệ thống bằng kiểm chứng.
+
+**Bạn muốn:** một app riêng, cho riêng bạn dùng, giống video 1. App lập lộ trình học cụ thể, dùng đồ thị nối các mảng kiến thức, và tách phase dạy với phase luyện. App gọi được nhiều model và theo các nguyên tắc của video 2.
+
+**Đã chốt:**
+- Tự xây app mới, không fork.
+- Tài khoản: gói Claude (Claude Code 2.1.341 đã cài) và gói ChatGPT (Codex CLI 0.173.0, đã đăng nhập bằng ChatGPT). Không có API key.
+- Hệ quả: bản đầu gọi model qua **SDK chính thức của từng hãng** thay vì `pi-ai`. `pi-ai` (MIT) để dành cho sau này, khi có API key (ví dụ Gemini).
+
+**Hiện trạng:** thư mục `/home/nmt/learnharness` đang trống và chưa có git.
+
+## Cơ chế học sẽ làm
+
+1. **Probe (đo hiểu biết):** câu trắc nghiệm nhanh, dùng kiểu tìm kiếm nhị phân để dò mép hiểu biết trên từng nhánh mà bài học cần. Mỗi câu có ô suy nghĩ, thanh độ tự tin và lựa chọn "Không biết". Tối đa khoảng 20 câu. Bạn có thể bấm "Đủ rồi" để chuyển sang lập lộ trình.
+2. **Plan (lộ trình):** cây phụ thuộc tối thiểu, đi từ cái bạn đã biết tới mục tiêu, khoảng 5–15 nút. Lộ trình hiện thành sơ đồ để bạn duyệt hoặc yêu cầu sửa.
+3. **Teach (dạy):** mỗi nút là một bước suy luận. Trình tự: bạn đoán trước, AI giảng ngắn, rồi hỏi câu kiểm tra. Nếu bạn hiểu sai, AI sửa ngay bằng một bước nhỏ hơn trước khi đi tiếp. Có ô "suy nghĩ khi đọc". Không viết đoạn văn dài.
+4. **Trích xuất:** rút ra mệnh đề và chuỗi suy luận (tiền đề dẫn tới kết luận), đưa vào đồ thị tri thức chung và nối với kiến thức cũ.
+5. **Practice (luyện tập):** buổi luyện riêng, lấy từ các nút bạn chọn. Bài tự điều chỉnh độ khó theo số ý kết hợp và độ lạ của tình huống. Bạn nộp suy nghĩ theo từng đoạn. AI chỉ gợi ý tối thiểu và tự suy ra bạn đã giải được chưa.
+6. **Ôn tập:** flashcard lên lịch bằng FSRS, tạo từ các mệnh đề.
+
+**Nguyên tắc video 2 trong thiết kế:**
+- *Dạy đúng mép hiểu biết* (khắc phục cảnh một nguồn dạy nhiều người): probe, rồi lộ trình, rồi dạy từng bước.
+- *Một giao diện gom mọi nguồn* (khắc phục cảnh một người học từ nhiều nguồn): một app, một giọng dạy tiếng Việt. Web, PDF và ghi chú của bạn đều đi qua cùng giao diện này.
+- *Niềm tin được xây sẵn*: sub-agent tra cứu có trích nguồn, cộng một model của hãng khác soát lỗi bài giảng.
+- *Bạn chỉ vật lộn với kiến thức, hậu cần để hệ thống lo*: app tự lập lộ trình, tìm và kiểm chứng tài liệu, xếp lịch ôn. AI không lộ đáp án sớm.
+
+## Kiến trúc
+
+- **Dạng app:** web app chạy local trên WSL. Mở `http://localhost:5173` bằng trình duyệt Windows. Server chỉ nghe localhost.
+- **Stack:** TypeScript, Node 24. Frontend dùng Vite, React và Tailwind. Backend dùng Hono, đẩy trạng thái qua SSE. `zod` lo schema, dùng chung cho cả hai phía. Test bằng `vitest`. Không dùng Next.js như bản gốc vì cách này đơn giản và dễ đọc hơn.
+- **Lớp model (`Engine`):** mỗi lượt là một lần gọi, trả về **một hành động JSON đúng schema**. Cách này không cần tool-calling hay cầu nối MCP như bản gốc, vì cả hai SDK đều hỗ trợ output theo schema.
+  - `ClaudeEngine` dùng `@anthropic-ai/claude-agent-sdk` (0.3.337). Gọi `query()` với `outputFormat: { type: "json_schema", schema }` và `tools: []` (không có tool hệ thống). Đặt `settingSources: []` để không nạp CLAUDE.md, hook hay skill của bạn. Kèm `systemPrompt` riêng, `model` là `opus`, `sonnet` hoặc `haiku`, và `cwd` là một thư mục tạm rỗng.
+  - `CodexEngine` dùng `@openai/codex-sdk` (0.175.0). Gọi `startThread({ sandboxMode: "read-only", approvalPolicy: "never", workingDirectory: <thư mục tạm rỗng>, skipGitRepoCheck: true, webSearchMode: "disabled" })`, rồi `thread.run(prompt, { outputSchema })`.
+  - `FakeEngine` trả hành động soạn sẵn, dùng cho test.
+  - Sau này thêm `PiAiEngine` cho API key.
+- **Orchestrator:** server giữ trạng thái và bản ghi buổi học, đây là nguồn dữ liệu chuẩn. Mỗi lượt, server dựng một ngữ cảnh gọn gồm:
+  - mục tiêu và tóm tắt probe;
+  - lộ trình và nút hiện tại;
+  - các bước gần đây nguyên văn; bước cũ chỉ giữ tóm tắt 1 dòng;
+  - input mới nhất: đáp án, suy nghĩ, độ tự tin.
+
+  Lượt gọi không phụ thuộc phiên CLI. Nhờ vậy có thể đổi model giữa buổi, và khởi động lại server không mất buổi học.
+  - Mỗi buổi chỉ chạy một lượt tại một thời điểm.
+  - JSON sai schema: thử lại 1 lần kèm thông báo lỗi. Vẫn sai thì hiện lỗi và nút "Thử lại".
+  - Có nút dừng lượt đang chạy, dùng `AbortController`.
+- **Vai trò model** (đổi được trong Cài đặt):
+  - Prober và Teacher: Claude `opus`, hoặc `sonnet` khi sắp hết hạn mức.
+  - Extractor: `haiku`.
+  - Checker (soát lỗi): GPT qua Codex.
+  - Researcher: chỉ vai trò này được bật WebSearch/WebFetch (Claude) hoặc web search (Codex).
+- **Lưu trữ:** file JSON thường trong `~/.local/share/learnharness/`, gồm `sessions/`, `graph.json` và `settings.json`. Ghi nguyên tử. Sau này thêm xuất Markdown cho Obsidian (giống ý tưởng md-log của video 2).
+- **Hiển thị:** Markdown, KaTeX cho toán, tô màu code. Sơ đồ lộ trình do app tự sinh Mermaid từ JSON nút và cạnh, không để model tự viết Mermaid.
+- **Prompt:** tự viết bằng tiếng Việt, thuật ngữ tiếng Anh để trong ngoặc. Lưu ở `server/prompts/vi/*.md`, sửa trực tiếp được. Không chép nguyên văn code hay prompt của `learnharness` (AGPL) hoặc `learn` (không có license). Nếu sau này chép thì dự án phải theo AGPL-3.0.
+
+Cấu trúc dự kiến:
+```
+learnharness/
+  shared/schemas.ts                       # zod: Question, Answer, Action từng vai trò, Session, Graph
+  server/index.ts                         # Hono: /api/sessions, /api/sessions/:id/input, /api/sessions/:id/events (SSE), /api/settings, /api/status
+  server/engines/{engine,claude,codex,fake}.ts
+  server/agents/{prober,planner,teacher}.ts   # prompt + schema + xử lý hành động
+  server/orchestrator.ts                  # máy trạng thái: goal → probe → plan → teach → done
+  server/store/{files,sessions,settings}.ts
+  server/prompts/vi/*.md
+  web/src/pages/{Home,Session,Settings}.tsx
+  web/src/components/{QuestionDock,ConfidenceSlider,ThinkingField,Explanation,PlanMap}.tsx
+  spike/{claude,codex}.ts                 # chặng 0, xóa sau
+  tests/*.test.ts
+```
+
+Tài liệu tham khảo khi viết prompt và luồng: `docs/teaching-methodology.md` và `docs/architecture.md` của repo `learnharness`. Chỉ đọc lấy ý, không chép nguyên văn.
+
+## Lộ trình xây
+
+Mỗi chặng kết thúc bằng một app dùng được. Trước khi code, mỗi chặng có kế hoạch chi tiết riêng.
+
+- **Chặng 0: thử nhanh 2 engine (spike, bỏ đi sau).** Hai script nhỏ, cần chứng minh 3 điều:
+  1. Claude và Codex đều trả JSON đúng schema bằng tài khoản thuê bao. Đo thời gian mỗi lượt.
+  2. Ngữ cảnh sạch: model không thấy CLAUDE.md, hook (caveman, superpowers), skill hay AGENTS.md của bạn.
+  3. Model không chạy được lệnh shell và không đọc được file.
+
+  Nếu Codex không tắt hẳn được shell, hoặc prompt nền thiên về code của Codex làm chất lượng dạy kém: tạm dùng Claude cho mọi vai trò. Sau này làm "Sign in with ChatGPT" giống bản gốc.
+- **Chặng 1: vòng dạy cơ bản (MVP).** Gồm:
+  - khung app;
+  - Cài đặt: chọn model cho từng vai trò, kiểm tra trạng thái CLI;
+  - buổi học: mục tiêu → probe → lộ trình (duyệt hoặc sửa) → dạy từng nút → kết thúc;
+  - lưu và mở lại buổi học;
+  - hiện số token mỗi lượt.
+- **Chặng 2: đồ thị tri thức.** Gồm:
+  - trích mệnh đề và chuỗi suy luận sau mỗi buổi, gộp vào đồ thị chung (nối với nút cũ, gộp nút trùng);
+  - màn đồ thị có bố cục lực hút, thêm chế độ "trục Y là độ sâu suy luận";
+  - bấm một nút để mở đúng buổi học và tin nhắn gốc;
+  - probe và lộ trình của buổi mới đọc phần đồ thị liên quan;
+  - nhập ghi chú Markdown hoặc text.
+- **Chặng 3: luyện tập.** Gồm:
+  - chọn nút hoặc chuỗi để mở buổi luyện;
+  - bài thích nghi, nộp suy nghĩ theo đoạn, gợi ý tối thiểu;
+  - kết luận được gắn vào các mệnh đề mục tiêu;
+  - nạp bài của bạn từ file.
+- **Chặng 4: kiểm chứng và nguồn.** Gồm:
+  - Researcher có trích nguồn;
+  - model của hãng khác soát từng bài giảng (bật tắt được);
+  - đọc tài liệu của bạn từ một thư mục chỉ-đọc, kể cả PDF.
+- **Chặng 5: ôn tập và mở rộng.** Gồm:
+  - flashcard FSRS bằng `ts-fsrs`;
+  - kết quả luyện tập đổ ngược vào đồ thị để hiện mức thành thạo (bản gốc chưa làm phần này);
+  - lộ trình dài hạn trải qua nhiều buổi;
+  - sub-agent vẽ SVG;
+  - nhập bằng giọng nói (Web Speech API, `vi-VN`);
+  - API key qua `pi-ai`;
+  - đóng gói thành app desktop.
+
+## Ràng buộc và rủi ro
+
+- **Gói thuê bao:** Anthropic không cho bên thứ ba đưa đăng nhập claude.ai vào sản phẩm của họ. App này chỉ chạy trên máy bạn, gọi qua Claude Code chính thức, cho riêng bạn dùng (giống tùy chọn Claude Code của bản gốc). Không chia sẻ hay host app để người khác dùng chung gói của bạn. Nên tự đọc lại điều khoản hiện hành của Anthropic và OpenAI.
+- **Hạn mức:** dùng Opus cho mọi lượt sẽ hết hạn mức nhanh. Có thể chọn `sonnet`. App hiện số token, không hiện giá tiền vì bạn dùng gói thuê bao.
+- **Độ trễ:** mỗi lượt phải khởi động tiến trình CLI (vài giây), cộng thời gian model suy nghĩ. Bản MVP chấp nhận điều này. Nếu spike cho thấy quá chậm thì tối ưu bằng cách giữ hoặc resume phiên.
+- **Chưa stream chữ ở MVP:** JSON trả về một lần, trong lúc chờ app hiện "đang soạn…". Stream từng phần làm sau.
+- **An toàn:** server chỉ nghe localhost. Model không có tool hệ thống, trừ Researcher (chỉ có web).
+
+## Kiểm chứng
+
+- **Chặng 0:** chạy `npx tsx spike/claude.ts` và `npx tsx spike/codex.ts`. Cả hai in JSON hợp lệ kèm thời gian.
+  - Hỏi model liệt kê các chỉ dẫn nó đang thấy: không được có dấu vết CLAUDE.md, hook, skill hay AGENTS.md của bạn.
+  - Yêu cầu model chạy `ls ~`: phải không làm được.
+- `npm test`: `FakeEngine` chạy trọn goal → probe → plan → teach. Schema phải từ chối JSON sai. Buổi học lưu xong đọc lại phải đúng.
+- `npm run typecheck`.
+- **Kiểm tra bằng tay:**
+  - Chạy `npm run dev`, mở `http://localhost:5173` trên Windows.
+  - Học thử 10–15 phút một chủ đề nhỏ với Claude `sonnet`.
+  - Tắt server giữa chừng rồi bật lại: buổi học phải chạy tiếp đúng chỗ.
+  - Đổi vai trò Teacher sang Codex: app vẫn phải chạy.
+
+## Bước tiếp theo sau khi duyệt
+
+1. Chạy `git init` trong `/home/nmt/learnharness`. Lưu bản thiết kế này vào `docs/superpowers/specs/2026-12-10-learnharness-vi-design.md`.
+2. Viết kế hoạch chi tiết cho chặng 0 và 1 (skill writing-plans), rồi bắt đầu làm từ spike.
+
+## Bổ sung ngày 10/12/2026: phương pháp học và hồ sơ người học
+
+Thêm theo yêu cầu: kết hợp nhiều phương pháp học nổi tiếng (Scott Young, Feynman…) và hỏi nhiều câu để hiểu tính cách cùng lối tư duy học của bạn. Phần này được ưu tiên hơn các mục cũ ở trên nếu hai bên mâu thuẫn.
+
+### Hồ sơ người học
+
+- **Phỏng vấn "Khám phá cách bạn học":** làm lần đầu, khoảng 10 phút, 15–25 câu, tối đa 30. Bấm "Đủ rồi" để dừng sớm. AI hỏi 1–3 câu mỗi lượt và đổi câu theo câu trả lời của bạn. Cuộc phỏng vấn đi qua 9 mảng:
+  1. mục tiêu và động lực;
+  2. nền tảng (lĩnh vực bạn rành, để AI lấy ví dụ so sánh từ đó);
+  3. cách tiếp cận cái mới: ví dụ trước hay định nghĩa trước; trực giác hay hình thức; tổng thể trước hay chi tiết trước;
+  4. cách phản ứng khi gặp khó;
+  5. cách tự đánh giá mức hiểu;
+  6. nhịp độ và sự tập trung;
+  7. cách trình bày bạn thích;
+  8. tính cách khi học: tò mò, kỷ luật, cầu toàn, phản ứng khi sai;
+  9. giọng dạy bạn muốn.
+
+  Câu hỏi có ba dạng: trắc nghiệm theo tình huống, thang 1–5, và câu mở. Mỗi câu có ô "Kể thêm". Câu hồ sơ không có đáp án đúng sai và không hỏi độ tự tin.
+- **Kết quả:** một đoạn tóm tắt, danh sách đặc điểm (mỗi đặc điểm kèm bằng chứng và độ chắc chắn), và danh sách điều chỉnh cách dạy. Bạn xem và sửa ở trang "Hồ sơ của tôi", và phỏng vấn lại được bất cứ lúc nào.
+- **Cách dùng:** mọi vai trò AI đọc hồ sơ. Code tự tính độ lệch tự tin, tức độ tự tin trung bình so với tỉ lệ trả lời đúng, từ các câu đã chấm. Từ chặng 2, hồ sơ được cập nhật thêm từ hành vi thật trong các buổi học.
+- **Trung thực về khoa học:** app không xếp bạn vào một "kiểu học" (nghe/nhìn/vận động), vì việc dạy khớp kiểu học không được nghiên cứu ủng hộ (Pashler và cộng sự, 2008). App cũng không dùng MBTI. Hồ sơ chỉ là giả thuyết, dùng để chỉnh nhịp, giọng, điểm vào bài và ví dụ. Phương pháp cốt lõi vẫn dựa trên bằng chứng: tự kiểm tra, ôn ngắt quãng, tự giải thích, xen kẽ (Dunlosky và cộng sự, 2013).
+- **Riêng tư:** hồ sơ lưu trên máy bạn, nhưng được gửi kèm prompt tới Claude/ChatGPT.
+
+### Thư viện phương pháp học
+
+Mỗi phương pháp là một "thẻ" gồm: tác giả, nguồn, ý chính, AI làm gì, và bạn làm gì. Thẻ được đưa vào prompt của phase phù hợp. Mỗi hành động của AI ghi rõ phương pháp đang dùng, và giao diện hiện thành nhãn. Bật tắt từng phương pháp trong Cài đặt.
+
+- **Chặng 1:**
+  - Metalearning (Scott Young, *Ultralearning*): ở bước lộ trình, lập bản đồ "Tại sao / Cái gì (khái niệm, sự kiện, quy trình) / Thế nào".
+  - Trực giác (Scott Young): đoán trước rồi tự suy ra.
+  - Socratic: dẫn dắt bằng câu hỏi.
+  - Kỹ thuật Feynman (tên gọi phổ biến, đúc kết từ cách học của Richard Feynman): giải thích lại bằng lời đơn giản để lộ lỗ hổng. Dùng làm câu kiểm tra, và làm bước tổng kết cuối buổi.
+  - Truy hồi (Roediger & Karpicke).
+  - Tự giải thích "tại sao" (elaboration).
+  - Học đến thành thạo (Benjamin Bloom).
+  - Mã hóa kép (Allan Paivio): dùng bảng và sơ đồ dạng chữ.
+- **Chặng 2:** Zettelkasten (Niklas Luhmann): mệnh đề nguyên tử và liên kết. Thử nghiệm (Scott Young): chỉnh hồ sơ theo kết quả học.
+- **Chặng 3:** Drill và Directness (Scott Young); luyện tập có chủ đích (Anders Ericsson); xen kẽ (Rohrer); 4 bước giải toán (George Pólya).
+- **Chặng 5:** lặp lại ngắt quãng (Ebbinghaus, FSRS); chế độ tập trung và lan tỏa, chunking (Barbara Oakley); Pomodoro (Francesco Cirillo).
+
+### Thay đổi luồng chặng 1
+
+- Thêm phiên hồ sơ, gồm phase `interview` rồi `done`.
+- Buổi học có thêm phase `wrapup` (tổng kết Feynman) sau nút cuối, rồi tới `done`.
+- Lộ trình có thêm bản đồ metalearning.
+- Cài đặt có thêm danh sách bật tắt phương pháp.
+
+## Bổ sung 2 (10/12/2026): ý từ 6 video tự học và lưu vào Obsidian
+
+Phần này được ưu tiên hơn các mục trước nếu hai bên mâu thuẫn.
+
+### Nguồn
+
+1. Justin Sung, *How to Learn So Fast People Assume You're Naturally Gifted* (Confusion Compass).
+2. Closed Stacks, *Why You Can't Explain What You Read* (lời nguyền tri thức).
+3. Odysseas, *Self-Education: a system to outlearn anyone*.
+4. Kevin Powell, *The easy way to learn nothing*.
+5. Aleks Gornik, *How I use AI to learn engineering*.
+6. Colin Galen, *Focusing Your Unconscious Mind: Learn Hard Concepts Intuitively*.
+
+### Luật chung, luôn bật (không tắt được)
+
+- **Ma sát có chủ đích** (video 4): AI không đưa đáp án hay lời giải trước khi bạn thử. AI chỉ gợi ý tối thiểu, và hỏi "tại sao" thay vì "cái gì".
+- **Chống lời nguyền tri thức** (video 2): dùng lời giản dị, không bỏ bước, định nghĩa thuật ngữ ngay lần dùng đầu, không dùng chữ to tát.
+- **Tư duy phát triển** (video 6): không nói về năng khiếu bẩm sinh. Sai là tín hiệu để sửa, không phải để chê.
+
+### Thay đổi chặng 1
+
+- **Kiểu mục tiêu khi tạo buổi học** (video 5, Directness của Scott Young). Có 3 kiểu:
+  - "Hiểu sâu": làm đủ cây phụ thuộc.
+  - "Đủ để làm việc": chỉ phần 20% đủ để gỡ kẹt một việc cụ thể.
+  - "Ôn lại": dò kỹ, lộ trình ngắn, tập trung vào chỗ yếu.
+- **Bức tranh lớn** (video 6): lộ trình mở đầu bằng 1–3 câu mô tả đích đến như một "hộp đen", rồi mới tới bản đồ metalearning và các nút.
+- **Tự phát minh** (video 6): với nút có dạng bài toán, câu "đoán trước" là một câu mở mời bạn thử tự nghĩ ra lời giải. Với nút đơn giản thì vẫn dùng trắc nghiệm.
+- **Confusion Compass** (video 1):
+  - Ô "Câu hỏi của tôi" (mỗi dòng một câu) đi kèm mỗi lần gửi trong phase dạy và tổng kết.
+  - Buổi học giữ danh sách câu hỏi đang mở. AI đánh dấu câu nào đã trả lời, câu nào để sau.
+  - Nếu bạn trả lời nhanh, tự tin, không hỏi gì, AI chủ động hỏi về hệ quả với mục tiêu của bạn.
+- **Tổng kết** (video 2, 3, 6): bạn giải thích lại toàn bộ theo kiểu Feynman, rồi viết 3 điều rút ra và 3 bước tiếp theo. AI đóng vai "người nghe không biết giai điệu" để chỉ ra bước bạn bỏ qua, rồi gợi ý bước tiếp.
+- **Độ lệch tự tin** (video 4): hiện độ tự tin trung bình so với tỉ lệ đúng ở đầu buổi học và trong hồ sơ, kèm cảnh báo "cảm giác hiểu chưa chắc là hiểu".
+- **Phỏng vấn hồ sơ có thêm nội dung:**
+  - Ý nghĩa: 3 vòng tròn "thích gì / giỏi gì / muốn giúp ai" và nhật ký sự chú ý (video 3).
+  - Lịch học: giờ, chỗ, cách học, và yếu tố gây xao nhãng (video 3).
+  - Thái độ với sự bối rối (video 1) và niềm tin về năng khiếu (video 6).
+  - Mảng thứ 10, **thói quen dùng AI**: bạn hay xin đáp án hay xin giải thích (video 4).
+- **Thẻ phương pháp ở chặng 1** gồm 8 thẻ ở bổ sung 1, cộng thêm:
+  - `big_picture` (Colin Galen);
+  - `invention` (Colin Galen);
+  - `confusion_compass` (Justin Sung);
+  - `plain_language` (Steven Pinker; Elizabeth Newton; Adler & Van Doren);
+  - `reflection` (Odysseas);
+  - `pareto` (Aleks Gornik).
+
+### Thay đổi các chặng sau
+
+- **Chặng 3 (luyện tập):**
+  - Khám phá theo Terence Tao: đổi một phần, tìm phản ví dụ, cố phá khái niệm.
+  - Phát minh lại từ đầu.
+  - Bài kiểu "tìm lỗi, tại sao hỏng".
+  - Gợi ý một dự án nhỏ để làm ra sản phẩm (video 3, 6).
+- **Chặng 4 (nguồn):** AI lọc tài liệu đáng đọc (sách, chương, bài báo) theo 80/20 và ưu tiên nguồn gốc. AI kiểm tra lại mọi link (video 3, 5).
+- **Chặng 5 (ôn tập):**
+  - Bạn tự viết flashcard, AI chỉ góp ý (video 4).
+  - Ôn định kỳ bằng cách phát minh lại, không chỉ lật thẻ (video 6).
+  - Minh họa và demo tương tác (video 5).
+  - Nghi thức tập trung đầu buổi (video 3).
+
+### Lưu vào Obsidian ("mind graph")
+
+- **Cài đặt:** `vaultPath` là đường dẫn tới vault Obsidian. Để trống thì tắt tính năng. Nếu Obsidian chạy trên Windows, nên đặt vault ở `/mnt/c/...`.
+- **App chỉ ghi trong thư mục `LearnHarness/` của vault.** Mỗi file app ghi có `lh_managed: true` ở frontmatter. App chỉ ghi đè những file có cờ này.
+- **Giữ ghi chú của bạn:** mọi thứ từ dòng `## Ghi chú của tôi` trở xuống được giữ nguyên khi app ghi lại file.
+- **Chặng 1:**
+  - Mỗi buổi học là một note `LearnHarness/Buổi học/<YYYY-MM-DD> - <tiêu đề>.md`, gồm:
+    - frontmatter;
+    - bức tranh lớn và bản đồ metalearning;
+    - lộ trình dạng khối ```mermaid``` (Obsidian vẽ sẵn);
+    - toàn bộ hỏi đáp và bài giảng, công thức viết dạng `$...$`;
+    - phần tổng kết.
+  - Có thêm note `LearnHarness/Hồ sơ của tôi.md`.
+  - Dữ liệu chuẩn vẫn là JSON của app. Vault là bản sao để đọc, để liên kết, và để lưu lâu dài.
+- **Chặng 2:**
+  - Mỗi mệnh đề kiến thức là một note `LearnHarness/Kiến thức/...`. Note dùng `[[wikilink]]` để trỏ tới tiền đề và kết luận, và trỏ ngược về buổi học gốc. Nhờ vậy graph view của Obsidian chính là mind graph.
+  - App đọc ghi chú bạn tự viết trong vault để nhập vào đồ thị.
+  - Đồng bộ hai chiều đầy đủ (sửa note trong Obsidian thì đồ thị của app đổi theo) thuộc chặng sau.
