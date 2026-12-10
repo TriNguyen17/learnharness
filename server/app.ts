@@ -342,6 +342,10 @@ export function createApp(d: AppDeps): Hono {
         if (!ready) return void queued.push(s);
         if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; void send(s); }
       });
+      // Bản nháp chỉ gửi sau khi đã gửi session đầu tiên, để client biết lượt nào đang chạy.
+      const offDraft = d.hub.subscribeDraft(id, (dr) => {
+        if (ready) void stream.writeSSE({ event: "draft", data: JSON.stringify(dr) }).catch(() => {});
+      });
       const first = await store.load(id);
       const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
       const closed = new Promise<void>((resolve) => {
@@ -355,6 +359,7 @@ export function createApp(d: AppDeps): Hono {
       await closed;
       clearInterval(ping);
       off();
+      offDraft();
     });
   });
 

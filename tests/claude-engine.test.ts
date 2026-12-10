@@ -143,3 +143,34 @@ test("ClaudeEngine sends attachments as image/document blocks before the text in
     { type: "text", text: "Chép lại" },
   ]);
 });
+
+test("ClaudeEngine streams StructuredOutput partial_json to onDraft only when asked, resetting on a new StructuredOutput block", async () => {
+  const ev = (event: unknown) => ({ type: "stream_event", event });
+  const msgs = [
+    init,
+    ev({ type: "content_block_start", index: 0, content_block: { type: "thinking" } }),
+    ev({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } }),
+    ev({ type: "content_block_start", index: 1, content_block: { type: "tool_use", name: "StructuredOutput" } }),
+    ev({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"markdown": "ab' } }),
+    ev({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: 'c"}' } }),
+    ev({ type: "content_block_start", index: 1, content_block: { type: "text" } }),
+    ev({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "lạc" } }),
+    ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", name: "StructuredOutput" } }),
+    ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"mark' } }),
+    success({ markdown: "abc" }),
+  ];
+  const seen: string[] = [];
+  const q = fakeQuery(msgs);
+  const r = await new ClaudeEngine({ query: q.fn }).run(req({ onDraft: (j) => seen.push(j) }));
+  expect(r.output).toEqual({ markdown: "abc" });
+  expect(q.calls[0].options.includePartialMessages).toBe(true);
+  expect(seen).toEqual(['{"markdown": "ab', '{"markdown": "abc"}', '{"mark']);
+
+  const q2 = fakeQuery(msgs);
+  await new ClaudeEngine({ query: q2.fn }).run(req());
+  expect(q2.calls[0].options.includePartialMessages).toBeUndefined();
+
+  const q3 = fakeQuery(msgs);
+  const r3 = await new ClaudeEngine({ query: q3.fn }).run(req({ onDraft: () => { throw new Error("ui hỏng"); } }));
+  expect(r3.output).toEqual({ markdown: "abc" });
+});

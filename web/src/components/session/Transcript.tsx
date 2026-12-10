@@ -118,7 +118,20 @@ function ReviewBadge({ review }: { review: LectureReview | null }) {
   );
 }
 
-export function Transcript({ s, methods, highlight }: { s: Session; methods: Methods; highlight?: string | null }) {
+/** Bài giảng hoặc phản hồi AI đang viết dở; bản đã lưu (có thể đã được soát) sẽ thay vào khi lượt xong. */
+function DraftCard({ text, coach }: { text: string; coach: boolean }) {
+  return (
+    <article id="draft" aria-live="off" aria-busy="true" className={cn("relative rounded-xl border p-6 pl-7", coach ? "border-star/25" : "border-nebula/25 bg-[linear-gradient(180deg,#8b9be80d,transparent_120px)]")}>
+      <span className={cn("absolute top-6 bottom-6 left-0 w-[3px] rounded-full", coach ? "bg-star/60" : "bg-nebula/60")} />
+      <p className={cn("mb-1 flex items-center gap-2 text-xs font-medium", coach ? "text-star" : "text-nebula")}>
+        <Loader2 className="size-3.5 animate-spin" />{coach ? "AI đang viết" : "AI đang viết bài giảng"}
+      </p>
+      <Markdown className="draft-caret">{text}</Markdown>
+    </article>
+  );
+}
+
+export function Transcript({ s, methods, highlight, draft }: { s: Session; methods: Methods; highlight?: string | null; draft?: string | null }) {
   const answers = new Map<string, AnswerEv>();
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
@@ -226,6 +239,7 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
           {el}
         </div>
       ))}
+      {draft && <DraftCard text={draft} coach={s.turn.role === "coach"} />}
     </div>
   );
 }

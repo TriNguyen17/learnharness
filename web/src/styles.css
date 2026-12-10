@@ -137,6 +137,10 @@ h1, h2, h3 {
 }
 .animate-rise { animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
+/* Con trỏ nhấp nháy ở cuối bản nháp đang viết. */
+@keyframes caret { 50% { opacity: 0; } }
+.draft-caret > :last-child::after { content: ""; display: inline-block; width: 0.5em; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; background: var(--color-nebula); animation: caret 1s steps(1) infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

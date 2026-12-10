@@ -26,7 +26,7 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "2.1.337", error: null } }) });
   const json = (method: string, path: string, body?: unknown) =>
     app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { dir, app, orch, json, sessions };
+  return { dir, app, orch, json, sessions, hub };
 }
 const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
 
@@ -89,6 +89,23 @@ test("GET /api/sessions/:id/events sends an initial 'session' event", async () =
   const text = new TextDecoder().decode(value);
   expect(text).toContain("event: session");
   expect(text).toContain(`"id":"${s.id}"`);
+  ac.abort();
+  await reader.cancel().catch(() => {});
+});
+
+test("GET /api/sessions/:id/events forwards drafts as 'draft' events after the first session", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  const ac = new AbortController();
+  const r = await t.app.request(`/api/sessions/${s.id}/events`, { signal: ac.signal });
+  const reader = r.body!.getReader();
+  let text = "";
+  while (!text.includes("event: session")) text += new TextDecoder().decode((await reader.read()).value);
+  await new Promise((r) => setTimeout(r, 20));
+  t.hub.publishDraft(s.id, { startedAt: "2026-12-10T00:00:00.000Z", text: "## Bài giảng đang viết" });
+  while (!text.includes("event: draft")) text += new TextDecoder().decode((await reader.read()).value);
+  expect(text).toContain('"text":"## Bài giảng đang viết"');
   ac.abort();
   await reader.cancel().catch(() => {});
 });

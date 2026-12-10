@@ -12,7 +12,8 @@ import { questionCount, type Role, type RoleContext } from "./agents/role";
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
-import type { SessionHub } from "./hub";
+import type { Draft, SessionHub } from "./hub";
+import { draftText } from "../shared/draft";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
@@ -77,6 +78,37 @@ export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: st
 
 /** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
 const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher, extractor, coach };
+/** Vai có chữ dài đáng hiện dần: bài giảng, nhận xét của gia sư, bài tập và phản hồi của huấn luyện viên. */
+const DRAFT_ROLES = new Set<RoleName>(["teacher", "coach"]);
+const DRAFT_MS = 120;
+
+/** Gom JSON dở thành chữ nháp, gửi tối đa mỗi DRAFT_MS một lần và chỉ khi chữ đổi; stop() hủy lần gửi đang chờ. */
+export function draftSink(send: (d: Draft) => void, startedAt: string | null, ms = DRAFT_MS) {
+  let last: string | null = null, pending: string | null = null, at = 0, timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    if (pending === null || pending === last) return;
+    last = pending;
+    at = Date.now();
+    send({ startedAt, text: pending });
+  };
+  return {
+    push(json: string) {
+      const text = draftText(json);
+      if (text === null) return;
+      pending = text;
+      if (timer) return;
+      const wait = ms - (Date.now() - at);
+      if (wait <= 0) flush();
+      else timer = setTimeout(flush, wait);
+    },
+    stop() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
 const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
 export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
 
@@ -646,6 +678,7 @@ export class Orchestrator {
     const controller = new AbortController();
     this.d.hub.setController(id, controller);
     let s = await this.get(id);
+    let draft: ReturnType<typeof draftSink> | null = null;
     try {
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
       const calibration = computeCalibration(all);
@@ -663,11 +696,14 @@ export class Orchestrator {
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
+      draft = DRAFT_ROLES.has(roleName) ? draftSink((d) => this.d.hub.publishDraft(id, d), s.turn.startedAt) : null;
       const res = await runStructured(engine, {
         role: roleName, expect, system: await buildSystemPrompt(roleName, settings.enabledMethods), prompt: role.prompt(ctx),
         model: ref.model, effort: ref.effort, signal: controller.signal,
         meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: s.currentNodeId, nextNodeId: nextNodeId(s) },
+        ...(draft ? { onDraft: draft.push } : {}),
       }, role.schema, (out) => role.check(ctx, out));
+      draft?.stop();
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
 
       const usage: UsageEntry = {
@@ -693,6 +729,7 @@ export class Orchestrator {
       await this.save(s);
       return nxt;
     } catch (e) {
+      draft?.stop();
       const message = controller.signal.aborted ? "Đã dừng."
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;

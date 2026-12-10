@@ -137,7 +137,7 @@ function DonePanel({ s }: { s: Session }) {
 }
 
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
-  const { session: s, connected } = useSession(id);
+  const { session: s, connected, draft } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
   useEffect(() => { api.settings().then((x) => setFocusCfg(x.focus)).catch(() => {}); }, []);
   const focus = useFocus(id, focusCfg, !!s && s.kind !== "profile" && s.phase !== "done" && !eventId);
@@ -161,6 +161,11 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     }
     if (!eventId) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [s?.events.length, s?.turn.status, eventId]);
+  // Chữ bắt đầu hiện thì cuộn tới đầu bản nháp một lần; sau đó để người học tự đọc theo nhịp của mình.
+  const drafting = !!draft;
+  useEffect(() => {
+    if (drafting && !eventId) document.getElementById("draft")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [drafting, eventId]);
 
   if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
 
@@ -212,7 +217,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
         <Header s={s} calibration={calibration} connected={connected} focus={focus} />
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-10 py-8">
-            <Transcript s={s} methods={methods} highlight={eventId} />
+            <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} />
             {error && <ErrorNote message={error} />}
             <RecallPrompt f={focus} onSave={(text) => send({ type: "reflection", text })} />
             {dock && <div className={running ? "" : "animate-rise"}>{dock}</div>}

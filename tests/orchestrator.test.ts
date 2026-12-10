@@ -1,12 +1,12 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { demoResponder } from "../server/engines/demo";
 import { FakeEngine } from "../server/engines/fake";
 import { EngineError, type EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
-import { ConflictError, InputError, Orchestrator, type Exporter } from "../server/orchestrator";
+import { ConflictError, InputError, Orchestrator, draftSink, type Exporter } from "../server/orchestrator";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { GraphStore } from "../server/store/graph";
@@ -114,6 +114,48 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   expect(s.completedNodeIds).toEqual(["a", "b"]);
   const answerEvents = s.events.filter((e) => e.type === "answer");
   expect(answerEvents.every((e) => e.type === "answer" && e.correct === true || (e.type === "answer" && e.correct === null))).toBe(true);
+});
+
+test("teacher and coach turns stream drafts; other roles do not", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"));
+  const s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  expect((await step(t, s.id, { type: "plan_accept" })).pending?.role).toBe("predict");
+  const by = (role: string) => t.engine.calls.filter((c) => c.role === role);
+  expect(by("prober").every((c) => c.onDraft === undefined)).toBe(true);
+  expect(by("planner").every((c) => c.onDraft === undefined)).toBe(true);
+  expect(by("teacher").length).toBeGreaterThan(0);
+  expect(by("teacher").every((c) => typeof c.onDraft === "function")).toBe(true);
+});
+
+test("draftSink sends the field text at most every ms, only when it changes, and stop() cancels the pending send", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: { startedAt: string | null; text: string }[] = [];
+    const sink = draftSink((d) => sent.push(d), "t0", 100);
+    sink.push('{"learnerModel": "lm"');
+    expect(sent).toEqual([]);
+    sink.push('{"action": {"markdown": "a');
+    expect(sent).toEqual([{ startedAt: "t0", text: "a" }]);
+    sink.push('{"action": {"markdown": "ab');
+    sink.push('{"action": {"markdown": "abc');
+    expect(sent.length).toBe(1);
+    vi.advanceTimersByTime(100);
+    expect(sent.at(-1)).toEqual({ startedAt: "t0", text: "abc" });
+    sink.push('{"action": {"markdown": "abc"');
+    vi.advanceTimersByTime(100);
+    expect(sent.length).toBe(2);
+    sink.push('{"action": {"markdown": "abcd');
+    sink.push('{"action": {"markdown": "abcde');
+    sink.stop();
+    vi.advanceTimersByTime(500);
+    expect(sent.map((x) => x.text)).toEqual(["a", "abc", "abcd"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("stop_probe goes straight to planner with probe_done.stoppedByLearner true", async () => {

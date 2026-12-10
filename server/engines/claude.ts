@@ -2,7 +2,7 @@ import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EngineError, type Engine, type EngineRequest, type EngineResult } from "./types";
+import { EngineError, safeDraft, type Engine, type EngineRequest, type EngineResult } from "./types";
 
 /** Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai. */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
@@ -83,9 +83,25 @@ export class ClaudeEngine implements Engine {
           cwd,
           env: childEnv(process.env),
           abortController: ac,
+          ...(req.onDraft ? { includePartialMessages: true } : {}),
         },
       });
+      // JSON kết quả tới qua tool StructuredOutput; partial_json của nó được cộng dồn để hiện chữ dần.
+      let draftIndex = -1, draft = "";
       for await (const m of stream as AsyncIterable<any>) {
+        if (m.type === "stream_event") {
+          const ev = m.event;
+          if (ev?.type === "content_block_start") {
+            // Chỉ số khối đánh lại từ 0 ở mỗi tin nhắn, nên khối khác loại phải xóa chỉ số cũ.
+            const structured = ev.content_block?.type === "tool_use" && ev.content_block.name === "StructuredOutput";
+            draftIndex = structured ? ev.index : -1;
+            if (structured) draft = "";
+          } else if (req.onDraft && ev?.type === "content_block_delta" && ev.index === draftIndex && ev.delta?.type === "input_json_delta") {
+            draft += ev.delta.partial_json ?? "";
+            safeDraft(req.onDraft, draft);
+          }
+          continue;
+        }
         if (m.type === "assistant" && m.error) {
           if (AUTH_ERRORS.has(m.error)) sawAuth = true;
           if (LIMIT_ERRORS.has(m.error)) sawLimit = true;

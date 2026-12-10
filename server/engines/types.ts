@@ -16,6 +16,8 @@ export type EngineRequest = {
   /** Công cụ được phép (chỉ vai researcher: WebSearch, WebFetch). Mặc định không có công cụ nào. */
   tools?: string[];
   maxTurns?: number;
+  /** Nhận JSON đang viết dở (cộng dồn từ đầu lượt) để hiện chữ dần; engine nào không stream được thì bỏ qua. */
+  onDraft?: (partialJson: string) => void;
   meta: { sessionId: string; goalType: GoalType; currentNodeId: string | null; nextNodeId: string | null };
 };
 
@@ -35,3 +37,12 @@ export class EngineError extends Error {
 }
 
 export const ZERO_USAGE: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/** Gọi onDraft mà không để lỗi phía hiển thị làm hỏng lượt. */
+export function safeDraft(fn: (partialJson: string) => void, json: string): void {
+  try {
+    fn(json);
+  } catch (e) {
+    console.error("onDraft lỗi:", e);
+  }
+}
