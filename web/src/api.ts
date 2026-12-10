@@ -5,6 +5,12 @@ import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
 import type { Card } from "../../server/store/cards";
 
+export type AdaptProposal = {
+  observations: string[];
+  changes: { kind: "add" | "remove"; adjustment: string }[];
+  experiment: { hypothesis: string; try: string; measure: string; sessions: number } | null;
+  previousVerdict: { status: "kept" | "dropped"; reason: string } | null;
+};
 export type CardDraft = { front: string; back: string; kind: "basic" | "reinvent"; claimId?: string | null; sessionId?: string | null; subjectId?: string | null };
 export type DueCard = Card & { preview: Record<"1" | "2" | "3" | "4", string>; claim: string | null; premises: string[] };
 import type { SessionSummary } from "../../server/store/sessions";
@@ -109,6 +115,8 @@ export const api = {
   },
   logFocus: (i: { sessionId: string | null; minutes: number; intention: string }) => call<unknown>("POST", "/focus", i),
   focus: () => call<{ at: string; minutes: number; sessionId: string | null; intention: string }[]>("GET", "/focus"),
+  adapt: () => call<AdaptProposal>("POST", "/profile/adapt"),
+  acceptAdapt: (p: AdaptProposal) => call<LearnerProfile>("POST", "/profile/adapt/accept", p),
   graph: () => call<GraphData>("GET", "/graph"),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

@@ -15,9 +15,10 @@ const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
   researcher: [],
   curriculum: ["plan"],
   illustrator: [],
+  adapter: ["profile"],
 };
 /** Vai không dạy trực tiếp: không cần luật dạy chung trong shared.md. */
-const NO_SHARED = new Set<RoleName>(["reader", "extractor", "carder", "reviewer", "researcher", "illustrator"]);
+const NO_SHARED = new Set<RoleName>(["reader", "extractor", "carder", "reviewer", "researcher", "illustrator", "adapter"]);
 
 const cache = new Map<string, string>();
 async function doc(name: string): Promise<string> {

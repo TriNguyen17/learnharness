@@ -36,6 +36,7 @@ export const ROLE: Record<string, { label: string; hint: string }> = {
   carder: { label: "Góp ý thẻ ôn", hint: "Nhận xét thẻ bạn tự viết khi được nhờ" },
   reviewer: { label: "Soát bài giảng", hint: "Nên khác model giảng dạy để bắt lỗi tốt hơn" },
   researcher: { label: "Tìm nguồn", hint: "Tìm trên web khi bạn bấm, rồi app kiểm link" },
+  adapter: { label: "Thử nghiệm cách học", hint: "Đọc hành vi học thật, đề xuất chỉnh cách dạy" },
   illustrator: { label: "Vẽ minh họa", hint: "Sơ đồ SVG hoặc demo tương tác khi bạn bấm Minh họa" },
   curriculum: { label: "Lộ trình dài hạn", hint: "Chia mục tiêu lớn của môn thành chuỗi buổi học" },
 };

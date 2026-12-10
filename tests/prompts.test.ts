@@ -38,7 +38,7 @@ test("buildSystemPrompt('profiler', all) contains no method card", async () => {
 test("formatProfile: '' for null; includes summary, adjustments and the warning 'cảm giác hiểu chưa chắc là hiểu' when gap > 15", () => {
   const cal = { answered: 10, avgConfidence: 85, accuracy: 60, gap: 25 };
   expect(formatProfile(null, cal)).toBe("");
-  const p: LearnerProfile = { version: 1, updatedAt: "x", interviewSessionId: null, summary: "Thích ví dụ trước.", traits: [], teachingAdjustments: ["Giảng ngắn"] };
+  const p: LearnerProfile = { version: 1, updatedAt: "x", interviewSessionId: null, summary: "Thích ví dụ trước.", traits: [], teachingAdjustments: ["Giảng ngắn"], experiments: [], adaptedAt: null };
   const out = formatProfile(p, cal);
   expect(out).toContain("Thích ví dụ trước.");
   expect(out).toContain("Giảng ngắn");

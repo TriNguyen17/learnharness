@@ -68,12 +68,12 @@ test("exportSession writes under LearnHarness/Buổi học/ and refuses a file w
 test("exporter does nothing when vaultPath is null", async () => {
   const ex = new ObsidianExporter(async () => null);
   await ex.exportSession(full());
-  await ex.exportProfile({ version: 1, updatedAt: at, interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [] }, { answered: 0, avgConfidence: null, accuracy: null, gap: null });
+  await ex.exportProfile({ version: 1, updatedAt: at, interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null }, { answered: 0, avgConfidence: null, accuracy: null, gap: null });
 });
 
 test("renderProfileNote groups traits by dimension and shows adjustments and calibration", () => {
   const p: LearnerProfile = {
-    version: 1, updatedAt: at, interviewSessionId: "i1", summary: "Bạn thích ví dụ",
+    version: 1, updatedAt: at, interviewSessionId: "i1", summary: "Bạn thích ví dụ", experiments: [], adaptedAt: null,
     traits: [
       { dimension: "approach", label: "Ví dụ trước", value: "v1", evidence: "e1", confidence: "high" },
       { dimension: "pace", label: "Nhịp ngắn", value: "v2", evidence: "e2", confidence: "low" },

@@ -107,7 +107,7 @@ test("planner.prompt includes '# Kết quả kiểm tra' when session.assessment
 test("prober.prompt includes goal, goalType, profile section and every earlier probe question with its answer", () => {
   const q1 = choiceQ({ id: "a1", prompt: "Câu một?" }), q2 = choiceQ({ id: "a2", prompt: "Câu hai?" });
   const s = makeSession({ goal: "Hiểu đạo hàm", goalType: "review", events: [qEvent(q1), aEvent("a1", { choiceIndex: 1, thinking: "nhẩm" }), qEvent(q2), aEvent("a2", { dontKnow: true }, false)] });
-  const p = prober.prompt(ctx(s, { profile: { version: 1, updatedAt: at, interviewSessionId: null, summary: "Thích ví dụ", traits: [], teachingAdjustments: [] } }));
+  const p = prober.prompt(ctx(s, { profile: { version: 1, updatedAt: at, interviewSessionId: null, summary: "Thích ví dụ", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null } }));
   for (const t of ["Hiểu đạo hàm", "review", "# Hồ sơ người học", "Thích ví dụ", "Câu một?", "nhẩm", "Câu hai?", "Không biết", "2/20"]) expect(p).toContain(t);
 });
 

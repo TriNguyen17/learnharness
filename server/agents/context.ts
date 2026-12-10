@@ -28,6 +28,8 @@ export function formatProfile(p: LearnerProfile | null, c: Calibration): string 
     lines.push("Điều chỉnh cách dạy:");
     for (const a of p.teachingAdjustments) lines.push(`- ${a}`);
   }
+  const exp = p.experiments?.find((x) => x.status === "running");
+  if (exp) lines.push(`Thử nghiệm cách học đang chạy (người học đã đồng ý; làm đúng theo đây): ${exp.try}`);
   const cal = formatCalibration(c);
   if (cal) lines.push(cal);
   return lines.join("\n");

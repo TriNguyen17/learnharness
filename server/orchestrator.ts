@@ -675,7 +675,7 @@ export class Orchestrator {
       };
       const result = role.apply(ctx, res.output) as ReturnType<typeof role.apply>;
       if (result.profile) {
-        const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, ...result.profile };
+        const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: profile?.experiments ?? [], adaptedAt: profile?.adaptedAt ?? null, ...result.profile };
         await this.d.saveProfile(p);
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }

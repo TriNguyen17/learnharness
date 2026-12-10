@@ -19,6 +19,7 @@ import { VoiceRelay } from "./voice";
 import { GraphStore } from "./store/graph";
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
+import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
 import { MAX_IMPORT, listVaultNotes } from "./importer";
@@ -140,9 +141,28 @@ export function createApp(d: AppDeps): Hono {
   app.put("/api/profile", async (c) => {
     const edit = await body(c, ProfileEdit);
     const old = await loadProfile(d.dir);
-    const p = LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, ...edit, updatedAt: new Date().toISOString() });
+    const p = LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() });
     await saveProfile(d.dir, p);
     return c.json(p);
+  });
+  /** Số liệu hành vi + đề xuất chỉnh cách dạy và thử nghiệm mới (chưa lưu). */
+  const behavior = async () => behaviorStats({ sessions: await store.all(), cards: await cards.all(), focus: await focus.all() });
+  app.post("/api/profile/adapt", async (c) => {
+    const profile = await loadProfile(d.dir);
+    if (!profile) throw new InputError("Chưa có hồ sơ. Làm phỏng vấn hồ sơ trước.");
+    const b = await behavior();
+    const { proposal, usage } = await proposeAdaptation(profile, b, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor });
+    console.log(`Đề xuất chỉnh hồ sơ: ${usage.input + usage.output} token.`);
+    return c.json({ ...proposal, behavior: b });
+  });
+  app.post("/api/profile/adapt/accept", async (c) => {
+    const profile = await loadProfile(d.dir);
+    if (!profile) throw new InputError("Chưa có hồ sơ.");
+    const raw = (await c.req.json()) as Record<string, unknown>;
+    delete raw.behavior;
+    const next = applyAdaptation(profile, AdaptProposal.parse(raw), (await behavior()).finished);
+    await saveProfile(d.dir, next);
+    return c.json(next);
   });
   app.post("/api/profile/interview", async (c) => c.json(await d.orch.createProfileSession(), 201));
 

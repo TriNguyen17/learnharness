@@ -9,6 +9,8 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Textarea } from "../components/ui/field";
 import { CONFIDENCE, DIMENSION } from "../labels";
+import { Experiments } from "../components/Experiments";
+import { useLibrary } from "../library";
 import { go } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
@@ -41,6 +43,8 @@ export function Profile() {
   const [busy, setBusy] = useState<"save" | "interview" | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { sessions } = useLibrary();
+  const finished = sessions.filter((x) => x.kind === "learn" && x.phase === "done").length;
 
   useEffect(() => {
     api.profile().then(({ profile: p, calibration: c }) => {
@@ -132,6 +136,7 @@ export function Profile() {
                   <p className="mt-2 text-xs text-muted">Mỗi dòng một điều chỉnh.</p>
                 </CardContent>
               </Card>
+              <Experiments profile={profile} finished={finished} onChange={(np) => { setProfile(np); setAdjust(np.teachingAdjustments.join("\n")); }} />
               {calibration && (
                 <Card>
                   <CardHeader><CardTitle>Độ tự tin so với thực tế</CardTitle></CardHeader>

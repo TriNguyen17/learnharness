@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum", "illustrator"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum", "illustrator", "adapter"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -36,6 +36,7 @@ export const Settings = z.strictObject({
     researcher: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
     curriculum: ModelRef.default({ engine: "claude", model: "opus", effort: "high" }),
     illustrator: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
+    adapter: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
   }),
   /** Phiên tập trung kiểu Pomodoro trong buổi học (Cirillo), giờ nghỉ cho chế độ lan tỏa (Oakley). */
   focus: z.strictObject({ enabled: z.boolean(), workMinutes: z.number().int().min(5).max(120), breakMinutes: z.number().int().min(1).max(60) })
@@ -229,7 +230,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -355,6 +356,21 @@ export const LearnerInput = z.discriminatedUnion("type", [
 ]);
 export type LearnerInput = z.infer<typeof LearnerInput>;
 
+/** Thử nghiệm cách học (Scott Young): đổi một điều, đo trong vài buổi, giữ cái hiệu quả. */
+export const Experiment = z.strictObject({
+  id: z.string(),
+  hypothesis: z.string(),
+  try: z.string(),
+  measure: z.string(),
+  sessions: z.number().int(),
+  startedAt: z.string(),
+  /** Số buổi học đã xong lúc bắt đầu, để biết đã thử được bao nhiêu buổi. */
+  sessionsAtStart: z.number().int(),
+  status: z.enum(["running", "kept", "dropped"]),
+  verdict: z.string().nullable(),
+});
+export type Experiment = z.infer<typeof Experiment>;
+
 export const LearnerProfile = z.strictObject({
   version: z.literal(1),
   updatedAt: z.string(),
@@ -362,6 +378,9 @@ export const LearnerProfile = z.strictObject({
   summary: z.string(),
   traits: z.array(Trait),
   teachingAdjustments: z.array(z.string()),
+  experiments: z.array(Experiment).default([]),
+  /** Lần cuối chỉnh hồ sơ theo hành vi thật. */
+  adaptedAt: z.string().nullable().default(null),
 });
 export type LearnerProfile = z.infer<typeof LearnerProfile>;
 

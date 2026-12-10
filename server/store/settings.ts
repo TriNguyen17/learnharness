@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
     researcher: { engine: "claude", model: "opus", effort: "medium" },
     curriculum: { engine: "claude", model: "opus", effort: "high" },
     illustrator: { engine: "claude", model: "sonnet", effort: "medium" },
+    adapter: { engine: "claude", model: "opus", effort: "medium" },
   },
   reviewLectures: true,
   focus: { enabled: true, workMinutes: 25, breakMinutes: 5 },

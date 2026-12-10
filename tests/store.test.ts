@@ -60,7 +60,7 @@ test("loadSettings returns DEFAULT_SETTINGS when missing; saveSettings persists 
 
 test("loadProfile returns null when missing; saveProfile round-trips", async () => {
   expect(await loadProfile(dir)).toBeNull();
-  const p: LearnerProfile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: "s1", summary: "Thích ví dụ", traits: [], teachingAdjustments: ["Ví dụ trước"] };
+  const p: LearnerProfile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: "s1", summary: "Thích ví dụ", traits: [], teachingAdjustments: ["Ví dụ trước"], experiments: [], adaptedAt: null };
   await saveProfile(dir, p);
   expect(await loadProfile(dir)).toEqual(p);
 });

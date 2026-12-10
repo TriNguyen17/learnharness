@@ -1,4 +1,4 @@
-import { Activity as ActivityIcon, BookOpen, CalendarClock, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
+import { Activity as ActivityIcon, BookOpen, CalendarClock, FlaskConical, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { GoalType } from "../../../shared/schemas";
@@ -376,12 +376,13 @@ export function Home({ subjectId }: { subjectId: string | null }) {
   const lib = useLibrary();
   const { sessions, subjects, reviews } = lib;
   const [hasProfile, setHasProfile] = useState(true);
+  const [adaptedAt, setAdaptedAt] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(() => localStorage.getItem("lh.skipProfile") === "1");
 
   useEffect(() => {
     api.profile()
-      .then((p) => setHasProfile(p.profile !== null))
+      .then((p) => { setHasProfile(p.profile !== null); setAdaptedAt(p.profile ? p.profile.adaptedAt : undefined); })
       .catch((e) => setError((e as Error).message));
   }, []);
   const interviewing = sessions.some((x) => x.kind === "profile" && x.phase !== "done");
@@ -399,6 +400,13 @@ export function Home({ subjectId }: { subjectId: string | null }) {
       <ErrorNote message={error ?? lib.error} />
       {!hasProfile && !interviewing && !skipped && (
         <ProfileBanner onSkip={() => { localStorage.setItem("lh.skipProfile", "1"); setSkipped(true); }} />
+      )}
+      {adaptedAt !== undefined && sessions.filter((x) => x.kind === "learn" && x.phase === "done" && (!adaptedAt || x.updatedAt > adaptedAt)).length >= 3 && (
+        <a href="#/profile" className="flex items-center gap-4 rounded-xl border border-nebula/25 bg-[linear-gradient(90deg,var(--color-nebula-dim),transparent_70%)] px-5 py-3.5 text-[13.5px] transition-colors hover:border-nebula/50">
+          <FlaskConical className="size-5 shrink-0 text-nebula" />
+          <span className="flex-1"><span className="text-bright">Bạn đã học thêm vài buổi.</span> <span className="text-muted">Xem AI đề xuất chỉnh cách dạy dựa trên hành vi học thật của bạn.</span></span>
+          <span className="text-xs text-muted">Thử nghiệm cách học</span>
+        </a>
       )}
       <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-5 [animation-delay:60ms]">
         <Card>
