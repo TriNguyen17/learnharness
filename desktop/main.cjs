@@ -95,10 +95,27 @@ async function createWindow() {
 }
 
 /** Nút mic: mở cửa sổ Chrome nhỏ nghe tiếng Việt, chờ chữ gửi về qua server. */
+/** Vé nghe đang mở (chỉ một phiên nghe một lúc); nút micro bấm lần nữa thì hủy vé này. */
+let voiceId = null;
+ipcMain.handle("lh:cancelListen", async () => {
+  if (voiceId) await fetch(`${base}/api/voice/${voiceId}/cancel`, { method: "POST" }).catch(() => {});
+});
 ipcMain.handle("lh:listen", async () => {
+  if (voiceId) throw new Error("Đang nghe ở một cửa sổ khác.");
   const chrome = chromePath(process.env, (p) => fs.existsSync(p));
   if (!chrome) throw new Error("Cần cài Google Chrome để nói thay vì gõ.");
-  const { id } = await (await fetch(`${base}/api/voice`, { method: "POST" })).json();
+  const created = await fetch(`${base}/api/voice`, { method: "POST" });
+  if (!created.ok) throw new Error("Không tạo được phiên nghe.");
+  const { id } = await created.json();
+  voiceId = id;
+  try {
+    return await waitVoice(id, chrome);
+  } finally {
+    voiceId = null;
+  }
+});
+
+async function waitVoice(id, chrome) {
   const profile = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "LearnHarness", "voice");
   spawn(chrome, chromeArgs(`${base}/#/voice/${id}`, profile), { detached: true, stdio: "ignore" }).unref();
   const until = Date.now() + 180_000;
@@ -110,7 +127,7 @@ ipcMain.handle("lh:listen", async () => {
     if (r.status === "cancelled") { win?.focus(); return null; }
   }
   return null;
-});
+}
 
 app.on("second-instance", () => {
   if (!win) return;
