@@ -140,3 +140,17 @@ test("asking for a hint without new thinking does not count as another off-track
   const r = coach.apply(ctx, respond("off_track", "gợi ý nhỏ") as never);
   expect(r.session.practice).toMatchObject({ level: 3, exOffTrack: 1 });
 });
+
+test("interleaved practice takes weak claims from different subjects, at most two per subject", async () => {
+  const t = await setup();
+  const other = await new SubjectStore(t.dir).create({ name: "Python", field: "" });
+  await t.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, claim("p1", "List comprehension", [0, 2], other.id), claim("p2", "Generator", [0, 0], other.id), claim("p3", "Decorator", [0, 1], other.id)] }, out: null }));
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true });
+  await t.orch.idle(s.id);
+  const ids = (await t.sessions.load(s.id))!.practice!.claimIds;
+  expect(ids.length).toBeLessThanOrEqual(5);
+  expect(ids.filter((x) => x.startsWith("p")).length).toBe(2);
+  expect(ids.some((x) => x === "c2" || x === "c3")).toBe(true);
+  expect(t.engine.calls.at(-1)!.prompt).toContain("xen kẽ");
+});

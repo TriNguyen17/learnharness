@@ -1,4 +1,4 @@
-import { Layers3, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
+import { Layers3, Pencil, Play, Plus, Search, Shuffle, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Card } from "../../../server/store/cards";
 import { MASTERY_LABEL, mastery, type Claim } from "../../../shared/graph";
@@ -56,6 +56,7 @@ export function CardsPage({ sessionId }: { sessionId: string | null }) {
         sub="Thẻ do chính bạn viết, xếp lịch ôn bằng FSRS: nhớ tốt thì lâu mới hỏi lại, quên thì hỏi sớm. AI chỉ góp ý khi bạn nhờ."
         actions={
           <div className="flex gap-2">
+            <Button title="Luyện bài trộn từ nhiều môn: khó hơn lúc luyện nhưng nhớ lâu hơn (Rohrer)" onClick={async () => { try { go(`/s/${(await api.practice({ interleave: true })).id}`); } catch (e) { setError((e as Error).message); } }}><Shuffle />Luyện xen kẽ</Button>
             <Button onClick={() => setEditing({})}><Plus />Viết thẻ</Button>
             <Button variant="primary" disabled={!due} onClick={() => go("/review")}><Play />Ôn ngay{due ? ` (${due})` : ""}</Button>
           </div>

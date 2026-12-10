@@ -113,7 +113,7 @@ test("GET /api/profile → { profile: null, calibration } initially; PUT edits s
   expect((await t.json("PUT", "/api/profile", { summary: 3 })).status).toBe(400);
 });
 
-test("POST /api/profile/interview creates a profile session; GET /api/methods returns 14 cards", async () => {
+test("POST /api/profile/interview creates a profile session; GET /api/methods returns 24 cards", async () => {
   const t = await setup(() => ({ notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } }));
   const r = await t.app.request("/api/profile/interview", { method: "POST" });
   expect(r.status).toBe(201);
@@ -121,7 +121,7 @@ test("POST /api/profile/interview creates a profile session; GET /api/methods re
   expect(s.kind).toBe("profile");
   await t.orch.idle(s.id);
   const methods = await (await t.app.request("/api/methods")).json();
-  expect(methods).toHaveLength(14);
+  expect(methods).toHaveLength(24);
   expect(methods[0]).toHaveProperty("name");
 });
 

@@ -47,7 +47,7 @@ export const coach: Role<CoachTurn> = {
               ? "Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý tối thiểu trong `hint` để họ đi tiếp một bước. Không lộ lời giải."
               : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
     return join([
-      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.`,
+      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? "\nĐây là buổi luyện xen kẽ nhiều môn: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào." : ""}`,
       claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => `- [${c.id}] ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "",
       ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
       formatProfile(ctx.profile, ctx.calibration),

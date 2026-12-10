@@ -53,7 +53,7 @@ test("loadSettings returns DEFAULT_SETTINGS when missing; saveSettings persists 
   expect(s.roles.planner).toEqual({ engine: "claude", model: "opus", effort: "high" });
   expect(s.roles.profiler).toEqual({ engine: "claude", model: "sonnet", effort: "medium" });
   expect(s.roles.teacher.effort).toBe("high");
-  expect(s.enabledMethods.length).toBe(14);
+  expect(s.enabledMethods.length).toBe(24);
   await saveSettings(dir, { ...s, vaultPath: "/mnt/c/Vault" });
   expect((await loadSettings(dir)).vaultPath).toBe("/mnt/c/Vault");
 });

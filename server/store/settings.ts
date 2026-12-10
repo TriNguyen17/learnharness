@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { METHOD_IDS, Settings } from "../../shared/schemas";
+import { FIRST_METHOD_IDS, METHOD_IDS, Settings } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -19,13 +19,19 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   reviewLectures: true,
   enabledMethods: [...METHOD_IDS],
+  knownMethods: [...METHOD_IDS],
   vaultPath: null,
 };
 
 export async function loadSettings(dir: string): Promise<Settings> {
-  return (await readJson(join(dir, "settings.json"), Settings)) ?? structuredClone(DEFAULT_SETTINGS);
+  const s = await readJson(join(dir, "settings.json"), Settings);
+  if (!s) return structuredClone(DEFAULT_SETTINGS);
+  // Phương pháp mới ra sau lần lưu cuối: bật sẵn (người dùng tắt sau nếu muốn), không đụng tới phương pháp họ đã tắt.
+  const known = new Set(s.knownMethods.length ? s.knownMethods : FIRST_METHOD_IDS);
+  const fresh = METHOD_IDS.filter((m) => !known.has(m));
+  return fresh.length ? { ...s, enabledMethods: [...s.enabledMethods, ...fresh], knownMethods: [...METHOD_IDS] } : s;
 }
 
 export async function saveSettings(dir: string, s: Settings): Promise<void> {
-  await writeJsonAtomic(join(dir, "settings.json"), Settings.parse(s));
+  await writeJsonAtomic(join(dir, "settings.json"), Settings.parse({ ...s, knownMethods: [...METHOD_IDS] }));
 }

@@ -136,7 +136,7 @@ export class Orchestrator {
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
    * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean }): Promise<Session> {
     const g = await this.graph.load();
     let picked = i.claimIds?.length ? g.claims.filter((c) => i.claimIds!.includes(c.id))
       : i.sessionId ? g.claims.filter((c) => c.sources.some((x) => x.sessionId === i.sessionId))
@@ -146,15 +146,24 @@ export class Orchestrator {
       const weak = picked.filter((c) => mastery(c) !== "solid");
       picked = (weak.length ? weak : picked).sort((a, b) => (mastery(a) === "shaky" ? 0 : 1) - (mastery(b) === "shaky" ? 0 : 1) || ratio(a) - ratio(b));
     }
+    if (i.interleave) {
+      // Xen kẽ: lấy lần lượt từ từng môn, tối đa 2 mệnh đề mỗi môn.
+      const groups = new Map<string, typeof picked>();
+      for (const c of picked) groups.set(c.subjectId ?? "", [...(groups.get(c.subjectId ?? "") ?? []), c]);
+      const out: typeof picked = [];
+      for (let round = 0; round < 2 && out.length < 5; round++) for (const g of groups.values()) if (g[round] && out.length < 5) out.push(g[round]);
+      picked = out;
+    }
     picked = picked.slice(0, 5);
     if (!picked.length) throw new InputError("Chưa có mệnh đề nào để luyện. Học xong một buổi để AI ghi kiến thức vào đồ thị trước.");
-    const subjectId = i.subjectId ?? picked.find((c) => c.subjectId)?.subjectId ?? null;
+    const subjects = new Set(picked.map((c) => c.subjectId));
+    const subjectId = i.subjectId ?? (subjects.size === 1 ? picked.find((c) => c.subjectId)?.subjectId ?? null : null);
     const head = picked[0].text.replace(/\$/g, "");
-    const title = `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
+    const title = i.interleave ? `Luyện xen kẽ: ${picked.length} ý từ ${subjects.size} môn` : `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
       goal: picked.map((c) => c.text).join("\n"), phase: "practice",
-      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 },
+      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave },
     });
     if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
     return this.start(s, "coach", "exercise");

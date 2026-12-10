@@ -77,7 +77,7 @@ export async function extractNotes(
     ].join("\n\n");
     const oldIds = new Set(related.map((c) => c.id));
     const res = await runStructured(d.engineFor(ref), {
-      role: "extractor", expect: "notes", system: await buildSystemPrompt("extractor", []), prompt,
+      role: "extractor", expect: "notes", system: await buildSystemPrompt("extractor", d.settings.enabledMethods), prompt,
       model: ref.model, effort: ref.effort, signal: new AbortController().signal,
       meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
     }, ExtractTurn, (o) => {

@@ -1,5 +1,5 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from "d3-force";
-import { ArrowRight, BookOpen, Dumbbell, Layers3, Network, NotebookPen, Search, X } from "lucide-react";
+import { ArrowRight, BookOpen, Dumbbell, Layers3, Network, NotebookPen, Search, Shuffle, X } from "lucide-react";
 import { ImportNotes } from "../components/ImportNotes";
 import { useDropTarget } from "../drop";
 import { CardEditor } from "../components/CardEditor";
@@ -208,6 +208,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
           <option value="_none">Chưa xếp môn</option>
         </Select>
         <Button onClick={() => setImporting([])}><NotebookPen />Nhập ghi chú</Button>
+        <Button title="Luyện bài trộn các mệnh đề yếu từ nhiều môn" onClick={async () => { try { go(`/s/${(await api.practice({ interleave: true, ...(subject && subject !== "_none" ? { subjectId: subject } : {}) })).id}`); } catch (e) { setError((e as Error).message); } }}><Shuffle />Luyện xen kẽ</Button>
         <div role="radiogroup" aria-label="Cách sắp xếp" className="flex gap-0.5 rounded-md border border-line-strong p-0.5">
           {([["free", "Tự do"], ["depth", "Theo độ sâu suy luận"]] as const).map(([id, label]) => (
             <button key={id} type="button" role="radio" aria-checked={mode === id} onClick={() => setMode(id)}

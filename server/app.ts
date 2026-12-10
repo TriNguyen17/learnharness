@@ -180,7 +180,7 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true });
   });
   app.post("/api/practice", async (c) => {
-    const i = await body(c, z.strictObject({ claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional() }));
+    const i = await body(c, z.strictObject({ claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional() }));
     return c.json(await d.orch.createPracticeSession(i), 201);
   });
   /** Chép chữ từ một file (ảnh bài làm viết tay…) mà không lưu lại; dùng để điền vào ô suy nghĩ. */

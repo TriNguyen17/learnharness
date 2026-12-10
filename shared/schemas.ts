@@ -13,7 +13,11 @@ export type RoleName = z.infer<typeof RoleName>;
 export const METHOD_IDS = [
   "metalearning", "big_picture", "intuition", "invention", "socratic", "feynman", "retrieval",
   "elaboration", "mastery", "dual_coding", "confusion_compass", "plain_language", "reflection", "pareto",
+  // Chặng 2–5
+  "zettelkasten", "experiment", "drill", "directness", "deliberate_practice", "interleaving", "polya", "diffuse", "chunking", "pomodoro",
 ] as const;
+/** 14 phương pháp có từ chặng 1: file cài đặt cũ không có knownMethods coi như đã biết các phương pháp này. */
+export const FIRST_METHOD_IDS = METHOD_IDS.slice(0, 14);
 export const MethodId = z.enum(METHOD_IDS);
 export type MethodId = z.infer<typeof MethodId>;
 
@@ -35,6 +39,8 @@ export const Settings = z.strictObject({
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
   enabledMethods: z.array(MethodId),
+  /** Các phương pháp người dùng đã từng thấy; phương pháp mới thêm sau được bật sẵn một lần. */
+  knownMethods: z.array(z.string()).default([]),
   vaultPath: z.string().nullable(),
 });
 export type Settings = z.infer<typeof Settings>;
@@ -120,6 +126,8 @@ export const PracticeState = z.strictObject({
   /** Gợi ý đã dùng và số lần lệch hướng liên tiếp trong bài hiện tại. */
   exHints: z.number().int(),
   exOffTrack: z.number().int(),
+  /** Luyện xen kẽ nhiều môn/chủ đề (Rohrer). */
+  interleave: z.boolean().default(false),
 });
 export type PracticeState = z.infer<typeof PracticeState>;
 
