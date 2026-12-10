@@ -1,5 +1,5 @@
 import { Layers3, LayoutDashboard, Library, Network, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
 import { subjectStats } from "../../shared/subjects";
@@ -12,15 +12,17 @@ import { SubjectDot } from "./components/SubjectDialog";
 import { useLibrary } from "./library";
 import { cn } from "./lib/cn";
 import { Home } from "./pages/Home";
-import { Profile } from "./pages/Profile";
-import { SessionPage } from "./pages/SessionPage";
-import { CardsPage } from "./pages/Cards";
-import { GraphPage } from "./pages/Graph";
-import { ReviewPage } from "./pages/Review";
-import { Settings } from "./pages/Settings";
-import { VoicePage } from "./pages/Voice";
-import { SubjectPage } from "./pages/Subject";
-import { Subjects } from "./pages/Subjects";
+// Trang chủ nạp ngay; các trang khác (Markdown, KaTeX, tô màu code, đồ thị lực hút…) chỉ nạp khi mở tới.
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType<any>>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
+const Profile = page(() => import("./pages/Profile"), "Profile");
+const SessionPage = page(() => import("./pages/SessionPage"), "SessionPage");
+const CardsPage = page(() => import("./pages/Cards"), "CardsPage");
+const GraphPage = page(() => import("./pages/Graph"), "GraphPage");
+const ReviewPage = page(() => import("./pages/Review"), "ReviewPage");
+const Settings = page(() => import("./pages/Settings"), "Settings");
+const VoicePage = page(() => import("./pages/Voice"), "VoicePage");
+const SubjectPage = page(() => import("./pages/Subject"), "SubjectPage");
+const Subjects = page(() => import("./pages/Subjects"), "Subjects");
 import { go, useRoute, type Route } from "./router";
 
 function NavItem({ href, icon, label, active, count }: { href: string; icon: ReactNode; label: string; active: boolean; count?: number }) {
@@ -175,11 +177,12 @@ function Sidebar({ route }: { route: Route }) {
 
 export function App() {
   const route: Route = useRoute();
-  if (route.name === "voice") return <VoicePage id={route.id} />;
+  if (route.name === "voice") return <Suspense fallback={null}><VoicePage id={route.id} /></Suspense>;
   return (
     <div className="flex min-h-screen">
       <Sidebar route={route} />
       <main className="bg-grid relative min-w-0 flex-1">
+        <Suspense fallback={<div className="flex h-screen items-center justify-center text-sm text-muted">Đang mở…</div>}>
         {route.name === "home" && <Home subjectId={route.subjectId} />}
         {route.name === "subjects" && <Subjects />}
         {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
@@ -189,6 +192,7 @@ export function App() {
         {route.name === "review" && <ReviewPage />}
         {route.name === "settings" && <Settings />}
         {route.name === "profile" && <Profile />}
+        </Suspense>
       </main>
       <CommandPalette />
       <DropOverlay />
