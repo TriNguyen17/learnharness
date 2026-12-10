@@ -44,4 +44,21 @@ function isAppUrl(url, base) {
   }
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl };
+/**
+ * Báo server tắt rồi chờ nó thoát hẳn (lượt AI đang chạy được lưu, note Obsidian ghi xong), tối đa waitMs.
+ * Electron thoát sớm hơn thì Windows dừng luôn wsl.exe con, có thể cắt ngang lúc server đang lưu.
+ * Trả true khi server đã tắt.
+ */
+async function stopServer(base, f = fetch, { waitMs = 4000, everyMs = 150 } = {}) {
+  const ok = await f(`${base}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+  if (!ok) return false;
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    const alive = await f(`${base}/api/health`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false);
+    if (!alive) return true;
+  }
+  return false;
+}
+
+module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer };

@@ -29,6 +29,11 @@ export class VoiceRelay {
     return true;
   }
 
+  /** Xem trạng thái mà không lấy vé (cửa sổ Chrome hỏi xem app đã hủy chưa; vé xong vẫn để app lấy chữ). */
+  peek(id: string): VoiceResult["status"] {
+    return this.tickets.get(id)?.status ?? "missing";
+  }
+
   /** Chờ tối đa ms; vé xong thì xóa luôn. */
   async wait(id: string, ms: number): Promise<VoiceResult> {
     const t = this.tickets.get(id);

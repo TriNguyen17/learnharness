@@ -142,7 +142,9 @@ export function createApp(d: AppDeps): Hono {
     const { text } = await body(c, z.strictObject({ text: z.string().max(4000).nullable() }));
     return voice.put(c.req.param("id"), text) ? c.json({ ok: true }) : c.json({ error: "Phiên nghe đã hết hạn." }, 404);
   });
-  // sendBeacon khi cửa sổ nghe bị đóng giữa chừng.
+  // Cửa sổ Chrome đang nghe hỏi định kỳ: app đã hủy (bấm lại nút mic) hay vé đã hết thì tự đóng.
+  app.get("/api/voice/:id/state", (c) => c.json({ status: voice.peek(c.req.param("id")) }));
+  // sendBeacon khi cửa sổ nghe bị đóng giữa chừng; app desktop gọi khi bấm lại nút mic.
   app.post("/api/voice/:id/cancel", (c) => {
     voice.put(c.req.param("id"), null);
     return c.json({ ok: true });

@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl } = require("./lib.cjs");
+const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -140,12 +140,12 @@ app.on("second-instance", () => {
   win.focus();
 });
 
-// Đóng app là tắt hẳn: báo server tự tắt (lỗi thì bỏ qua, ví dụ server đã tắt từ nút nguồn).
+// Đóng app là tắt hẳn: báo server tự tắt và chờ nó lưu xong rồi mới thoát (lỗi thì bỏ qua, ví dụ server đã tắt từ nút nguồn).
 app.on("before-quit", (e) => {
   if (quitting) return;
   quitting = true;
   e.preventDefault();
-  fetch(`${base}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(2000) }).catch(() => {}).finally(() => app.exit(0));
+  stopServer(base).catch(() => {}).finally(() => app.exit(0));
 });
 
 app.whenReady().then(() => {

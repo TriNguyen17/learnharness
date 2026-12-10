@@ -9,6 +9,7 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   chromeArgs(url: string, profile: string): string[];
   isExternal(url: string, base: string): boolean;
   isAppUrl(url: string, base: string): boolean;
+  stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
 };
 
 test("serveArgs starts serve.sh in the right distro with port and node", () => {
@@ -36,6 +37,21 @@ test("isExternal: only links leaving the app open in the default browser", () =>
   expect(lib.isExternal("javascript:alert(1)", "http://127.0.0.1:4321")).toBe(false);
 });
 
+test("stopServer asks the server to shut down and waits until it is really gone", async () => {
+  const seen: string[] = [];
+  let alive = 3;
+  const f = async (url: string) => {
+    seen.push(url.replace("http://127.0.0.1:4321", ""));
+    if (url.endsWith("/api/shutdown")) return { ok: true };
+    if (alive-- > 0) return { ok: true };
+    throw new Error("ECONNREFUSED");
+  };
+  expect(await lib.stopServer("http://127.0.0.1:4321", f, { everyMs: 1 })).toBe(true);
+  expect(seen).toEqual(["/api/shutdown", "/api/health", "/api/health", "/api/health", "/api/health"]);
+  // Server đã tắt sẵn (lệnh tắt lỗi) thì không chờ.
+  expect(await lib.stopServer("http://127.0.0.1:4321", async () => { throw new Error("down"); }, { everyMs: 1 })).toBe(false);
+});
+
 test("VoiceRelay: wait resolves when text arrives, cancel gives null, unknown or expired tickets are gone", async () => {
   vi.useFakeTimers();
   const r = new VoiceRelay(60_000);
@@ -54,6 +70,20 @@ test("VoiceRelay: wait resolves when text arrives, cancel gives null, unknown or
   await vi.advanceTimersByTimeAsync(61_000);
   expect(await r.wait(id3, 10)).toEqual({ status: "missing", text: null });
   vi.useRealTimers();
+});
+
+test("VoiceRelay.peek shows the state without taking the ticket, so the app can still read the text", async () => {
+  const r = new VoiceRelay(60_000);
+  const id = r.create();
+  expect(r.peek(id)).toBe("pending");
+  r.put(id, "đáp án C");
+  expect(r.peek(id)).toBe("done");
+  expect(r.peek(id)).toBe("done");
+  expect(await r.wait(id, 10)).toEqual({ status: "done", text: "đáp án C" });
+  expect(r.peek(id)).toBe("missing");
+  const id2 = r.create();
+  r.put(id2, null);
+  expect(r.peek(id2)).toBe("cancelled");
 });
 
 test("installer: Electron app package and shortcut straight to LearnHarness.exe", () => {
