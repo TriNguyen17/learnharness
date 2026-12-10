@@ -66,6 +66,12 @@ export const api = {
   subjects: () => call<{ subjects: Subject[] }>("GET", "/subjects").then((r) => r.subjects),
   createSubject: (s: SubjectEdit) => call<Subject>("POST", "/subjects", s),
   updateSubject: (id: string, s: SubjectEdit) => call<Subject>("PUT", `/subjects/${id}`, s),
+  addSubjectMaterial: (id: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<Subject>("POST", `/subjects/${id}/materials`, f);
+  },
+  removeSubjectMaterial: (id: string, mid: string) => call<Subject>("DELETE", `/subjects/${id}/materials/${mid}`),
   deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
   setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

@@ -1,6 +1,5 @@
 import { FileUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ACCEPTED_EXTENSIONS } from "../../../shared/filetypes";
 import { collectFiles, currentTarget, setPending } from "../drop";
 import { go } from "../router";
 
@@ -58,7 +57,7 @@ export function DropOverlay() {
           <div className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-star/50 bg-star-dim/30">
             <FileUp className="size-10 text-star" />
             <p className="text-[17px] font-medium text-bright">{label}</p>
-            <p className="max-w-[70ch] text-center text-xs text-muted">Nhận cả thư mục. Đọc được: {ACCEPTED_EXTENSIONS.join(" ")}. Ảnh và PDF scan được Claude đọc.</p>
+            <p className="max-w-[70ch] text-center text-[13px] text-muted">Nhận cả thư mục. Đọc được văn bản, PDF, Word, PowerPoint, EPUB, trang web, code, notebook và ảnh; ảnh và PDF scan được Claude đọc.</p>
           </div>
         </div>
       )}

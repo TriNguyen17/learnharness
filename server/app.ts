@@ -175,6 +175,17 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));
   app.post("/api/subjects", async (c) => c.json(await subjects.create(await body(c, SubjectInput)), 201));
   app.put("/api/subjects/:id", async (c) => c.json(await subjects.update(c.req.param("id"), await body(c, SubjectInput))));
+  app.post("/api/subjects/:id/materials", async (c) => {
+    if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
+    const id = c.req.param("id");
+    if (!(await subjects.load()).subjects.some((s) => s.id === id)) throw new SubjectNotFound();
+    const files = asFiles((await c.req.parseBody({ all: true })).file);
+    if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
+    const [m] = await readFiles(files);
+    if (m.usage) console.log(`Đọc ${m.name} cho kho môn: ${m.usage.input + m.usage.output} token (${m.usage.model}).`);
+    return c.json(await subjects.addMaterial(id, m), 201);
+  });
+  app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
   app.delete("/api/subjects/:id", async (c) => {
     await subjects.remove(c.req.param("id"));
     return c.json({ ok: true });

@@ -7,6 +7,7 @@ import { InlineMarkdown } from "../components/Markdown";
 import { PageHeader } from "../components/PageHeader";
 import { Progress, SessionTable } from "../components/SessionTable";
 import { SubjectDialog } from "../components/SubjectDialog";
+import { SubjectLibrary } from "../components/SubjectLibrary";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { dueLabel, relTime } from "../labels";
@@ -82,6 +83,7 @@ export function SubjectPage({ id }: { id: string }) {
         <div className="grid grid-cols-[minmax(0,8fr)_minmax(0,4fr)] items-start gap-5">
           <SessionTable sessions={mine} subjects={subjects} showSubject={false} title="Buổi học trong môn" empty="Môn này chưa có buổi học nào. Bấm 'Buổi học mới' để bắt đầu." />
           <div className="flex flex-col gap-5">
+            {subject && <SubjectLibrary subject={subject} />}
             <Card>
               <CardHeader icon={<CalendarClock />}><CardTitle>Lịch ôn</CardTitle></CardHeader>
               <CardContent className="py-3">

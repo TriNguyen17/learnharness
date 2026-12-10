@@ -229,3 +229,23 @@ test("an image dropped into a session is transcribed by the reader role and its 
   expect(after.materials.at(-1)).toMatchObject({ name: "de.png", kind: "image" });
   expect(after.usage.some((u: { role: string }) => u.role === "reader")).toBe(true);
 });
+
+test("subject library: add and remove files; a new session in that subject sees library excerpts in its first prompt", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const f = new FormData();
+  f.append("file", new File(["Quy tắc L'Hôpital dùng khi giới hạn có dạng 0/0."], "giao-trinh.md"));
+  const r = await t.app.request(`/api/subjects/${sub.id}/materials`, { method: "POST", body: f });
+  expect(r.status).toBe(201);
+  const after = await r.json();
+  expect(after.materials).toHaveLength(1);
+  expect(after.materials[0]).toMatchObject({ name: "giao-trinh.md", kind: "text" });
+  const s = await (await t.json("POST", "/api/sessions", { ...goal, subjectId: sub.id })).json();
+  await t.orch.idle(s.id);
+  const engine = (t.orch as unknown as { d: { engineFor: () => { calls: { prompt: string }[] } } }).d.engineFor();
+  expect(engine.calls[0].prompt).toContain("L'Hôpital");
+  const del = await t.json("DELETE", `/api/subjects/${sub.id}/materials/${after.materials[0].id}`);
+  expect((await del.json()).materials).toEqual([]);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}/materials/nope`)).status).toBe(404);
+  expect((await t.app.request(`/api/subjects/khong-co/materials`, { method: "POST", body: f })).status).toBe(404);
+});

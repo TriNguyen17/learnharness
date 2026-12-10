@@ -17,7 +17,7 @@ import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
-import { SubjectNotFound, SubjectStore } from "./store/subjects";
+import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -298,6 +298,16 @@ export class Orchestrator {
     while (cur) cur = await this.turn(id, cur.role, cur.expect);
   }
 
+  /** Tài liệu của buổi cộng kho tài liệu của môn chứa buổi đó. */
+  private async materialsFor(s: Session): Promise<{ meta: MaterialMeta; text: string }[]> {
+    const own = await loadMaterialTexts(this.d.dir, s.id, s.materials);
+    if (s.kind !== "learn") return own;
+    const subjects = this.subjects;
+    const [file, subjectOf] = await Promise.all([subjects.load(), subjects.resolver()]);
+    const sub = file.subjects.find((x) => x.id === subjectOf(s));
+    return sub?.materials.length ? [...own, ...(await loadMaterialTexts(this.d.dir, subjectOwner(sub.id), sub.materials))] : own;
+  }
+
   /** Trí nhớ theo môn: các buổi khác cùng môn, bỏ buổi này và buổi gốc (buổi gốc đã có mục riêng). */
   private async memoryFor(s: Session, all: Session[]): Promise<string | null> {
     if (s.kind !== "learn") return null;
@@ -322,7 +332,7 @@ export class Orchestrator {
       if (!role) throw new Error(`Vai ${roleName} không chạy trong buổi học.`);
       const ctx: RoleContext = {
         session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
-        materials: await loadMaterialTexts(this.d.dir, s.id, s.materials),
+        materials: await this.materialsFor(s),
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
       };

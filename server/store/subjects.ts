@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { SUBJECT_COLORS, fold } from "../../shared/subjects";
+import { MaterialMeta } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
+import { deleteMaterialText, saveMaterialText } from "./materials";
+
+export const MAX_SUBJECT_MATERIALS = 200;
+/** Thư mục chữ tài liệu của kho môn, cạnh thư mục của từng buổi học. */
+export const subjectOwner = (subjectId: string) => `subject-${subjectId}`;
 
 export const Subject = z.strictObject({
   id: z.string(),
@@ -10,6 +16,8 @@ export const Subject = z.strictObject({
   field: z.string(),
   color: z.string(),
   createdAt: z.string(),
+  /** Kho tài liệu của môn; chữ lưu ở materials/subject-<id>/. File cũ chưa có trường này → []. */
+  materials: z.array(MaterialMeta).default([]),
 });
 export type Subject = z.infer<typeof Subject>;
 
@@ -29,14 +37,14 @@ export const SubjectInput = z.strictObject({
 export type SubjectInput = z.input<typeof SubjectInput>;
 
 export class SubjectNotFound extends Error {
-  constructor() { super("Không tìm thấy môn học."); }
+  constructor(message = "Không tìm thấy môn học.") { super(message); }
 }
 export class SubjectInputError extends Error {}
 
 export class SubjectStore {
   private readonly path: string;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(dir: string) {
+  constructor(private readonly dir: string) {
     this.path = join(dir, "subjects.json");
   }
 
@@ -66,7 +74,7 @@ export class SubjectStore {
       SubjectStore.check(f, i.name);
       const used = new Set(f.subjects.map((s) => s.color));
       const color = i.color ?? SUBJECT_COLORS.find((c) => !used.has(c)) ?? SUBJECT_COLORS[f.subjects.length % SUBJECT_COLORS.length];
-      const s: Subject = { id: randomUUID().replace(/-/g, "").slice(0, 12), name: i.name, field: i.field, color, createdAt: new Date().toISOString() };
+      const s: Subject = { id: randomUUID().replace(/-/g, "").slice(0, 12), name: i.name, field: i.field, color, createdAt: new Date().toISOString(), materials: [] };
       f.subjects.push(s);
       return s;
     });
@@ -89,6 +97,33 @@ export class SubjectStore {
       f.subjects = f.subjects.filter((s) => s.id !== id);
       for (const [k, v] of Object.entries(f.assignments)) if (v === id) delete f.assignments[k];
     });
+  }
+
+  /** Thêm tài liệu vào kho môn: ghi chữ trước, rồi ghi thông tin mô tả. */
+  async addMaterial(subjectId: string, m: { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean }): Promise<Subject> {
+    const sub = (await this.load()).subjects.find((s) => s.id === subjectId);
+    if (!sub) throw new SubjectNotFound();
+    if (sub.materials.length >= MAX_SUBJECT_MATERIALS) throw new SubjectInputError(`Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file.`);
+    const meta: MaterialMeta = { id: randomUUID().replace(/-/g, "").slice(0, 16), name: m.name, kind: m.kind, chars: m.text.length, truncated: m.truncated, addedAt: new Date().toISOString() };
+    await saveMaterialText(this.dir, subjectOwner(subjectId), meta.id, m.text);
+    return this.change((f) => {
+      const s = f.subjects.find((x) => x.id === subjectId);
+      if (!s) throw new SubjectNotFound();
+      s.materials.push(meta);
+      return s;
+    });
+  }
+
+  async removeMaterial(subjectId: string, materialId: string): Promise<Subject> {
+    const out = await this.change((f) => {
+      const s = f.subjects.find((x) => x.id === subjectId);
+      if (!s) throw new SubjectNotFound();
+      if (!s.materials.some((m) => m.id === materialId)) throw new SubjectNotFound("Không tìm thấy tài liệu.");
+      s.materials = s.materials.filter((m) => m.id !== materialId);
+      return s;
+    });
+    await deleteMaterialText(this.dir, subjectOwner(subjectId), materialId);
+    return out;
   }
 
   assign(sessionId: string, subjectId: string | null): Promise<void> {
