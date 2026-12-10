@@ -459,3 +459,28 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - Obsidian: mỗi mệnh đề là một note trong `LearnHarness/Kiến thức/`, có [[wikilink]] tới tiền đề, kết luận và buổi học gốc.
   - Màn "Đồ thị tri thức": bố cục lực hút hoặc theo độ sâu suy luận, lọc theo môn, tìm không dấu, bấm một mệnh đề để xem tiền đề, kết luận và mở đúng đoạn đã học. Ctrl+F tìm được cả mệnh đề.
 - **Còn để sau:** luyện tập (chặng 3), researcher có trích nguồn và AI soát bài giảng (chặng 4), flashcard FSRS và lộ trình dài hạn (chặng 5), nhập ghi chú Obsidian vào đồ thị.
+
+## Chặng 3–5: luyện tập, flashcard FSRS, kiểm chứng, lộ trình dài hạn, nhập ghi chú
+
+- **Luyện tập (vai `coach`, opus/medium):**
+  - Buổi luyện trên các mệnh đề của đồ thị: từ một mệnh đề, từ các mệnh đề yếu nhất của một môn, hoặc từ các bước của một buổi vừa học.
+  - Bài có độ khó 1–5 (số ý phải kết hợp và độ lạ), xoay vòng các loại: vận dụng, tìm lỗi, phá khái niệm (đổi giả thiết, phản ví dụ), phát minh lại.
+  - Người học nộp suy nghĩ theo từng đoạn. AI tự xét: giải được / đang đi đúng / lệch hướng. Chỉ gợi ý tối thiểu; lời giải chỉ hiện khi người học xin, và khi đó bài tính là chưa giải được.
+  - Độ khó lên khi tự giải không cần gợi ý; xuống khi xem lời giải hoặc lệch hướng 2 lần liền. Xin gợi ý không bị tính là lệch hướng.
+  - Kết quả cập nhật mức hiểu của mệnh đề trong đồ thị. Tổng kết có gợi ý một dự án nhỏ.
+  - Thả ảnh bài làm viết tay thì Claude chép vào ô suy nghĩ.
+- **Flashcard FSRS (`ts-fsrs`, retention 0.9):**
+  - Người học tự viết thẻ hỏi đáp hoặc thẻ "phát minh lại" (mặt sau hiện tiền đề trong đồ thị).
+  - Vai `carder` (sonnet/low) chỉ góp ý khi được nhờ.
+  - Ôn với 4 mức Quên / Khó / Được / Dễ, có hiện khoảng tới lần ôn sau. Kết quả cập nhật mức hiểu của mệnh đề.
+- **Kiểm chứng:**
+  - Vai `reviewer` (sonnet/medium, bật sẵn) soát từng bài giảng mới trong cùng lượt, trước khi lưu. Sai thì sửa và ghi các chỗ đã sửa; reviewer lỗi thì giữ bài gốc và ghi "chưa soát được".
+  - Vai `researcher` (opus/medium) chỉ chạy khi bấm nút. Chỉ được dùng WebSearch và WebFetch (`dontAsk`, không dùng được công cụ nào khác). Tìm 5–10 nguồn theo 80/20, ưu tiên nguồn gốc; server tự kiểm từng link (ok / chết / chưa rõ).
+  - Nguồn đã kiểm được đưa vào prompt của planner, teacher và coach.
+- **Lộ trình dài hạn (vai `curriculum`, opus/high):**
+  - Chia mục tiêu dài hạn của môn thành 4–12 buổi có phụ thuộc, dựa trên trí nhớ theo môn, đồ thị, kho tài liệu và hồ sơ. Sửa được theo góp ý.
+  - Trạng thái mỗi buổi: đã học / đang học / sẵn sàng / cần học buổi trước.
+  - "Học buổi này" tạo buổi học có sẵn mục tiêu. Planner biết vị trí của buổi trong lộ trình để không dạy tràn sang buổi khác.
+- **Nhập ghi chú vào đồ thị:**
+  - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc thả file .md/.txt; tối đa 20 note mỗi lần.
+  - Extractor chạy ở chế độ `notes`, mỗi lượt khoảng 24.000 ký tự. Nguồn của mệnh đề là note, mở được bằng `obsidian://`.
