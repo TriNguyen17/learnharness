@@ -275,7 +275,7 @@ test("stop_probe in check mode runs prober with expect 'done' and lands in repor
   expect(s.events.find((e) => e.type === "probe_done")).toMatchObject({ stoppedByLearner: true });
 });
 
-test("createLearnSession with materials stores text, adds material_added events and passes excerpts to the first prober call; addMaterial → ConflictError while running, InputError on the 11th file", async () => {
+test("createLearnSession with materials stores text, adds material_added events and passes excerpts to the first prober call; addMaterial → ConflictError while running, InputError on the 31st file", async () => {
   const t = await setup();
   let release!: () => void;
   t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); }));
@@ -287,9 +287,9 @@ test("createLearnSession with materials stores text, adds material_added events 
   release();
   await t.orch.idle(s0.id);
   expect(t.engine.calls[0].prompt).toContain("Quy tắc chuỗi cho hàm hợp.");
-  for (let i = 0; i < 9; i++) await t.orch.addMaterial(s0.id, { name: `f${i}.md`, kind: "text", text: `t${i}`, truncated: false });
-  expect((await t.sessions.load(s0.id))!.materials.length).toBe(10);
-  await expect(t.orch.addMaterial(s0.id, { name: "f11.md", kind: "text", text: "t", truncated: false })).rejects.toBeInstanceOf(InputError);
+  for (let i = 0; i < 29; i++) await t.orch.addMaterial(s0.id, { name: `f${i}.md`, kind: "text", text: `t${i}`, truncated: false });
+  expect((await t.sessions.load(s0.id))!.materials.length).toBe(30);
+  await expect(t.orch.addMaterial(s0.id, { name: "f31.md", kind: "text", text: "t", truncated: false })).rejects.toBeInstanceOf(InputError);
 });
 
 test("demo responder drives a learn session from probe to done through stop_probe, plan_accept and answers", async () => {
