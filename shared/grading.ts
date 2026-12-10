@@ -13,8 +13,11 @@ const round1 = (x: number) => Math.round(x * 10) / 10;
 export function computeCalibration(sessions: Session[]): Calibration {
   let n = 0, conf = 0, right = 0;
   for (const s of sessions) {
+    // Câu đoán trước khi học (predict) được phép sai: không tính vào độ tự tin so với thực tế.
+    const predicts = new Set(s.events.flatMap((e) => (e.type === "question" && e.role === "predict" ? [e.question.id] : [])));
     for (const e of s.events) {
-      if (e.type !== "answer" || e.correct === null || e.answer.confidence === null) continue;
+      if (e.type !== "answer" || e.correct === null || e.answer.confidence === null || e.answer.dontKnow) continue;
+      if (predicts.has(e.answer.questionId)) continue;
       n++;
       conf += e.answer.confidence;
       if (e.correct) right++;

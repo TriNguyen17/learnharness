@@ -19,7 +19,7 @@ const Ctor = (): RecognitionCtor | null => {
 const PRIVACY = "Âm thanh được gửi tới máy chủ nhận dạng giọng nói của trình duyệt (Google hoặc Microsoft), không qua LearnHarness.";
 
 /** Có trong app desktop (Electron): nghe qua một cửa sổ Chrome nhỏ, vì Electron không tự nhận giọng nói được. */
-type Desktop = { desktop: true; listen: () => Promise<string | null> };
+type Desktop = { desktop: true; listen: () => Promise<string | null>; cancelListen?: () => Promise<void> };
 const desktop = (): Desktop | null => (window as unknown as { lh?: Desktop }).lh ?? null;
 
 /** Nút micro: nghe tiếng Việt và trả chữ đã nhận ra. Ẩn khi trình duyệt không hỗ trợ. */
@@ -37,7 +37,8 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
 
   const toggle = async () => {
     if (lh) {
-      if (on) return;
+      // Bấm lại khi đang nghe: hủy phiên nghe (cửa sổ Chrome tự đóng, listen() trả null).
+      if (on) return void lh.cancelListen?.();
       setError(null);
       setOn(true);
       try {
@@ -66,7 +67,12 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
     rec.current = r;
     setError(null);
     setOn(true);
-    r.start();
+    try {
+      r.start();
+    } catch (e) {
+      setOn(false);
+      setError(`Không bật được micro: ${(e as Error).message}`);
+    }
   };
 
   return (
@@ -102,7 +108,10 @@ export function SpeakButton({ markdown }: { markdown: string }) {
       speechSynthesis.cancel();
       return setSpeaking(false);
     }
-    const u = new SpeechSynthesisUtterance(speakableText(markdown));
+    const text = speakableText(markdown);
+    // Đoạn không có chữ đọc được thì không gọi speak: có máy không bao giờ báo onend và nút kẹt ở "đang đọc".
+    if (!text.trim()) return;
+    const u = new SpeechSynthesisUtterance(text);
     u.lang = "vi-VN";
     const vi = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("vi"));
     if (vi) u.voice = vi;

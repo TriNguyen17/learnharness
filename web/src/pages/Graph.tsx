@@ -57,6 +57,7 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: {
   const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
   const m = mastery(c);
   const [writing, setWriting] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const List = ({ title, items }: { title: string; items: Claim[] }) => items.length ? (
     <div>
       <p className="mb-1.5 text-xs text-faint">{title}</p>
@@ -81,9 +82,16 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: {
           {subjectName(c.subjectId) && <span className="flex items-center gap-1.5 text-xs text-muted"><SubjectDot color={colorOf(c)} />{subjectName(c.subjectId)}</span>}
         </div>
         <p className="font-serif text-[16px] leading-relaxed text-bright"><InlineMarkdown>{c.text}</InlineMarkdown></p>
+        {c.userNote && (
+          <div className="mt-3 rounded-md border border-line bg-raised/40 px-3 py-2">
+            <p className="mb-1 text-[11px] font-medium text-muted">Ghi chú của bạn (từ Obsidian)</p>
+            <p className="whitespace-pre-wrap text-[13px] text-text">{c.userNote}</p>
+          </div>
+        )}
       </div>
+      <ErrorNote message={err} />
       <div className="flex gap-2">
-        <Button variant="primary" size="sm" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { alert((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
+        <Button variant="primary" size="sm" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
         <Button size="sm" onClick={() => setWriting(true)}><Layers3 />Viết thẻ</Button>
       </div>
       <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); libraryChanged(); }} />

@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { SUBJECT_COLORS } from "../../../shared/subjects";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
@@ -37,6 +38,8 @@ export function SubjectDialog({ open, subject, fields, onClose, onSaved }: {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    // Hộp này có thể nằm trong một form khác (form tạo buổi học ở Trang chủ): không để submit nổi bọt lên đó.
+    e.stopPropagation();
     if (!name.trim()) return setError("Hãy đặt tên môn.");
     setBusy(true);
     setError(null);
@@ -50,7 +53,8 @@ export function SubjectDialog({ open, subject, fields, onClose, onSaved }: {
     }
   };
 
-  return (
+  // Gắn vào body: không lồng <form> trong <form> ở DOM.
+  return createPortal(
     <dialog
       ref={ref}
       onClose={onClose}
@@ -84,7 +88,8 @@ export function SubjectDialog({ open, subject, fields, onClose, onSaved }: {
           <Button type="submit" variant="primary" disabled={busy}>{busy && <Loader2 className="animate-spin" />}{subject ? "Lưu" : "Tạo môn"}</Button>
         </div>
       </form>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 

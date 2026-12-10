@@ -138,7 +138,7 @@ function DonePanel({ s }: { s: Session }) {
 }
 
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
-  const { session: s, connected, draft } = useSession(id);
+  const { session: s, connected, draft, error: loadError } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
   useEffect(() => { api.settings().then((x) => setFocusCfg(x.focus)).catch(() => {}); }, []);
   const focus = useFocus(id, focusCfg, !!s && s.kind !== "profile" && s.phase !== "done" && !eventId);
@@ -168,12 +168,22 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     if (drafting && !eventId) document.getElementById("draft")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [drafting, eventId]);
 
+  if (!s && loadError) return <div className="flex h-screen flex-col items-center justify-center gap-3 text-muted"><p>{loadError}</p><a href="#/" className="text-sm underline">Về trang chủ</a></div>;
   if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
 
-  const send = async (input: LearnerInput) => {
+  /** Gửi một thao tác; trả false nếu server từ chối hoặc mất mạng (lỗi đã hiện), để nơi gọi giữ nguyên chữ đang viết. */
+  const send = async (input: LearnerInput): Promise<boolean> => {
     setBusy(true);
     setError(null);
-    try { await api.input(s.id, input); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try {
+      await api.input(s.id, input);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
   const answer = (a: Answer[]) => send({ type: "answers", answers: a });
   const running = s.turn.status === "running";

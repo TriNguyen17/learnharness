@@ -16,6 +16,7 @@ import { dueLabel, relTime } from "../labels";
 import { libraryChanged, useLibrary } from "../library";
 import { cn } from "../lib/cn";
 import { go } from "../router";
+import { askConfirm } from "../components/ConfirmDialog";
 
 function Metric({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -60,7 +61,7 @@ export function SubjectPage({ id }: { id: string }) {
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={() => setEditing(true)}><Pencil />Sửa</Button>
             <Button variant="ghost" className="hover:text-bad" onClick={async () => {
-              if (!confirm(`Xóa môn "${subject.name}"? Các buổi học vẫn giữ nguyên, chỉ chuyển sang "Chưa xếp môn".`)) return;
+              if (!(await askConfirm(`Xóa môn "${subject.name}"? Các buổi học vẫn giữ nguyên, chỉ chuyển sang "Chưa xếp môn".`, { confirmLabel: "Xóa môn", danger: true }))) return;
               try { await api.deleteSubject(subject.id); libraryChanged(); go("/subjects"); } catch (e) { setErr((e as Error).message); }
             }}><Trash2 />Xóa</Button>
             <Button onClick={async () => { try { go(`/s/${(await api.practice({ subjectId: subject.id })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện chỗ yếu</Button>

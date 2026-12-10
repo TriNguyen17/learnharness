@@ -278,7 +278,8 @@ export function createApp(d: AppDeps): Hono {
     const card = await cards.review(c.req.param("id"), rating);
     // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa.
     if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3);
-    return c.json(card);
+    // Kèm khoảng ôn dự kiến mới: thẻ "Quên" quay lại cuối hàng trong buổi ôn với lịch đã cập nhật.
+    return c.json({ ...card, preview: previewIntervals(card.srs, new Date()) });
   });
   app.post("/api/cards/feedback", async (c) => {
     const i = await body(c, CardInput);

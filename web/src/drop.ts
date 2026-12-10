@@ -41,16 +41,36 @@ export function usePending(onFiles: (files: File[]) => void) {
 
 type Entry = { isFile: boolean; isDirectory: boolean; name: string; file?(ok: (f: File) => void, err: (e: unknown) => void): void; createReader?(): { readEntries(ok: (es: Entry[]) => void, err: (e: unknown) => void): void } };
 
-async function walk(e: Entry, out: File[], limit: number): Promise<void> {
-  if (out.length >= limit || e.name.startsWith(".")) return;
+/** Thư mục không bao giờ chứa tài liệu học: bỏ qua để không duyệt hàng chục nghìn file. */
+const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv", ".venv", "dist", "build", "target"]);
+/** Trần số mục được duyệt trong một lần thả, kể cả file bị lọc bỏ. */
+const MAX_SCAN = 3000;
+
+type Walk = { files: File[]; skipped: number; scanned: number; limit: number };
+
+/** Duyệt một mục: chỉ đọc file app nhận được, dừng khi đủ limit hoặc đã duyệt MAX_SCAN mục; file lỗi thì bỏ qua. */
+async function walk(e: Entry, w: Walk): Promise<void> {
+  if (w.files.length >= w.limit || w.scanned >= MAX_SCAN || e.name.startsWith(".")) return;
+  w.scanned++;
   if (e.isFile && e.file) {
-    out.push(await new Promise<File>((ok, err) => e.file!(ok, err)));
-  } else if (e.isDirectory && e.createReader) {
+    if (!isAccepted(e.name)) return void w.skipped++;
+    try {
+      w.files.push(await new Promise<File>((ok, err) => e.file!(ok, err)));
+    } catch {
+      w.skipped++;
+    }
+  } else if (e.isDirectory && e.createReader && !SKIP_DIRS.has(e.name)) {
     const reader = e.createReader();
     for (;;) {
-      const batch = await new Promise<Entry[]>((ok, err) => reader.readEntries(ok, err));
+      let batch: Entry[];
+      try {
+        batch = await new Promise<Entry[]>((ok, err) => reader.readEntries(ok, err));
+      } catch {
+        return;
+      }
       if (!batch.length) break;
-      for (const c of batch) await walk(c, out, limit * 4);
+      for (const c of batch) await walk(c, w);
+      if (w.files.length >= w.limit || w.scanned >= MAX_SCAN) return;
     }
   }
 }
@@ -60,12 +80,13 @@ export async function collectFiles(dt: DataTransfer, limit = MAX_MATERIALS_PER_S
   // Phải lấy entry ngay, trước lần await đầu tiên: sau đó DataTransfer không còn dùng được.
   const entries = [...dt.items].map((i) => (i.kind === "file" ? (i as DataTransferItem & { webkitGetAsEntry?(): Entry | null }).webkitGetAsEntry?.() ?? null : null));
   const plain = [...dt.files];
-  const all: File[] = [];
-  if (entries.some(Boolean)) {
-    for (const e of entries) if (e) await walk(e, all, limit);
-  } else all.push(...plain);
-  const ok = all.filter((f) => isAccepted(f.name));
-  return { files: ok.slice(0, limit), skipped: all.length - Math.min(ok.length, limit) };
+  if (!entries.some(Boolean)) {
+    const ok = plain.filter((f) => isAccepted(f.name));
+    return { files: ok.slice(0, limit), skipped: plain.length - Math.min(ok.length, limit) };
+  }
+  const w: Walk = { files: [], skipped: 0, scanned: 0, limit };
+  for (const e of entries) if (e) await walk(e, w);
+  return { files: w.files, skipped: w.skipped };
 }
 
 export type UploadItem = { key: string; name: string; image: boolean; status: "waiting" | "uploading" | "done" | "error"; error?: string };

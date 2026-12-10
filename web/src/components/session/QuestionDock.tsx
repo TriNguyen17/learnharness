@@ -7,6 +7,7 @@ import { InlineMarkdown } from "../Markdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
 import { MicButton } from "./Voice";
+import { useStoredState } from "../../lib/stored";
 
 type Draft = { choiceIndex: number | null; dontKnow: boolean; text: string; confidence: number | null; thinking: string; readingNotes: string; myQuestions: string };
 const EMPTY: Draft = { choiceIndex: null, dontKnow: false, text: "", confidence: null, thinking: "", readingNotes: "", myQuestions: "" };
@@ -55,7 +56,7 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
               const c = parseChoice(t, opts.length);
               if (c === null) return setHeard(t);
               setHeard(null);
-              set(c === "dontKnow" ? { dontKnow: true, choiceIndex: null } : { choiceIndex: c, dontKnow: false });
+              set(c === "dontKnow" ? { dontKnow: true, choiceIndex: null, confidence: null } : { choiceIndex: c, dontKnow: false });
             }}
           />
         )}
@@ -74,7 +75,7 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
             );
           })}
           {!isProfile && (
-            <button type="button" role="radio" aria-checked={d.dontKnow} onClick={() => set({ dontKnow: true, choiceIndex: null })}
+            <button type="button" role="radio" aria-checked={d.dontKnow} onClick={() => set({ dontKnow: true, choiceIndex: null, confidence: null })}
               className={cn("rounded-xl border border-dashed px-4 py-2.5 text-left text-sm transition-colors cursor-pointer", d.dontKnow ? "border-muted bg-raised text-text" : "border-line text-muted hover:text-text")}>
               Không biết
             </button>
@@ -89,13 +90,14 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
           <Textarea rows={4} value={d.text} onChange={(e) => set({ text: e.target.value, dontKnow: false })} className="font-serif text-base" />
           {!isProfile && (
             <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm text-muted">
-              <input type="checkbox" checked={d.dontKnow} onChange={(e) => set({ dontKnow: e.target.checked })} className="accent-[#8b9be8]" />
+              <input type="checkbox" checked={d.dontKnow} onChange={(e) => set(e.target.checked ? { dontKnow: true, confidence: null } : { dontKnow: false })} className="accent-[#8b9be8]" />
               Không biết
             </label>
           )}
         </div>
       )}
-      {!isProfile && <ConfidenceSlider value={d.confidence} onChange={(v) => set({ confidence: v })} />}
+      {/* "Không biết" thì không có độ tự tin để so với kết quả. */}
+      {!isProfile && !d.dontKnow && <ConfidenceSlider value={d.confidence} onChange={(v) => set({ confidence: v })} />}
       <Field label={isProfile ? "Kể thêm (không bắt buộc)" : "Suy nghĩ của bạn (gõ thoải mái)"} value={d.thinking} onChange={(v) => set({ thinking: v })} />
       {role === "check" && <Field label="Suy nghĩ khi đọc bài giảng" value={d.readingNotes} onChange={(v) => set({ readingNotes: v })} placeholder="Chỗ nào làm bạn khựng lại, chỗ nào thấy lạ?" />}
       {(role === "predict" || role === "check" || role === "explain_back") && (
@@ -110,7 +112,7 @@ const toAnswer = (q: Question, d: Draft, text?: string): Answer => ({
   choiceIndex: q.kind === "choice" && !d.dontKnow ? d.choiceIndex : null,
   dontKnow: d.dontKnow,
   text: q.kind === "open" && !d.dontKnow ? (text ?? d.text).trim() || null : null,
-  confidence: d.confidence,
+  confidence: d.dontKnow ? null : d.confidence,
   thinking: d.thinking.trim(),
   readingNotes: d.readingNotes.trim() || null,
   myQuestions: d.myQuestions.split("\n").map((x) => x.trim()).filter(Boolean),
@@ -118,8 +120,8 @@ const toAnswer = (q: Question, d: Draft, text?: string): Answer => ({
 
 export function QuestionDock({ role, questions, onSubmit, busy }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => void; busy: boolean }) {
   const key = questions.map((q) => q.id).join(",");
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  useEffect(() => setDrafts({}), [key]);
+  // Bản nháp lưu theo bộ câu hỏi: lỡ rời trang vẫn còn; tới câu hỏi mới thì bản cũ được xóa.
+  const [drafts, setDrafts] = useStoredState<Record<string, Draft>>(`lh.draft.q.${key}`, {});
   const get = (id: string) => drafts[id] ?? EMPTY;
   const ready = questions.every((q) => {
     const d = get(q.id);
@@ -145,11 +147,12 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
 
 /** Tổng kết kiểu Feynman: giải thích lại, 3 điều rút ra, 3 bước tiếp. */
 export function WrapupForm({ question, onSubmit, busy }: { question: Question; onSubmit: (a: Answer[]) => void; busy: boolean }) {
-  const [explain, setExplain] = useState("");
-  const [lessons, setLessons] = useState("");
-  const [next, setNext] = useState("");
-  const [confidence, setConfidence] = useState<number | null>(null);
-  const [myQuestions, setMyQuestions] = useState("");
+  const k = `lh.draft.wrap.${question.id}`;
+  const [explain, setExplain] = useStoredState(`${k}.explain`, "");
+  const [lessons, setLessons] = useStoredState(`${k}.lessons`, "");
+  const [next, setNext] = useStoredState(`${k}.next`, "");
+  const [confidence, setConfidence] = useStoredState<number | null>(`${k}.confidence`, null);
+  const [myQuestions, setMyQuestions] = useStoredState(`${k}.questions`, "");
   const text = useMemo(() => `## Giải thích lại\n${explain.trim()}\n\n## 3 điều rút ra\n${lessons.trim()}\n\n## 3 bước tiếp theo\n${next.trim()}`, [explain, lessons, next]);
   return (
     <div className="flex flex-col gap-5">

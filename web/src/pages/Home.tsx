@@ -110,7 +110,7 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
         id="goal"
         className="min-h-[84px] resize-none rounded-lg px-4 py-3 text-[16px] text-bright"
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(e);
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy) void submit(e);
         }}
       />
       <div role="radiogroup" aria-label="Kiểu mục tiêu" className="grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-line-strong bg-line-strong">

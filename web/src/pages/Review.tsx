@@ -38,15 +38,15 @@ export function ReviewPage() {
   const card = queue?.[0];
 
   const rate = async (r: 1 | 2 | 3 | 4) => {
-    if (!card) return;
+    if (!card || busy) return;
     setBusy(true);
     try {
-      await api.reviewCard(card.id, r);
+      const updated = await api.reviewCard(card.id, r);
       setDone((n) => n + 1);
       setShown(false);
       setAttempt("");
       // Quên thì thẻ quay lại cuối hàng trong buổi này.
-      setQueue((q) => (q ? (r === 1 ? [...q.slice(1), q[0]] : q.slice(1)) : q));
+      setQueue((q) => (q ? (r === 1 ? [...q.slice(1), { ...q[0], srs: updated.srs, preview: updated.preview }] : q.slice(1)) : q));
       libraryChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -58,7 +58,8 @@ export function ReviewPage() {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "TEXTAREA") return;
       if (!shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setShown(true); }
-      if (shown && ["1", "2", "3", "4"].includes(e.key)) void rate(Number(e.key) as 1 | 2 | 3 | 4);
+      // Đang gửi thì bỏ qua phím: bấm hai lần không chấm một thẻ hai lần.
+      if (shown && !busy && ["1", "2", "3", "4"].includes(e.key)) void rate(Number(e.key) as 1 | 2 | 3 | 4);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);

@@ -9,19 +9,23 @@ import { InlineMarkdown } from "../Markdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
 import { MicButton } from "./Voice";
+import { askConfirm } from "../ConfirmDialog";
+import { useStoredState } from "../../lib/stored";
 
 export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", counterexample: "Phá khái niệm", reinvent: "Phát minh lại" } as const;
 
 /** Khung nộp suy nghĩ của buổi luyện: gửi từng đoạn, xin gợi ý, xem lời giải, sang bài khác, kết thúc. */
-export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<void>; busy: boolean }) {
-  const [text, setText] = useState("");
+export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<boolean>; busy: boolean }) {
+  const exerciseId = s.events.findLast((e) => e.type === "exercise")?.id ?? "none";
+  // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
+  const [text, setText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
   const submit = async (wantHint: boolean) => {
-    await send({ type: "practice_attempt", text, wantHint });
-    setText("");
+    // Chỉ xóa ô khi đã gửi được: lỗi 409/mất mạng thì bài viết vẫn còn nguyên.
+    if (await send({ type: "practice_attempt", text, wantHint })) setText("");
   };
   // Thả ảnh bài làm viết tay: Claude chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
@@ -55,13 +59,13 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     <div className="flex flex-col gap-3 rounded-xl border border-star/30 bg-surface p-5">
       <div className="flex items-center gap-2 text-[13px] text-muted"><Dumbbell className="size-4 text-star" />Viết suy nghĩ của bạn, gửi từng đoạn. AI xem bạn đang đi đúng hướng chưa, chỉ gợi ý khi cần.</div>
       <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mình thử… vì…  (thả ảnh bài làm viết tay vào đây để chép thành chữ)"
-        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim()) void submit(false); }} />
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !busy && !reading) void submit(false); }} />
       {reading && <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" />Claude đang chép bài làm…</p>}
       {error && <p className="text-xs text-bad">{error}</p>}
       <div className="flex items-center gap-2">
         <MicButton onText={(t) => setText((old) => (old ? `${old} ${t}` : t))} disabled={busy} />
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { if (confirm("Xem lời giải? Bài này sẽ tính là chưa giải được.")) void send({ type: "practice_solution" }); }}><Eye />Xem lời giải</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={async () => { if (await askConfirm("Xem lời giải? Bài này sẽ tính là chưa giải được.", { confirmLabel: "Xem lời giải" })) void send({ type: "practice_solution" }); }}><Eye />Xem lời giải</Button>
         <Button size="sm" disabled={busy} onClick={() => submit(true)}><Lightbulb />Xin gợi ý</Button>
         <Button variant="primary" disabled={busy || !text.trim()} onClick={() => submit(false)}><Send />Gửi</Button>
       </div>

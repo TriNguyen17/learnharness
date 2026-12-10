@@ -67,6 +67,21 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
 }
 
 /** Hình minh họa gắn với một bài giảng: SVG (đã lọc ở server) hoặc demo tương tác trong iframe sandbox không có mạng. */
+/**
+ * SVG do AI vẽ (đã lọc ở server) đặt trong iframe sandbox rỗng: không chạy được script, không chạm được trang,
+ * và id bên trong (#arrow, #glow…) không đụng id của hình khác. Tỉ lệ khung lấy theo viewBox.
+ */
+function SvgFrame({ title, svg }: { title: string; svg: string }) {
+  const vb = svg.match(/viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"/);
+  const ratio = vb && Number(vb[1]) > 0 && Number(vb[2]) > 0 ? `${vb[1]} / ${vb[2]}` : "16 / 9";
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="color-scheme" content="dark"><style>html,body{margin:0;height:100%;background:#090a0d;overflow:hidden}svg{display:block;width:100%;height:100%}</style></head><body>${svg}</body></html>`;
+  return (
+    <div className="flex justify-center">
+      <iframe title={title} sandbox="" srcDoc={doc} className="max-h-[420px] w-full max-w-[640px] border-0" style={{ aspectRatio: ratio }} />
+    </div>
+  );
+}
+
 function Illustrations({ items }: { items: Extract<Session["events"][number], { type: "illustration" }>[] }) {
   if (!items.length) return null;
   return (
@@ -75,7 +90,7 @@ function Illustrations({ items }: { items: Extract<Session["events"][number], { 
         <figure key={x.id} className="rounded-lg border border-line bg-[#090a0d] p-4">
           <figcaption className="mb-2 flex items-center gap-2 text-xs text-muted"><ImageIcon className="size-3.5 text-nebula" /><span className="text-text">{x.title}</span>{x.kind === "interactive" && <span className="text-faint">· tương tác</span>}</figcaption>
           {x.kind === "svg"
-            ? <div className="flex justify-center [&_svg]:h-auto [&_svg]:max-h-[420px] [&_svg]:w-full [&_svg]:max-w-[640px]" dangerouslySetInnerHTML={{ __html: x.content }} />
+            ? <SvgFrame title={x.title} svg={x.content} />
             : <iframe title={x.title} sandbox="allow-scripts" srcDoc={x.content} className="h-[380px] w-full rounded-md border-0" />}
           {x.caption && <p className="mt-2 text-[13px] text-muted"><InlineMarkdown>{x.caption}</InlineMarkdown></p>}
         </figure>

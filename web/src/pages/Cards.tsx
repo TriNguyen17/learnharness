@@ -16,6 +16,7 @@ import { Input, Select } from "../components/ui/field";
 import { dueLabel } from "../labels";
 import { libraryChanged, useLibrary } from "../library";
 import { go } from "../router";
+import { askConfirm } from "../components/ConfirmDialog";
 
 type Editing = { card?: Card; seed?: { claimId?: string; claimText?: string; sessionId?: string | null; subjectId?: string | null } } | null;
 
@@ -109,7 +110,7 @@ export function CardsPage({ sessionId }: { sessionId: string | null }) {
                       {sub && <span className="flex items-center gap-1.5"><SubjectDot color={sub.color} />{sub.name}</span>}
                       <span className={Date.parse(c.srs.due) <= now ? "text-star" : ""}>{Date.parse(c.srs.due) <= now ? "đến hạn" : dueLabel(c.srs.due)}</span>
                       <button type="button" aria-label="Sửa thẻ" onClick={() => setEditing({ card: c })} className="cursor-pointer rounded p-1 opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-text focus-visible:opacity-100"><Pencil className="size-3.5" /></button>
-                      <button type="button" aria-label="Xóa thẻ" onClick={async () => { if (confirm("Xóa thẻ này?")) { await api.deleteCard(c.id).catch((e) => setError((e as Error).message)); reload(); libraryChanged(); } }}
+                      <button type="button" aria-label="Xóa thẻ" onClick={async () => { if (await askConfirm("Xóa thẻ này?", { confirmLabel: "Xóa thẻ", danger: true })) { await api.deleteCard(c.id).catch((e) => setError((e as Error).message)); reload(); libraryChanged(); } }}
                         className="cursor-pointer rounded p-1 opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-bad focus-visible:opacity-100"><Trash2 className="size-3.5" /></button>
                     </div>
                   </li>
