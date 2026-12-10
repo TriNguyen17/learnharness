@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum", "illustrator"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -35,6 +35,7 @@ export const Settings = z.strictObject({
     reviewer: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
     researcher: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
     curriculum: ModelRef.default({ engine: "claude", model: "opus", effort: "high" }),
+    illustrator: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
   }),
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
@@ -225,7 +226,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -263,6 +264,8 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("attempt"), text: z.string(), wantHint: z.boolean(), solution: z.boolean() }),
   ev({ type: z.literal("coach"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
   ev({ type: z.literal("practice_end"), summary: z.string(), project: z.string() }),
+  // Minh họa cho một bài giảng hoặc bài luyện: SVG đã lọc, hoặc HTML chạy trong iframe sandbox.
+  ev({ type: z.literal("illustration"), forEventId: z.string(), kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() }),
 ]);
 export type SessionEvent = z.infer<typeof SessionEvent>;
 /** Một event chưa gắn id/at, dùng khi tạo event mới. */

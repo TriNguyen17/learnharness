@@ -32,6 +32,9 @@ export function demoResponder(req: EngineRequest): unknown {
       if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
       return { action: { kind: "respond", verdict: req.prompt.includes("8") ? "solved" : "off_track", hint: "", feedback: req.prompt.includes("8") ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
     }
+    case "illustrator":
+      return { kind: "svg", title: "(Demo) Cát tuyến tiến về tiếp tuyến", caption: "Khi $h$ nhỏ dần, đường vàng (cát tuyến) xoay về đường xanh (tiếp tuyến).",
+        content: '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><path d="M20 180 Q 160 -40 300 180" fill="none" stroke="#bfc4cd" stroke-width="2"/><line x1="60" y1="160" x2="260" y2="20" stroke="#d2a85b" stroke-width="2"/><line x1="40" y1="140" x2="280" y2="40" stroke="#8b9be8" stroke-width="2" stroke-dasharray="5 4"/><text x="200" y="190" fill="#7a8291" font-size="12">x</text></svg>' };
     case "curriculum":
       return {
         message: "(Demo) Đi từ giới hạn tới đạo hàm rồi ứng dụng.",

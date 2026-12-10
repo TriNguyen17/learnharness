@@ -1,0 +1,73 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { sanitizeSvg, wrapInteractive } from "../server/sanitize-svg";
+import { createApp } from "../server/app";
+import { FakeEngine } from "../server/engines/fake";
+import type { EngineRequest } from "../server/engines/types";
+import { SessionHub } from "../server/hub";
+import { Orchestrator } from "../server/orchestrator";
+import { SessionStore } from "../server/store/sessions";
+import { loadSettings } from "../server/store/settings";
+import { makeSession } from "./helpers";
+
+test("sanitizeSvg keeps drawing elements and drops scripts, handlers, foreignObject, external links and javascript: urls", () => {
+  const dirty = `<?xml version="1.0"?><!-- c --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" onload="alert(1)">
+    <script>alert(1)</script><style>*{}</style>
+    <defs><marker id="m" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#d2a85b"/></marker></defs>
+    <path d="M10 90 Q 50 10 90 90" stroke="#bfc4cd" fill="none" marker-end="url(#m)" onclick="x()"/>
+    <a href="https://evil.example"><text x="5" y="20" font-size="8">Độ dốc &amp; giới hạn</text></a>
+    <foreignObject><div>hi</div></foreignObject>
+    <use href="#m"/><use href="https://evil.example/x.svg#a"/>
+    <rect width="10" height="10" fill="url(javascript:alert(1))" style="fill:red"/>
+  </svg>`;
+  const s = sanitizeSvg(dirty)!;
+  expect(s.startsWith("<svg")).toBe(true);
+  for (const bad of ["script", "onload", "onclick", "<style", "foreignObject", "evil.example", "javascript", "<a", "style=", "<!--", "<?xml"]) expect(s).not.toContain(bad);
+  for (const ok of ['viewBox="0 0 100 100"', "<marker", 'marker-end="url(#m)"', "<text", "Độ dốc &amp; giới hạn", '<use href="#m"']) expect(s).toContain(ok);
+  expect(sanitizeSvg("<div>not svg</div>")).toBeNull();
+});
+
+test("wrapInteractive adds a CSP that blocks all network access", () => {
+  const html = wrapInteractive("<input type=range><script>1</script>");
+  expect(html).toContain("Content-Security-Policy");
+  expect(html).toContain("default-src 'none'");
+  expect(html).not.toContain("connect-src *");
+});
+
+async function setup(out: unknown) {
+  const dir = await mkdtemp(join(tmpdir(), "lh-ill-"));
+  const engine = new FakeEngine((req: EngineRequest) => (req.role === "illustrator" ? out : {}));
+  const sessions = new SessionStore(dir);
+  await sessions.save(makeSession({ id: "s1", events: [
+    { id: "ex1", at: "t", type: "explanation", nodeId: "a", markdown: "Cát tuyến tiến về tiếp tuyến khi h → 0.", isRepair: false, stepSummary: "s", method: null },
+  ] }));
+  const hub = new SessionHub();
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
+  const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { engine, sessions, json };
+}
+
+test("illustrate an explanation: sanitized SVG is stored as an illustration event tied to it, with usage", async () => {
+  const t = await setup({ kind: "svg", title: "Cát tuyến", caption: "Khi h nhỏ dần", content: '<svg viewBox="0 0 10 10"><script>x</script><line x1="0" y1="0" x2="10" y2="10" stroke="white"/></svg>' });
+  const r = await t.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" });
+  expect(r.status).toBe(201);
+  const s = await r.json();
+  const ill = s.events.at(-1);
+  expect(ill).toMatchObject({ type: "illustration", forEventId: "ex1", kind: "svg", title: "Cát tuyến" });
+  expect(ill.content).toContain("<line");
+  expect(ill.content).not.toContain("script");
+  expect(s.usage.at(-1).role).toBe("illustrator");
+  expect(t.engine.calls[0].prompt).toContain("Cát tuyến tiến về tiếp tuyến");
+  expect((await t.json("POST", "/api/sessions/s1/illustrate", { eventId: "nope" })).status).toBe(404);
+});
+
+test("an interactive demo is stored wrapped with the CSP; an SVG answer that is not SVG is retried then rejected", async () => {
+  const t = await setup({ kind: "interactive", title: "Thử h", caption: "Kéo thanh trượt", content: "<input type=range id=h><canvas></canvas><script>/* vẽ */</script>" });
+  const s = await (await t.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" })).json();
+  expect(s.events.at(-1).content).toContain("default-src 'none'");
+  const bad = await setup({ kind: "svg", title: "x", caption: "y", content: "<div>không phải svg</div>" });
+  expect((await bad.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" })).status).toBe(502);
+});

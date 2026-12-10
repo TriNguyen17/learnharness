@@ -5,7 +5,8 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
-import { Dumbbell, Eye, Lightbulb, ShieldCheck } from "lucide-react";
+import { Dumbbell, Eye, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
+import { api } from "../../api";
 import { useState } from "react";
 import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
@@ -65,6 +66,40 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
   );
 }
 
+/** Hình minh họa gắn với một bài giảng: SVG (đã lọc ở server) hoặc demo tương tác trong iframe sandbox không có mạng. */
+function Illustrations({ items }: { items: Extract<Session["events"][number], { type: "illustration" }>[] }) {
+  if (!items.length) return null;
+  return (
+    <div className="mt-4 flex flex-col gap-4">
+      {items.map((x) => (
+        <figure key={x.id} className="rounded-lg border border-line bg-[#090a0d] p-4">
+          <figcaption className="mb-2 flex items-center gap-2 text-xs text-muted"><ImageIcon className="size-3.5 text-nebula" /><span className="text-text">{x.title}</span>{x.kind === "interactive" && <span className="text-faint">· tương tác</span>}</figcaption>
+          {x.kind === "svg"
+            ? <div className="flex justify-center [&_svg]:h-auto [&_svg]:max-h-[420px] [&_svg]:w-full [&_svg]:max-w-[640px]" dangerouslySetInnerHTML={{ __html: x.content }} />
+            : <iframe title={x.title} sandbox="allow-scripts" srcDoc={x.content} className="h-[380px] w-full rounded-md border-0" />}
+          {x.caption && <p className="mt-2 text-[13px] text-muted"><InlineMarkdown>{x.caption}</InlineMarkdown></p>}
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+/** Nút nhờ AI vẽ minh họa cho đoạn này. */
+function IllustrateButton({ sessionId, eventId, disabled }: { sessionId: string; eventId: string; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="flex items-center gap-1.5">
+      {error && <span className="max-w-[260px] truncate text-[11px] text-bad" title={error}>{error}</span>}
+      <button type="button" disabled={busy || disabled} title="Nhờ AI vẽ minh họa (sơ đồ hoặc demo tương tác)"
+        onClick={async () => { setBusy(true); setError(null); try { await api.illustrate(sessionId, eventId); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}
+        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-raised hover:text-text disabled:cursor-default disabled:opacity-40">
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ImageIcon className="size-3.5" />}{busy ? "Đang vẽ…" : "Minh họa"}
+      </button>
+    </span>
+  );
+}
+
 /** Nhãn kết quả AI soát bài giảng; bấm để xem các chỗ đã sửa. */
 function ReviewBadge({ review }: { review: LectureReview | null }) {
   const [open, setOpen] = useState(false);
@@ -89,8 +124,13 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
   const title = (id: string) => s.plan?.nodes.find((n) => n.id === id)?.title ?? id;
 
+  // Minh họa hiện ngay dưới đoạn được minh họa, không theo thứ tự thời gian.
+  const pics = new Map<string, Extract<Session["events"][number], { type: "illustration" }>[]>();
+  for (const e of s.events) if (e.type === "illustration") pics.set(e.forEventId, [...(pics.get(e.forEventId) ?? []), e]);
   const items = s.events.map((e) => {
     switch (e.type) {
+      case "illustration":
+        return null;
       case "goal":
         return null;
       case "material_added":
@@ -106,9 +146,10 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
               <span className="text-xs font-medium text-nebula">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
               <MethodBadge id={e.method} methods={methods} />
               <ReviewBadge review={e.review ?? null} />
-              <span className="ml-auto"><SpeakButton markdown={e.markdown} /></span>
+              <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
+            <Illustrations items={pics.get(e.id) ?? []} />
           </article>
         );
       case "feedback":
@@ -141,8 +182,9 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
       case "exercise":
         return (
           <article key={e.id} className="rounded-xl border border-star/30 bg-[linear-gradient(180deg,#d2a85b0d,transparent_120px)] p-6">
-            <p className="mb-3 flex items-center gap-2 text-xs text-star"><Dumbbell className="size-3.5" />Bài luyện: {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5</p>
+            <p className="mb-3 flex items-center gap-2 text-xs text-star"><Dumbbell className="size-3.5" />Bài luyện: {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
+            <Illustrations items={pics.get(e.id) ?? []} />
           </article>
         );
       case "attempt":

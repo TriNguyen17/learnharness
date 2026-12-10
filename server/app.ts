@@ -236,6 +236,10 @@ export function createApp(d: AppDeps): Hono {
     const { claim } = await cardsFor(i);
     return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor }));
   });
+  app.post("/api/sessions/:id/illustrate", async (c) => {
+    const { eventId } = await body(c, z.strictObject({ eventId: z.string() }));
+    return c.json(await d.orch.illustrate(c.req.param("id"), eventId), 201);
+  });
   app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"))));
   app.post("/api/subjects/:id/roadmap", async (c) => {
     const i = await body(c, z.strictObject({ goal: z.string().max(2000), feedback: z.string().max(2000).nullable().optional() }));

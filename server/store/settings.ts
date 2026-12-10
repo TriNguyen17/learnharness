@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
     reviewer: { engine: "claude", model: "sonnet", effort: "medium" },
     researcher: { engine: "claude", model: "opus", effort: "medium" },
     curriculum: { engine: "claude", model: "opus", effort: "high" },
+    illustrator: { engine: "claude", model: "sonnet", effort: "medium" },
   },
   reviewLectures: true,
   enabledMethods: [...METHOD_IDS],

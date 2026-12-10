@@ -29,6 +29,10 @@ import { buildRoadmap, roadmapSection } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
 import { MAX_IMPORT, extractNotes, readVaultNote } from "./importer";
+import { z } from "zod";
+import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
+
+const Illustration = z.strictObject({ kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() });
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -212,6 +216,35 @@ export class Orchestrator {
       if (s.graphedAt) throw new InputError("Buổi này đã được ghi vào đồ thị.");
       if (s.turn.status === "running") throw new ConflictError();
       return await this.start(s, "extractor", "extract");
+    } finally {
+      release();
+    }
+  }
+
+  /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng hoặc bài luyện trong buổi. */
+  async illustrate(id: string, eventId: string): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.turn.status === "running") throw new ConflictError();
+      const ev = s.events.find((e) => e.id === eventId);
+      if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
+      const settings = await this.d.loadSettings();
+      const ref = settings.roles.illustrator;
+      const engine = this.d.engineFor(ref);
+      const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
+      const res = await runStructured(engine, {
+        role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
+        prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
+        model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+        meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
+      }, Illustration, (o) => (o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []));
+      const o = res.output;
+      const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
+      const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
+      const next = this.push(s, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...s.usage, usage] });
+      await this.save(next);
+      return next;
     } finally {
       release();
     }
