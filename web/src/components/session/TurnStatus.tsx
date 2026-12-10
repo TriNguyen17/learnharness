@@ -18,7 +18,7 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
 
   if (turn.status === "error") {
     return (
-      <div className="flex items-center gap-4 rounded-2xl border border-bad/40 bg-bad/10 px-5 py-4">
+      <div className="flex items-center gap-4 rounded-xl border border-bad/40 bg-bad/10 px-5 py-4">
         <TriangleAlert className="size-5 shrink-0 text-bad" />
         <p className="flex-1 text-sm">{turn.error}</p>
         <Button variant="primary" onClick={onRetry} disabled={busy}><RotateCcw />Thử lại</Button>
@@ -27,9 +27,11 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
   }
   const secs = turn.startedAt ? Math.max(0, Math.floor((now - Date.parse(turn.startedAt)) / 1000)) : 0;
   return (
-    <div className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-4">
-      <Loader2 className="size-5 shrink-0 animate-spin text-star" />
-      <p className="flex-1 text-sm">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}… <span className="tabular-nums text-muted">{secs}s</span></p>
+    <div className="relative flex items-center gap-4 overflow-hidden rounded-xl border border-line bg-surface px-5 py-4">
+      <span aria-hidden className="absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent,var(--color-star),transparent)] bg-[length:40%_100%] bg-no-repeat [animation:scan_1.8s_linear_infinite]" />
+      <Loader2 className="size-4 shrink-0 animate-spin text-star" />
+      <p className="flex-1 text-[13.5px]">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}…</p>
+      <span className="tabular text-xs text-muted">{String(Math.floor(secs / 60)).padStart(2, "0")}:{String(secs % 60).padStart(2, "0")}</span>
       <Button variant="ghost" size="sm" onClick={onAbort}><Square />Dừng</Button>
     </div>
   );

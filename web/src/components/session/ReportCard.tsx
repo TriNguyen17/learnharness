@@ -8,10 +8,10 @@ const LEVELS: Assessment["level"][] = ["beginner", "basic", "solid", "advanced"]
 export function ReportCard({ a }: { a: Assessment }) {
   const idx = LEVELS.indexOf(a.level);
   return (
-    <div className="rounded-2xl border border-star/30 bg-[linear-gradient(160deg,#f5c45114,transparent_50%)] p-6">
+    <div className="rounded-xl border border-star/30 bg-[linear-gradient(160deg,#d2a85b14,transparent_50%)] p-6">
       <p className="text-sm text-muted">Kết quả kiểm tra</p>
       <div className="mt-1 flex items-end gap-5">
-        <h3 className="text-[28px] leading-none font-bold tracking-tight text-star">{LEVEL[a.level]}</h3>
+        <h3 className="text-[28px] leading-none font-semibold tracking-tight text-star">{LEVEL[a.level]}</h3>
         <div className="mb-1 flex gap-1" aria-hidden>
           {LEVELS.map((l, i) => <span key={l} className={cn("h-1.5 w-8 rounded-full", i <= idx ? "bg-star" : "bg-raised")} />)}
         </div>

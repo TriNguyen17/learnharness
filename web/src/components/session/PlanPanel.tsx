@@ -30,13 +30,13 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Sơ đồ lộ trình">
       <defs>
-        <radialGradient id="glow"><stop offset="0" stopColor="#f5c451" stopOpacity=".55" /><stop offset="1" stopColor="#f5c451" stopOpacity="0" /></radialGradient>
+        <radialGradient id="glow"><stop offset="0" stopColor="#d2a85b" stopOpacity=".55" /><stop offset="1" stopColor="#d2a85b" stopOpacity="0" /></radialGradient>
       </defs>
       {nodes.flatMap((n) => n.dependsOn.map((d) => {
         const a = pos.get(d), b = pos.get(n.id);
         if (!a || !b) return null;
         const lit = status(d) === "done" && status(n.id) !== "todo";
-        return <line key={`${d}-${n.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={lit ? "#f5c451" : "#3a4254"} strokeOpacity={lit ? 0.6 : 1} strokeWidth={1} strokeDasharray={lit ? undefined : "3 4"} />;
+        return <line key={`${d}-${n.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={lit ? "#d2a85b" : "#2a2f39"} strokeOpacity={lit ? 0.6 : 1} strokeWidth={1} strokeDasharray={lit ? undefined : "3 4"} />;
       }))}
       {nodes.map((n) => {
         const p = pos.get(n.id)!, st = status(n.id);
@@ -44,8 +44,8 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
           <g key={n.id}>
             <title>{`${n.title}\n${n.summary}`}</title>
             {st === "current" && <circle cx={p.x} cy={p.y} r={18} fill="url(#glow)"><animate attributeName="r" values="14;20;14" dur="3s" repeatCount="indefinite" /></circle>}
-            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#f5c451" : st === "done" ? "#e9ecf3" : "#0d1017"} stroke={st === "todo" ? "#5b6478" : "none"} strokeWidth={1.2} />
-            <text x={p.x} y={p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#8c95a8" : "#e9ecf3"} fontFamily="Be Vietnam Pro, sans-serif">
+            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
+            <text x={p.x} y={p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
               {n.title.length > 24 ? `${n.title.slice(0, 23)}…` : n.title}
             </text>
           </g>
@@ -58,7 +58,7 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="border-b border-line px-5 py-4">
-      <h3 className="mb-2 text-xs font-medium text-muted">{title}</h3>
+      <h3 className="mb-2.5 text-xs text-faint">{title}</h3>
       {children}
     </section>
   );
@@ -107,21 +107,25 @@ export function PlanPanel({ s }: { s: Session }) {
   const open = s.openQuestions.filter((q) => q.status !== "answered");
   const order = plan ? topoOrder(plan.nodes) : [];
   return (
-    <aside className="flex h-screen w-[360px] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface/60">
+    <aside className="flex h-screen w-[360px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#090a0d]">
       {plan ? (
         <>
-          <Section title="Bức tranh lớn"><p className="font-serif text-[15px] leading-relaxed"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
-          <Section title={`Lộ trình · ${s.completedNodeIds.length}/${plan.nodes.length} bước`}>
+          <Section title="Bức tranh lớn"><p className="font-serif text-[14.5px] leading-relaxed text-text"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
+          <Section title="Lộ trình">
+            <div className="mb-3 flex items-center gap-3">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-star/80 transition-[width] duration-500" style={{ width: `${(s.completedNodeIds.length / Math.max(1, plan.nodes.length)) * 100}%` }} /></div>
+              <span className="tabular text-xs text-muted">{s.completedNodeIds.length}/{plan.nodes.length}</span>
+            </div>
             <PlanMap nodes={plan.nodes} status={(id) => statusOf(s, id)} />
             <ol className="mt-3 flex flex-col gap-1">
               {order.map((id, i) => {
                 const n = plan.nodes.find((x) => x.id === id)!, st = statusOf(s, id);
                 return (
-                  <li key={id} className={cn("flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm", st === "current" && "bg-star-dim")}>
-                    <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold", st === "done" ? "bg-good/20 text-good" : st === "current" ? "bg-star text-void" : "border border-line text-muted")}>
+                  <li key={id} className={cn("flex items-start gap-2.5 rounded-md px-2 py-1.5 text-[13px]", st === "current" && "bg-star-dim text-bright")}>
+                    <span className={cn("tabular mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-[10.5px]", st === "done" ? "bg-good/15 text-good" : st === "current" ? "bg-star text-void" : "border border-line-strong text-faint")}>
                       {st === "done" ? <Check className="size-3" /> : i + 1}
                     </span>
-                    <span className={cn(st === "todo" && "text-muted")} title={n.summary}>{n.title}</span>
+                    <span className={cn(st === "todo" && "text-muted", st === "done" && "text-muted line-through decoration-faint")} title={n.summary}>{n.title}</span>
                   </li>
                 );
               })}

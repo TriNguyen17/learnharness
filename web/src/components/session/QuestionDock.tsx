@@ -22,7 +22,7 @@ function ConfidenceSlider({ value, onChange }: { value: number | null; onChange:
   return (
     <div className="flex items-center gap-3">
       <span className="shrink-0 text-xs whitespace-nowrap text-muted">Bạn chắc bao nhiêu?</span>
-      <input type="range" min={0} max={100} step={10} value={value ?? 50} onChange={(e) => onChange(Number(e.target.value))} aria-label="Độ tự tin" className={cn("h-1.5 flex-1 cursor-pointer accent-[#8b7cf6]", value === null && "opacity-40")} />
+      <input type="range" min={0} max={100} step={10} value={value ?? 50} onChange={(e) => onChange(Number(e.target.value))} aria-label="Độ tự tin" className={cn("h-1.5 flex-1 cursor-pointer accent-[#8b9be8]", value === null && "opacity-40")} />
       <span className={cn("w-20 text-right text-sm whitespace-nowrap tabular-nums", value === null ? "text-muted" : "font-semibold text-nebula")}>{value === null ? "chưa chọn" : `${value}%`}</span>
     </div>
   );
@@ -89,7 +89,7 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
           <Textarea rows={4} value={d.text} onChange={(e) => set({ text: e.target.value, dontKnow: false })} className="font-serif text-base" />
           {!isProfile && (
             <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm text-muted">
-              <input type="checkbox" checked={d.dontKnow} onChange={(e) => set({ dontKnow: e.target.checked })} className="accent-[#8b7cf6]" />
+              <input type="checkbox" checked={d.dontKnow} onChange={(e) => set({ dontKnow: e.target.checked })} className="accent-[#8b9be8]" />
               Không biết
             </label>
           )}

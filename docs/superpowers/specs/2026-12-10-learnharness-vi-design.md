@@ -401,3 +401,13 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - **Bố cục desktop (≥ 1024px):**
   - thanh bên trái 248px gồm logo chữ, Học, Hồ sơ, Cài đặt;
   - vùng chính rộng tối đa 1200px.
+
+### Chỉnh giao diện lần 2 (theo góp ý: trưởng thành, công nghệ hơn, chữ không quá sáng)
+
+- Chữ dịu: chữ thường `#BFC4CD`, tiêu đề `#D9DDE4`, chữ phụ `#7A8291`, chữ mờ `#535A67`. Không dùng trắng tinh.
+- Nền `#07080B` có lưới chấm rất mờ; khung `#0D0F13`, viền `#1E222A`/`#2A2F39`, bo góc 12px, bỏ hiệu ứng phát sáng.
+- Nhấn hổ phách dịu `#D2A85B`, xanh thép `#8B9BE8`. Số liệu dùng JetBrains Mono.
+- Thanh bên: nút "Buổi học mới", điều hướng, danh sách buổi gần đây, trạng thái Claude Code ở chân.
+- Trang chủ là bảng tổng quan: khung tạo buổi học, "Bầu trời kiến thức" (mỗi buổi là một ngôi sao trên lưới tọa độ) kèm 3 chỉ số, nhịp học 8 tháng, đến hạn ôn tập, bảng các buổi học có tiến độ và bộ lọc.
+- Cài đặt chia mục, mỗi dòng gồm mô tả bên trái và điều khiển bên phải; phương pháp học dùng công tắc; thanh lưu hiện khi có thay đổi.
+- Màn hình chờ trong `index.html` để cửa sổ không trống lúc mở app.

@@ -1,4 +1,5 @@
-import { CheckCircle2, Loader2, Power, TriangleAlert } from "lucide-react";
+import { Bot, CheckCircle2, Cpu, Library, Loader2, Power, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Effort, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -7,8 +8,8 @@ import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
-import { Input, Label, Select } from "../components/ui/field";
+import { Card, CardHeader, CardTitle } from "../components/ui/card";
+import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
 
@@ -23,9 +24,9 @@ function StatusCard({ status }: { status: Status | null }) {
   if (!status) return <p className="text-sm text-muted">Đang kiểm tra Claude Code…</p>;
   const c = status.claude;
   return c.ok ? (
-    <p className="flex items-center gap-2 text-sm"><CheckCircle2 className="size-4 text-good" />Claude Code {c.version} sẵn sàng.</p>
+    <p className="flex items-center gap-2 text-[13.5px]"><CheckCircle2 className="size-4 text-good" />Sẵn sàng<span className="tabular text-xs text-muted">{c.version}</span></p>
   ) : (
-    <div className="flex items-start gap-2 text-sm text-bad">
+    <div className="flex items-start gap-2 text-[13.5px] text-bad">
       <TriangleAlert className="mt-0.5 size-4 shrink-0" />
       <div>
         <p>{c.error}</p>
@@ -35,11 +36,30 @@ function StatusCard({ status }: { status: Status | null }) {
   );
 }
 
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,280px)_minmax(0,1fr)] items-start gap-8 px-5 py-4">
+      <div>
+        <p className="text-[13.5px] font-medium text-bright">{title}</p>
+        {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted">{hint}</p>}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+const SECTIONS = [
+  { id: "system", label: "Hệ thống", icon: <Cpu /> },
+  { id: "models", label: "Model AI", icon: <Bot /> },
+  { id: "methods", label: "Phương pháp học", icon: <Library /> },
+];
+
 export function Settings() {
   const [s, setS] = useState<SettingsT | null>(null);
   const [methods, setMethods] = useState<MethodCard[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
@@ -49,9 +69,9 @@ export function Settings() {
     api.status().then(setStatus).catch(() => {});
   }, []);
 
-  if (!s) return <div><PageHeader title="Cài đặt" /><div className="px-12 py-8"><ErrorNote message={error} /></div></div>;
+  if (!s) return <div><PageHeader title="Cài đặt" /><div className="mx-auto max-w-[1240px] px-10 py-8"><ErrorNote message={error} /></div></div>;
 
-  const update = (next: SettingsT) => { setS(next); setSaved(false); };
+  const update = (next: SettingsT) => { setS(next); setSaved(false); setDirty(true); };
   const toggle = (id: MethodId) =>
     update({ ...s, enabledMethods: s.enabledMethods.includes(id) ? s.enabledMethods.filter((m) => m !== id) : [...s.enabledMethods, id] });
 
@@ -61,6 +81,7 @@ export function Settings() {
     try {
       setS(await api.saveSettings({ ...s, vaultPath: s.vaultPath?.trim() || null }));
       setSaved(true);
+      setDirty(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -69,92 +90,77 @@ export function Settings() {
   };
 
   return (
-    <div>
-      <PageHeader
-        title="Cài đặt"
-        sub="Chọn model cho từng vai của AI, các phương pháp học được dùng, và nơi lưu ghi chú Obsidian."
-        actions={
-          <div className="flex items-center gap-3">
-            {saved && <span className="flex items-center gap-1.5 text-sm text-good"><CheckCircle2 className="size-4" />Đã lưu</span>}
-            <Button variant="primary" onClick={save} disabled={saving}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>
-          </div>
-        }
-      />
-      <div className="mx-auto flex max-w-[1200px] flex-col gap-6 px-12 py-8">
-        <ErrorNote message={error} />
-        <div className="grid grid-cols-2 gap-6">
-          <Card>
-            <CardHeader><CardTitle>Claude Code</CardTitle></CardHeader>
-            <CardContent><StatusCard status={status} /></CardContent>
+    <div className="pb-24">
+      <PageHeader title="Cài đặt" sub="Model cho từng vai của AI, các phương pháp học được dùng, và nơi lưu ghi chú Obsidian." />
+      <div className="mx-auto grid max-w-[1240px] grid-cols-[180px_minmax(0,1fr)] gap-10 px-10 py-8">
+        <nav aria-label="Mục cài đặt" className="sticky top-8 flex h-fit flex-col gap-0.5">
+          {SECTIONS.map((x) => (
+            <a key={x.id} href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(x.id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+              className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted transition-colors hover:bg-raised/60 hover:text-text [&_svg]:size-4">
+              {x.icon}{x.label}
+            </a>
+          ))}
+        </nav>
+        <div className="flex flex-col gap-6">
+          <ErrorNote message={error} />
+          <Card id="system" className="scroll-mt-8">
+            <CardHeader icon={<Cpu />}><CardTitle>Hệ thống</CardTitle></CardHeader>
+            <div className="divide-y divide-line">
+              <Row title="Claude Code" hint="Bộ máy AI chạy trên máy bạn, dùng tài khoản Claude đã đăng nhập."><StatusCard status={status} /></Row>
+              <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
+                <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
+              </Row>
+              <Row title="Tắt ứng dụng" hint={stopped ? "Đã tắt. Đóng cửa sổ này; bấm shortcut LearnHarness để mở lại." : "Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh."}>
+                <Button variant="danger" disabled={stopped} onClick={async () => {
+                  if (!confirm("Tắt LearnHarness? Lượt AI đang chạy (nếu có) sẽ bị dừng.")) return;
+                  try { await api.shutdown(); setStopped(true); } catch (e) { setError((e as Error).message); }
+                }}><Power />Tắt LearnHarness</Button>
+              </Row>
+            </div>
           </Card>
-          <Card>
-            <CardHeader><CardTitle>Vault Obsidian</CardTitle></CardHeader>
-            <CardContent>
-              <Label htmlFor="vault" className="sr-only">Đường dẫn vault</Label>
-              <Input id="vault" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
-              <p className="mt-2 text-xs text-muted">Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.</p>
-            </CardContent>
-          </Card>
-        </div>
 
-        <Card>
-          <CardHeader><CardTitle>Ứng dụng</CardTitle></CardHeader>
-          <CardContent className="flex items-center gap-4">
-            <p className="flex-1 text-sm text-muted">
-              {stopped ? "Đã tắt LearnHarness. Bạn có thể đóng cửa sổ này; bấm shortcut LearnHarness để mở lại." : "Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh. Tắt hẳn khi không học nữa."}
-            </p>
-            <Button variant="danger" disabled={stopped} onClick={async () => {
-              if (!confirm("Tắt LearnHarness? Lượt AI đang chạy (nếu có) sẽ bị dừng.")) return;
-              try { await api.shutdown(); setStopped(true); } catch (e) { setError((e as Error).message); }
-            }}><Power />Tắt LearnHarness</Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Model cho từng vai</CardTitle></CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-[1fr_180px_240px] gap-x-4 gap-y-3 text-sm">
-              <span className="text-xs text-muted">Vai</span><span className="text-xs text-muted">Model</span><span className="text-xs text-muted">Mức suy nghĩ</span>
+          <Card id="models" className="scroll-mt-8">
+            <CardHeader icon={<Bot />} meta="Mức suy nghĩ cao hơn thì chậm hơn và tốn hạn mức hơn"><CardTitle>Model AI cho từng vai</CardTitle></CardHeader>
+            <div className="divide-y divide-line">
               {ROLES.map((r) => (
-                <div key={r} className="contents">
-                  <div>
-                    <p className="font-medium">{ROLE[r].label}</p>
-                    <p className="text-xs text-muted">{ROLE[r].hint}</p>
+                <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
+                      {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </Select>
+                    <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
+                      {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                    </Select>
                   </div>
-                  <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
-                    {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </Select>
-                  <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
-                    {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                  </Select>
-                </div>
+                </Row>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-baseline justify-between">
-            <CardTitle>Phương pháp học</CardTitle>
-            <span className="text-xs text-muted">Đang bật {s.enabledMethods.length}/{methods.length}</span>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-2">
+          <Card id="methods" className="scroll-mt-8">
+            <CardHeader icon={<Library />} meta={<><span className="tabular text-text">{s.enabledMethods.length}/{methods.length}</span> đang bật</>}><CardTitle>Phương pháp học</CardTitle></CardHeader>
+            <ul className="divide-y divide-line">
               {methods.map((m) => {
                 const on = s.enabledMethods.includes(m.id);
                 return (
-                  <label key={m.id} className={cn("flex cursor-pointer gap-3 rounded-xl border p-3.5 transition-colors", on ? "border-star/50 bg-star-dim/40" : "border-line hover:border-muted")}>
-                    <input type="checkbox" checked={on} onChange={() => toggle(m.id)} className="mt-1 size-4 accent-[#f5c451]" />
-                    <span>
-                      <span className="block text-sm font-semibold">{m.name} <span className="font-normal text-muted">· {m.author}</span></span>
-                      <span className="mt-0.5 block text-xs leading-relaxed text-muted">{m.idea}</span>
-                    </span>
-                  </label>
+                  <li key={m.id} className="flex items-start gap-4 px-5 py-3.5">
+                    <div className="min-w-0 flex-1">
+                      <p className={cn("text-[13.5px] font-medium", on ? "text-bright" : "text-muted")}>{m.name} <span className="ml-1 text-xs font-normal text-faint">{m.author}</span></p>
+                      <p className="mt-0.5 max-w-[90ch] text-xs leading-relaxed text-muted">{m.idea}</p>
+                    </div>
+                    <Switch checked={on} onChange={() => toggle(m.id)} label={m.name} className="mt-0.5" />
+                  </li>
                 );
               })}
-            </div>
-          </CardContent>
-        </Card>
+            </ul>
+          </Card>
+        </div>
+      </div>
+      <div className={cn("fixed right-0 bottom-0 left-[240px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
+        <div className="mx-auto flex max-w-[1240px] items-center justify-end gap-4 px-10 py-3">
+          {saved ? <span className="flex items-center gap-1.5 text-[13px] text-good"><CheckCircle2 className="size-4" />Đã lưu</span> : <span className="text-[13px] text-muted">Có thay đổi chưa lưu</span>}
+          <Button variant="primary" onClick={save} disabled={saving || !dirty}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>
+        </div>
       </div>
     </div>
   );

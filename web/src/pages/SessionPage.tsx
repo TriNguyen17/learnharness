@@ -21,10 +21,10 @@ function Header({ s, calibration, connected }: { s: Session; calibration: Calibr
   const last = s.usage.at(-1);
   const gap = calibration?.gap ?? 0;
   return (
-    <header className="flex items-center gap-4 border-b border-line px-10 py-4">
+    <header className="flex min-h-14 items-center gap-4 border-b border-line bg-void/85 px-10 py-3 backdrop-blur">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2.5">
-          <h1 className="truncate text-xl font-bold tracking-tight">{s.title}</h1>
+          <h1 className="truncate text-[17px] font-semibold tracking-tight">{s.title}</h1>
           <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
           {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
           {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
@@ -33,11 +33,11 @@ function Header({ s, calibration, connected }: { s: Session; calibration: Calibr
       </div>
       {calibration?.answered ? (
         <div className="text-right text-xs text-muted">
-          <p>Tự tin TB <span className="font-semibold text-nebula">{calibration.avgConfidence}%</span> · đúng <span className="font-semibold text-good">{calibration.accuracy}%</span></p>
+          <p>Tự tin <span className="tabular text-nebula">{calibration.avgConfidence}%</span><span className="mx-2 text-faint">/</span>Đúng <span className="tabular text-good">{calibration.accuracy}%</span></p>
           {gap > 15 && <p className="mt-0.5 flex items-center justify-end gap-1 text-star"><TriangleAlert className="size-3" />Cảm giác hiểu chưa chắc là hiểu</p>}
         </div>
       ) : null}
-      {last && <p className="w-28 text-right text-xs text-muted" title={`Lượt cuối: ${last.model ?? ""} ${last.effort ?? ""}, ${Math.round(last.durationMs / 1000)}s`}>{(last.input + last.output).toLocaleString("vi-VN")} token<br />lượt cuối</p>}
+      {last && <p className="tabular w-28 text-right text-[11px] leading-relaxed text-faint" title={`Lượt cuối: ${last.model ?? ""} ${last.effort ?? ""}, ${Math.round(last.durationMs / 1000)}s`}>{(last.input + last.output).toLocaleString("vi-VN")} token<br />lượt cuối</p>}
     </header>
   );
 }
@@ -111,7 +111,7 @@ export function SessionPage({ id }: { id: string }) {
   } else if (s.pending) {
     const p = s.pending;
     dock = (
-      <div className="rounded-2xl border border-star/30 bg-surface p-6 shadow-[0_0_60px_-30px_var(--color-star)]">
+      <div className="rounded-xl border border-star/30 bg-surface p-6">
         {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
         {(p.role === "probe" || p.role === "profile") && (
           <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
@@ -122,7 +122,7 @@ export function SessionPage({ id }: { id: string }) {
       </div>
     );
   } else if (s.phase === "plan" && s.plan && !s.planAccepted) {
-    dock = <div className="rounded-2xl border border-star/30 bg-surface p-6"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
+    dock = <div className="rounded-xl border border-star/30 bg-surface p-6"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
   } else if (s.phase === "report" && s.assessment) {
     dock = (
       <div className="flex flex-col gap-4">
@@ -134,7 +134,7 @@ export function SessionPage({ id }: { id: string }) {
       </div>
     );
   } else if (s.phase === "done") {
-    dock = <div className="rounded-2xl border border-good/30 bg-surface p-6"><DonePanel s={s} /></div>;
+    dock = <div className="rounded-xl border border-good/30 bg-surface p-6"><DonePanel s={s} /></div>;
   }
 
   return (

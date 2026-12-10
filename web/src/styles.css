@@ -2,32 +2,39 @@
 @import "@fontsource/be-vietnam-pro/400.css";
 @import "@fontsource/be-vietnam-pro/500.css";
 @import "@fontsource/be-vietnam-pro/600.css";
-@import "@fontsource/be-vietnam-pro/700.css";
 @import "@fontsource/be-vietnam-pro/vietnamese-400.css";
 @import "@fontsource/be-vietnam-pro/vietnamese-500.css";
 @import "@fontsource/be-vietnam-pro/vietnamese-600.css";
-@import "@fontsource/be-vietnam-pro/vietnamese-700.css";
 @import "@fontsource/literata/400.css";
 @import "@fontsource/literata/600.css";
 @import "@fontsource/literata/400-italic.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
 @import "katex/dist/katex.min.css";
 @import "highlight.js/styles/github-dark.css";
 
 @theme {
-  --color-void: #05060a;
-  --color-surface: #0d1017;
-  --color-raised: #151a24;
-  --color-line: #252c3a;
-  --color-text: #e9ecf3;
-  --color-muted: #8c95a8;
-  --color-star: #f5c451;
-  --color-star-dim: #f5c45133;
-  --color-nebula: #8b7cf6;
-  --color-nebula-dim: #8b7cf622;
-  --color-good: #4fd1a5;
-  --color-bad: #f2706b;
+  /* Nền đen, các lớp tách nhau bằng độ sáng rất nhỏ và đường viền mảnh. */
+  --color-void: #07080b;
+  --color-surface: #0d0f13;
+  --color-raised: #13161b;
+  --color-line: #1e222a;
+  --color-line-strong: #2a2f39;
+  /* Chữ dịu: không dùng trắng tinh, tiêu đề chỉ sáng hơn chữ thường một nấc. */
+  --color-bright: #d9dde4;
+  --color-text: #bfc4cd;
+  --color-muted: #7a8291;
+  --color-faint: #535a67;
+  /* Một màu nhấn hổ phách dịu cho hành động chính và bước đang học; xanh thép cho thông tin phụ. */
+  --color-star: #d2a85b;
+  --color-star-dim: #d2a85b1c;
+  --color-nebula: #8b9be8;
+  --color-nebula-dim: #8b9be81a;
+  --color-good: #5bbf9a;
+  --color-bad: #dc716c;
   --font-sans: "Be Vietnam Pro", system-ui, sans-serif;
   --font-serif: "Literata", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 :root {
@@ -39,13 +46,30 @@ body {
   background: var(--color-void);
   color: var(--color-text);
   font-family: var(--font-sans);
+  font-size: 14.5px;
   min-width: 1024px;
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: var(--color-star);
-  color: var(--color-void);
+  background: #d2a85b55;
+  color: var(--color-bright);
+}
+
+h1, h2, h3 {
+  color: var(--color-bright);
+}
+
+/* Lưới chấm rất mờ: nền kỹ thuật, không giành sự chú ý. */
+.bg-grid {
+  background-image: radial-gradient(circle at 1px 1px, #ffffff0b 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+.tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 :focus-visible {
@@ -68,6 +92,7 @@ body {
   font-family: var(--font-serif);
   font-size: 1.0625rem;
   line-height: 1.75;
+  color: var(--color-text);
   max-width: 68ch;
 }
 .prose-lesson p,
@@ -82,7 +107,7 @@ body {
 .prose-lesson h2,
 .prose-lesson h3 {
   font-family: var(--font-sans);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
   margin: 1.4em 0 0.5em;
 }
@@ -90,16 +115,21 @@ body {
 .prose-lesson h3 { font-size: 1.1rem; }
 .prose-lesson ul { list-style: disc; padding-left: 1.4em; }
 .prose-lesson ol { list-style: decimal; padding-left: 1.4em; }
-.prose-lesson strong { color: #fff; font-weight: 600; }
+.prose-lesson strong { color: var(--color-bright); font-weight: 600; }
 .prose-lesson a { color: var(--color-star); text-decoration: underline; text-underline-offset: 3px; }
-.prose-lesson code { font-size: 0.9em; background: var(--color-raised); padding: 0.1em 0.35em; border-radius: 4px; }
-.prose-lesson pre { background: #0a0c12; border: 1px solid var(--color-line); border-radius: 10px; padding: 0.9em 1em; overflow-x: auto; }
+.prose-lesson code { font-family: var(--font-mono); font-size: 0.85em; background: var(--color-raised); padding: 0.1em 0.35em; border-radius: 4px; }
+.prose-lesson pre { background: #090a0e; border: 1px solid var(--color-line); border-radius: 10px; padding: 0.9em 1em; overflow-x: auto; }
 .prose-lesson pre code { background: none; padding: 0; }
 .prose-lesson blockquote { border-left: 3px solid var(--color-nebula); padding-left: 1em; color: var(--color-muted); }
 .prose-lesson table { border-collapse: collapse; font-family: var(--font-sans); font-size: 0.95rem; }
 .prose-lesson th,
 .prose-lesson td { border: 1px solid var(--color-line); padding: 0.4em 0.7em; }
 .prose-lesson .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; }
+
+@keyframes scan {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(8px); }

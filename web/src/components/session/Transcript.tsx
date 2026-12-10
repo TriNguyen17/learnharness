@@ -31,7 +31,7 @@ function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; ch
 function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: AnswerEv | null; methods: Methods }) {
   const ans = a?.answer;
   return (
-    <div className="rounded-2xl border border-line bg-surface p-5">
+    <div className="rounded-xl border border-line bg-surface p-5">
       <div className="mb-2 flex items-center gap-2">
         <span className="text-xs font-medium text-muted">{ROLE_LABEL[role]}</span>
         <MethodBadge id={q.method} methods={methods} />
@@ -78,7 +78,7 @@ export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
         return <QA key={e.id} q={e.question} role={e.role} a={answers.get(e.question.id) ?? null} methods={methods} />;
       case "explanation":
         return (
-          <article key={e.id} className="relative rounded-2xl border border-nebula/25 bg-[linear-gradient(180deg,#8b7cf60d,transparent_120px)] p-6 pl-7">
+          <article key={e.id} className="relative rounded-xl border border-nebula/25 bg-[linear-gradient(180deg,#8b9be80d,transparent_120px)] p-6 pl-7">
             <span className="absolute top-6 bottom-6 left-0 w-[3px] rounded-full bg-nebula" />
             <div className="mb-1 flex items-center gap-2">
               <span className="text-xs font-medium text-nebula">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
@@ -93,7 +93,7 @@ export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
       case "plan":
         return <Divider key={e.id} icon={<Sparkles />} tone="star">Lộ trình {e.nodes.length} bước đã sẵn sàng: {e.message}</Divider>;
       case "plan_feedback":
-        return <div key={e.id} className="ml-auto max-w-[70%] rounded-2xl rounded-br-md bg-raised px-4 py-2.5 text-sm">{e.text}</div>;
+        return <div key={e.id} className="ml-auto max-w-[70%] rounded-xl rounded-br-md bg-raised px-4 py-2.5 text-sm">{e.text}</div>;
       case "plan_accepted":
         return <Divider key={e.id} icon={<Flag />} tone="star">Bắt đầu học</Divider>;
       case "probe_done":
@@ -106,7 +106,7 @@ export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
         return <ReportCard key={e.id} a={e.assessment} />;
       case "finish":
         return (
-          <div key={e.id} className="rounded-2xl border border-good/30 bg-[linear-gradient(160deg,#4fd1a512,transparent_55%)] p-6">
+          <div key={e.id} className="rounded-xl border border-good/30 bg-[linear-gradient(160deg,#5bbf9a12,transparent_55%)] p-6">
             <p className="text-sm text-good">Tổng kết</p>
             <p className="mt-2 font-serif text-[17px] leading-relaxed">{e.feedback}</p>
             <div className="mt-4 grid grid-cols-2 gap-5 text-sm">

@@ -40,7 +40,7 @@ test("SessionStore.list returns summaries sorted by updatedAt desc", async () =>
   await store.save(makeSession({ id: "new", title: "Mới", updatedAt: "2026-12-09T00:00:00.000Z" }));
   const list = await store.list();
   expect(list.map((s) => s.id)).toEqual(["new", "old"]);
-  expect(list[0]).toEqual({ id: "new", kind: "learn", title: "Mới", phase: "probe", goalType: "deep", updatedAt: "2026-12-09T00:00:00.000Z" });
+  expect(list[0]).toMatchObject({ id: "new", kind: "learn", title: "Mới", phase: "probe", goalType: "deep", updatedAt: "2026-12-09T00:00:00.000Z", reviewOf: null, nodes: 0, done: 0, activity: [] });
   expect((await store.load("old"))?.id).toBe("old");
   expect(await store.load("nope")).toBeNull();
   expect((await store.all()).length).toBe(2);

@@ -3,7 +3,23 @@ import { join } from "node:path";
 import { Session } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
 
-export type SessionSummary = Pick<Session, "id" | "kind" | "title" | "phase" | "goalType" | "updatedAt">;
+export type SessionSummary = Pick<Session, "id" | "kind" | "title" | "phase" | "goalType" | "createdAt" | "updatedAt" | "reviewOf"> & {
+  /** Số bước trong lộ trình và số bước đã học xong (0 khi chưa có lộ trình). */
+  nodes: number;
+  done: number;
+  /** Thời điểm người học trả lời, để vẽ nhịp học trên trang chủ. */
+  activity: string[];
+};
+
+export function summarize(s: Session): SessionSummary {
+  const { id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf } = s;
+  return {
+    id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf,
+    nodes: s.plan?.nodes.length ?? 0,
+    done: s.completedNodeIds.length,
+    activity: s.events.filter((e) => e.type === "answer").map((e) => e.at),
+  };
+}
 
 /** Lưu mỗi session ở <dir>/sessions/<id>.json; dir là thư mục dữ liệu gốc. */
 export class SessionStore {
@@ -48,7 +64,7 @@ export class SessionStore {
 
   async list(): Promise<SessionSummary[]> {
     return (await this.all())
-      .map(({ id, kind, title, phase, goalType, updatedAt }) => ({ id, kind, title, phase, goalType, updatedAt }))
+      .map(summarize)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 }
