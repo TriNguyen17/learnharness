@@ -1,6 +1,6 @@
 import { Layers3, LayoutDashboard, Library, Network, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import type { SessionSummary } from "../../server/store/sessions";
+import type { SessionSummary } from "../../shared/summary";
 import type { Status } from "../../server/status";
 import { subjectStats } from "../../shared/subjects";
 import { api } from "./api";

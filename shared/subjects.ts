@@ -1,4 +1,4 @@
-import type { SessionSummary } from "../server/store/sessions";
+import type { SessionSummary } from "../shared/summary";
 
 /** 8 màu dịu, đủ khác nhau trên nền đen; môn mới lấy màu tiếp theo chưa dùng. */
 export const SUBJECT_COLORS = ["#d2a85b", "#8b9be8", "#5bbf9a", "#d8897a", "#b08fd8", "#6fb3c9", "#c9b46f", "#a3b07a"] as const;

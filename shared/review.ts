@@ -33,17 +33,20 @@ const addDays = (iso: string, d: number) => new Date(Date.parse(iso) + d * 86_40
 
 /** Một mục cho mỗi buổi học gốc đã xong, sắp theo ngày đến hạn tăng dần. */
 export function reviewSchedule(sessions: Session[], now: string): ReviewItem[] {
-  const roots = sessions.filter((s) => s.kind === "learn" && s.phase === "done" && s.reviewOf === null);
+  // Buổi "Kiểm tra mức độ" chưa dạy bước nào thì chưa có gì để ôn.
+  const roots = sessions.filter((s) => s.kind === "learn" && s.phase === "done" && s.reviewOf === null && !(s.goalType === "check" && s.completedNodeIds.length === 0));
+  const doneAt = (s: Session) => s.completedAt ?? s.updatedAt;
   return roots
     .map((root) => {
       const chain = sessions.filter((s) => s.reviewOf === root.id);
-      const reviews = chain.filter((s) => s.phase === "done").sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+      const reviews = chain.filter((s) => s.phase === "done").sort((a, b) => doneAt(a).localeCompare(doneAt(b)));
       let step = 0;
-      let lastAt = root.updatedAt;
+      let lastAt = doneAt(root);
       for (const r of reviews) {
         const acc = reviewAccuracy(r);
-        if (acc !== null) step = acc >= REVIEW_PASS ? step + 1 : 0;
-        lastAt = r.updatedAt;
+        // Ôn chưa đạt thì lùi 2 nấc chứ không về 1 ngày: một lần quên không xóa hết công đã ôn trước đó.
+        if (acc !== null) step = acc >= REVIEW_PASS ? step + 1 : Math.max(0, step - 2);
+        lastAt = doneAt(r);
       }
       const dueAt = addDays(lastAt, REVIEW_INTERVALS_DAYS[Math.min(step, REVIEW_INTERVALS_DAYS.length - 1)]);
       const active = chain.filter((s) => s.phase !== "done").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];

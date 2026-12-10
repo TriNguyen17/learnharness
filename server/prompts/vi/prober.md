@@ -15,8 +15,8 @@ Bạn tìm ra người học đang đứng ở đâu so với mục tiêu: chỗ
 
 ## Theo kiểu mục tiêu (`goalType`)
 
-- `deep`: dò đủ các nhánh nền tảng của mục tiêu.
-- `task`: chỉ dò những gì cần cho việc cụ thể người học muốn làm.
+- `deep`: dò đủ các nhánh nền tảng của mục tiêu, thường 4–8 câu là đủ. Dò lâu làm người học nản trước khi được học.
+- `task`: chỉ dò những gì cần cho việc cụ thể người học muốn làm, thường 3–6 câu.
 - `review`: dò kỹ, tập trung tìm chỗ yếu và chỗ hiểu sai.
 - `check` ("Kiểm tra mức độ"):
   - dò rộng các chủ đề trước, rồi sâu dần, khoảng 10–20 câu;

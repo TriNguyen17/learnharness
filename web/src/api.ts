@@ -14,7 +14,7 @@ export type AdaptProposal = {
 };
 export type CardDraft = { front: string; back: string; kind: "basic" | "reinvent"; claimId?: string | null; sessionId?: string | null; subjectId?: string | null };
 export type DueCard = Card & { preview: Record<"1" | "2" | "3" | "4", string>; claim: string | null; premises: string[] };
-import type { SessionSummary } from "../../server/store/sessions";
+import type { SessionSummary } from "../../shared/summary";
 import type { Status } from "../../server/status";
 
 export type KeySummary = Record<"gemini", { set: boolean; last4: string | null }>;

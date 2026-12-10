@@ -96,7 +96,7 @@ export function createApp(d: AppDeps): Hono {
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
     // Lỗi khi nhờ Claude đọc ảnh (hạn mức, đăng nhập, trả sai định dạng): báo rõ, không phải lỗi server.
-    if (e instanceof EngineError || e instanceof StructuredOutputError) return c.json({ error: `Claude chưa đọc được file: ${e.message}` }, 502);
+    if (e instanceof EngineError || e instanceof StructuredOutputError) return c.json({ error: `AI chưa xử lý được yêu cầu: ${e.message}` }, 502);
     if (e instanceof z.ZodError) return c.json({ error: zodMessage(e) }, 400);
     if (e instanceof SyntaxError) return c.json({ error: "Dữ liệu gửi lên không phải JSON hợp lệ." }, 400);
     console.error(e);
@@ -152,6 +152,12 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/settings", async (c) => c.json(await loadSettings(d.dir)));
   app.put("/api/settings", async (c) => {
     const s = await body(c, Settings);
+    // Model phải thuộc engine đã chọn; vai tìm nguồn trên web cần công cụ WebSearch của Claude.
+    const models = { claude: CLAUDE_MODELS, gemini: piModels("gemini") };
+    for (const [role, ref] of Object.entries(s.roles)) {
+      if (role === "researcher" && ref.engine !== "claude") throw new InputError("Vai tìm nguồn trên web chỉ chạy được với Claude.");
+      if (ref.model !== null && !models[ref.engine].includes(ref.model)) throw new InputError(`Model "${ref.model}" không thuộc engine ${ref.engine} (vai ${role}).`);
+    }
     await saveSettings(d.dir, s);
     return c.json(s);
   });

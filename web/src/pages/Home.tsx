@@ -2,7 +2,7 @@ import { Activity as ActivityIcon, BookOpen, CalendarClock, FlaskConical, FileTe
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { GoalType } from "../../../shared/schemas";
-import type { SessionSummary } from "../../../server/store/sessions";
+import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
 import { suggestSubject } from "../../../shared/subjects";
 import { ACCEPT_ATTR, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";

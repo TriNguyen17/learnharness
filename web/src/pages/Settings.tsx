@@ -181,7 +181,7 @@ export function Settings() {
                       // Đổi engine thì chọn model đầu danh sách của engine đó (null = mặc định của engine).
                       update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], engine, model: models[engine][0] ?? null } } });
                     }}>
-                      {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x}>{ENGINE_LABEL[x]}</option>)}
+                      {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x} disabled={r === "researcher" && x !== "claude"}>{ENGINE_LABEL[x]}</option>)}
                     </Select>
                     <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
                       {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m || "mặc định"}</option>)}

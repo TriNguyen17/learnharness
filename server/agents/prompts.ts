@@ -19,6 +19,10 @@ const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
 };
 /** Vai không dạy trực tiếp: không cần luật dạy chung trong shared.md. */
 const NO_SHARED = new Set<RoleName>(["reader", "extractor", "carder", "reviewer", "researcher", "illustrator", "adapter"]);
+/** Vai có trường learnerModel trong schema. */
+const LEARNER_MODEL = new Set<RoleName>(["prober", "planner", "teacher"]);
+/** Vai viết câu trắc nghiệm có đáp án đúng (correctIndex). */
+const GRADED_CHOICE = new Set<RoleName>(["prober", "teacher"]);
 
 const cache = new Map<string, string>();
 async function doc(name: string): Promise<string> {
@@ -37,7 +41,11 @@ export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Pr
     .map((id) => METHODS[id])
     .filter((c) => c && c.phases.some((p) => phases.includes(p)))
     .map(renderMethodCard);
-  const parts = NO_SHARED.has(role) ? [await doc(role)] : [await doc("shared"), await doc(role)];
+  // Chỉ ghép phần khớp với schema của vai: vai không có learnerModel / câu trắc nghiệm có đáp án thì không được dặn viết chúng.
+  const parts = NO_SHARED.has(role) ? [] : [await doc("shared")];
+  if (LEARNER_MODEL.has(role)) parts.push(await doc("learner-model"));
+  if (GRADED_CHOICE.has(role)) parts.push(await doc("choice-questions"));
+  parts.push(await doc(role));
   if (cards.length) parts.push(`# Thẻ phương pháp đang bật\n\nDùng các phương pháp này khi hợp; ghi id của phương pháp vào trường \`method\`.\n\n${cards.join("\n\n")}`);
   return parts.join("\n\n");
 }

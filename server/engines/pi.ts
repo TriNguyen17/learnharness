@@ -29,16 +29,40 @@ function errorOf(message: string | undefined, label: string): EngineError {
   return new EngineError(`${label} báo lỗi: ${m.slice(0, 200)}`, true);
 }
 
-/** Model đôi khi trả JSON dạng chữ thay vì gọi tool: lấy khối {...} đầu tiên nếu đọc được. */
-function jsonFromText(text: string): unknown {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return undefined;
-  try {
-    return JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return undefined;
+/**
+ * Model đôi khi trả JSON dạng chữ thay vì gọi tool. Thử khối ```json``` trước, rồi tới từng đoạn {...} có ngoặc cân bằng
+ * (bỏ qua ngoặc nằm trong chuỗi, ví dụ LaTeX "\\frac{a}{b}"), lấy đoạn đầu tiên đọc được.
+ */
+export function jsonFromText(text: string): unknown {
+  const tryParse = (t: string) => {
+    try {
+      return JSON.parse(t) as unknown;
+    } catch {
+      return undefined;
+    }
+  };
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) {
+    const v = tryParse(m[1].trim());
+    if (v !== undefined && typeof v === "object") return v;
   }
+  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+      } else if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        const v = tryParse(text.slice(start, i + 1));
+        if (v !== undefined) return v;
+        break;
+      }
+    }
+  }
+  return undefined;
 }
 
 export class PiAiEngine implements Engine {

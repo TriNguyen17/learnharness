@@ -3,21 +3,9 @@ import { join } from "node:path";
 import { Session } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
 
-export type SessionSummary = Pick<Session, "id" | "kind" | "title" | "phase" | "goalType" | "createdAt" | "updatedAt" | "reviewOf"> & {
-  /** Số bước trong lộ trình và số bước đã học xong (0 khi chưa có lộ trình). */
-  nodes: number;
-  done: number;
-  /** Thời điểm người học trả lời, để vẽ nhịp học trên trang chủ. */
-  activity: string[];
-  /** Số câu đã chấm và số câu đúng. */
-  graded: number;
-  correct: number;
-  /** Chỗ còn hổng và bước tiếp theo từ phần tổng kết gần nhất. */
-  gaps: string[];
-  nextSteps: string[];
-  /** Môn học của buổi; điền ở tầng API từ subjects.json. */
-  subjectId: string | null;
-};
+// Kiểu dùng chung server/web nằm ở shared/; giữ tên xuất ở đây cho code cũ.
+import type { SessionSummary } from "../../shared/summary";
+export type { SessionSummary };
 
 export function summarize(s: Session): SessionSummary {
   const { id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf } = s;

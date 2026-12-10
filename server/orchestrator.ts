@@ -8,7 +8,7 @@ import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
 import { profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
-import { questionCount, type Role, type RoleContext } from "./agents/role";
+import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
@@ -74,6 +74,8 @@ export type OrchestratorDeps = {
   engineFor: (ref: ModelRef) => Engine;
   hub: SessionHub;
   exporter: Exporter | null;
+  /** Xáo thứ tự phương án trắc nghiệm do AI viết (bật khi chạy thật; test để tắt cho dễ đoán). */
+  shuffleChoices?: boolean;
   /** Truyền vào để dùng chung một hàng đợi ghi đồ thị với phần đồng bộ Obsidian. */
   graph?: GraphStore;
   now?: () => string;
@@ -792,7 +794,8 @@ export class Orchestrator {
       const usage: UsageEntry = {
         at: this.now(), role: roleName, engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage,
       };
-      const result = role.apply(ctx, res.output) as ReturnType<typeof role.apply>;
+      const output = this.d.shuffleChoices ? shuffleChoices(res.output) : res.output;
+      const result = role.apply(ctx, output) as ReturnType<typeof role.apply>;
       if (result.profile) {
         const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: profile?.experiments ?? [], adaptedAt: profile?.adaptedAt ?? null, ...result.profile };
         await this.d.saveProfile(p);
@@ -842,7 +845,9 @@ export class Orchestrator {
     return s;
   }
 
-  private async save(s: Session): Promise<void> {
+  private async save(next: Session): Promise<void> {
+    // Mốc hoàn thành ghi đúng một lần, lúc buổi vừa sang "xong".
+    const s = next.phase === "done" && !next.completedAt ? { ...next, completedAt: this.now() } : next;
     await this.d.sessions.save(s);
     this.d.hub.publish(s);
     // Chạy nền: ghi note không được làm chậm lượt học (vault trên ổ Windows có thể chậm).
@@ -866,7 +871,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

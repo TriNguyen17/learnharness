@@ -3,7 +3,7 @@ import { claimLine } from "../../shared/graph";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
-import { answerSlots, checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
+import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
 
 export const MAX_MARKDOWN = 4000;
 const MATERIAL_BUDGET = 8000;
@@ -28,6 +28,19 @@ function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQues
   return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
 }
 
+/** Gán kết quả cho câu trả lời gần nhất của câu kiểm tra mở ở nút hiện tại (chưa có điểm), để mức hiểu và lịch ôn tính được. */
+function gradeOpenCheck(s: Session, correct: boolean): Session {
+  const open = new Set(s.events.flatMap((e) => (e.type === "question" && e.role === "check" && e.question.kind === "open" && e.nodeId === s.currentNodeId ? [e.question.id] : [])));
+  const i = s.events.findLastIndex((e) => e.type === "answer" && open.has(e.answer.questionId) && e.correct === null);
+  if (i < 0) return s;
+  const events = s.events.slice();
+  events[i] = { ...events[i], correct } as Session["events"][number];
+  return { ...s, events };
+}
+
+/** Số lần đã giảng lại (isRepair) ở nút hiện tại. */
+const repairs = (s: Session) => s.events.filter((e) => e.type === "explanation" && e.nodeId === s.currentNodeId && e.isRepair).length;
+
 const TASKS: Record<string, (ctx: RoleContext) => string> = {
   predict: (ctx) => `Đưa câu đoán (kind 'predict') cho nút hiện tại "${ctx.session.currentNodeId}", trước khi giảng.`,
   explain: () => "Người học vừa đoán. Giảng một bước (kind 'explain', isRepair: false) dựa trên câu đoán và suy nghĩ của họ, kèm câu kiểm tra.",
@@ -37,6 +50,9 @@ const TASKS: Record<string, (ctx: RoleContext) => string> = {
       "Người học vừa trả lời câu kiểm tra.",
       "- Nếu họ chưa nắm (sai, hoặc đúng mà suy nghĩ cho thấy hiểu sai): kind 'explain' với isRepair: true, giảng một bước nhỏ hơn từ góc khác, kèm câu kiểm tra mới.",
       `- Nếu họ đã nắm: kind 'advance' với completedNodeId: ${ctx.session.currentNodeId}, nextNodeId: ${next ?? "null"}${next ? ", kèm nextPredict là câu đoán cho nút đó" : ", nextPredict: null (đây là nút cuối)"}.`,
+      ...(repairs(ctx.session) >= 3
+        ? [`- Đã giảng lại ${repairs(ctx.session)} lần ở nút này. Đừng lặp lại cách cũ: nếu vẫn chưa nắm, giảng một tiền đề nhỏ hơn mà họ còn thiếu; hoặc 'advance' kèm feedback ghi rõ chỗ còn hổng để ôn sau, tránh để người học kẹt và nản.`]
+        : []),
     ].join("\n");
   },
   explain_back: () => "Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method 'feynman') xin người học giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo.",
@@ -104,7 +120,6 @@ export const teacher: Role<TeachTurn> = {
       currentNodeLog(s),
       formatOpenQuestions(s),
       `# Việc cần làm lượt này\n${(TASKS[ctx.expect] ?? TASKS.finish)(ctx)}`,
-      ctx.expect === "predict" || ctx.expect === "explain" || ctx.expect === "explain_or_advance" ? answerSlots(1) : "",
     ]);
   },
 
@@ -154,8 +169,10 @@ export const teacher: Role<TeachTurn> = {
   },
 
   apply(ctx, out) {
-    const s = ctx.session;
     const a = out.action;
+    // Câu kiểm tra mở không chấm được bằng code: quyết định của gia sư là điểm (sang bước mới = đã nắm, giảng lại = chưa).
+    const verdict = ctx.expect !== "explain_or_advance" ? null : a.kind === "advance" ? true : a.kind === "explain" && a.isRepair ? false : null;
+    const s = verdict === null ? ctx.session : gradeOpenCheck(ctx.session, verdict);
     const lm = { learnerModel: out.learnerModel };
     switch (a.kind) {
       case "predict": {

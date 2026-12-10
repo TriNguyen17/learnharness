@@ -42,3 +42,18 @@ test("an old settings file gets the new methods switched on once, without re-ena
   await saveSettings(dir, { ...s, enabledMethods: s.enabledMethods.filter((m) => m !== "polya") });
   expect((await loadSettings(dir)).enabledMethods).not.toContain("polya");
 });
+
+test("system prompts only ask for fields the role's schema has: learnerModel for prober/planner/teacher, graded choices for prober/teacher", async () => {
+  for (const role of ["profiler", "coach", "curriculum"] as const) {
+    const p = await buildSystemPrompt(role, []);
+    expect(p).not.toContain("Mỗi lượt cập nhật `learnerModel`");
+    expect(p).not.toContain("# Câu trắc nghiệm có đáp án đúng");
+    expect(p).toContain("# Luật luôn bật");
+  }
+  const prober = await buildSystemPrompt("prober", []);
+  expect(prober).toContain("Mỗi lượt cập nhật `learnerModel`");
+  expect(prober).toContain("App sẽ xáo thứ tự các phương án");
+  const planner = await buildSystemPrompt("planner", []);
+  expect(planner).toContain("Mỗi lượt cập nhật `learnerModel`");
+  expect(planner).not.toContain("# Câu trắc nghiệm có đáp án đúng");
+});

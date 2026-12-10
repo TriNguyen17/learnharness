@@ -3,10 +3,11 @@ import type { PlanNode } from "./schemas";
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 
 /** Lỗi của một lộ trình (tiếng Việt). Mảng rỗng nghĩa là hợp lệ. */
-export function validatePlan(nodes: PlanNode[]): string[] {
+export function validatePlan(nodes: PlanNode[], size: { min: number; max: number } = { min: 2, max: 20 }): string[] {
   const errors: string[] = [];
-  if (nodes.length < 2) errors.push(`Lộ trình cần ít nhất 2 nút (đang có ${nodes.length}).`);
-  if (nodes.length > 20) errors.push(`Lộ trình tối đa 20 nút (đang có ${nodes.length}).`);
+  if (nodes.length < size.min) errors.push(`Lộ trình cần ít nhất ${size.min} nút (đang có ${nodes.length}).`);
+  if (nodes.length > size.max) errors.push(`Lộ trình tối đa ${size.max} nút (đang có ${nodes.length}).`);
+  for (const n of nodes) if (!n.title.trim() || !n.summary.trim()) errors.push(`Nút "${n.id}" cần có title và summary không rỗng.`);
   const ids = new Set<string>();
   for (const n of nodes) {
     if (!ID_RE.test(n.id)) errors.push(`Id nút "${n.id}" không khớp ^[a-z0-9_-]{1,40}$.`);

@@ -91,3 +91,10 @@ test("registry picks Gemini for roles set to gemini, reading the key from the ke
   await keys.set("gemini", null);
   expect(await keys.get("gemini")).toBeNull();
 });
+
+test("jsonFromText prefers a ```json block and finds balanced JSON even with LaTeX braces in surrounding text", async () => {
+  const { jsonFromText } = await import("../server/engines/pi");
+  expect(jsonFromText('Công thức $\\frac{a}{b}$ rồi:\n```json\n{"markdown": "x"}\n```')).toEqual({ markdown: "x" });
+  expect(jsonFromText('Xét $\\frac{1}{h}$. Đáp án: {"markdown": "có {ngoặc} trong chuỗi"} hết.')).toEqual({ markdown: "có {ngoặc} trong chuỗi" });
+  expect(jsonFromText("không có gì")).toBeUndefined();
+});

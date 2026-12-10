@@ -56,7 +56,10 @@ async function epubText(bytes: Uint8Array): Promise<string> {
   const out: string[] = [];
   for (const m of opf.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g)) {
     const h = href.get(m[1]);
-    const file = h ? zip.file(baseDir + decodeURIComponent(h)) : null;
+    // href hỏng (%zz…) thì bỏ qua chương đó, không làm hỏng cả file.
+    let path: string | null = null;
+    try { path = h ? baseDir + decodeURIComponent(h) : null; } catch { path = null; }
+    const file = path ? zip.file(path) : null;
     if (file) out.push(htmlToText(await file.async("string")).trim());
   }
   return out.filter(Boolean).join("\n\n");

@@ -309,3 +309,13 @@ test("GET /api/graph returns claims and edges; POST /api/sessions/:id/graph refu
   await t.orch.idle(s.id);
   expect((await t.json("POST", `/api/sessions/${s.id}/graph`)).status).toBe(400);
 });
+
+test("PUT /api/settings rejects a model from another engine and Gemini for the researcher", async () => {
+  const t = await setup();
+  const s = await (await t.app.request("/api/settings")).json();
+  const put = (roles: Record<string, unknown>) => t.json("PUT", "/api/settings", { ...s, roles: { ...s.roles, ...roles } });
+  expect((await put({ teacher: { engine: "gemini", model: "opus", effort: "high" } })).status).toBe(400);
+  expect((await put({ teacher: { engine: "claude", model: "gemini-2.5-pro", effort: "high" } })).status).toBe(400);
+  expect((await put({ researcher: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } })).status).toBe(400);
+  expect((await put({ teacher: { engine: "gemini", model: null, effort: "high" } })).status).toBe(200);
+});

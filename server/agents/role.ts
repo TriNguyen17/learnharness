@@ -97,11 +97,24 @@ export function goalSection(s: Session): string {
 export const join = (parts: string[]) => parts.filter((p) => p && p.trim()).join("\n\n");
 
 /**
- * Vị trí đáp án đúng cho các câu trắc nghiệm của một lượt, chọn ngẫu nhiên ở đây vì model hay đặt đáp án đúng
- * ở giữa (vị trí 1–2) nên người học đoán được theo vị trí. Không xáo phương án sau khi model viết,
- * vì `explanation` thường nhắc phương án theo chữ cái (A), (B)…
+ * Xáo thứ tự phương án của mọi câu trắc nghiệm có đáp án trong output của model (cập nhật correctIndex).
+ * Model hay đặt đáp án đúng ở giữa và dài nhất; xáo bằng code thì vị trí không còn lộ đáp án.
+ * Prompt dặn không nhắc phương án bằng chữ cái, nên explanation vẫn đúng sau khi xáo.
  */
-export function answerSlots(n = 3, rand: () => number = Math.random): string {
-  const slots = Array.from({ length: n }, () => Math.floor(rand() * 4));
-  return `# Vị trí đáp án đúng\nApp đã chọn ngẫu nhiên vị trí đáp án đúng (\`correctIndex\`, đếm từ 0) cho các câu trắc nghiệm có đáp án của lượt này, theo thứ tự câu xuất hiện: ${slots.join(", ")}. Câu nào có ít phương án hơn thì đặt đáp án đúng ở phương án cuối.`;
+export function shuffleChoices<T>(out: T, rand: () => number = Math.random): T {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const o = Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, walk(x)]));
+    if (o.kind === "choice" && Array.isArray(o.options) && typeof o.correctIndex === "number" && o.correctIndex >= 0 && o.correctIndex < o.options.length) {
+      const order = o.options.map((_, i) => i);
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      return { ...o, options: order.map((i) => (o.options as unknown[])[i]), correctIndex: order.indexOf(o.correctIndex) };
+    }
+    return o;
+  };
+  return walk(out) as T;
 }

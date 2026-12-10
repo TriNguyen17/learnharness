@@ -21,6 +21,17 @@ function currentExercise(s: Session) {
   return i < 0 ? { ex: null, after: [] as Session["events"] } : { ex: s.events[i], after: s.events.slice(i + 1) };
 }
 
+/** Giữ nguyên văn 4 vòng nộp–phản hồi gần nhất (8 sự kiện); các vòng trước chỉ tóm tắt, để prompt không phình khi kẹt lâu. */
+const RECENT = 8;
+function olderSummary(after: Session["events"]): string {
+  const old = after.slice(0, -RECENT);
+  if (!old.length) return "";
+  const lines = old.flatMap((e) =>
+    e.type === "attempt" ? [`- Người học: ${(e.text || "(không viết gì)").replace(/\s+/g, " ").slice(0, 200)}`]
+    : e.type === "coach" ? [`- Bạn: ${VERDICT_VI[e.verdict]}`] : []);
+  return `## Các vòng trước (tóm tắt)\n${lines.join("\n")}\n\n`;
+}
+
 export const coach: Role<CoachTurn> = {
   name: "coach",
   schema: CoachTurn,
@@ -54,7 +65,7 @@ export const coach: Role<CoachTurn> = {
       formatMaterials(selectExcerpts(ctx.materials, claims.map((c) => c.text).join(" "), 8_000)),
       done.length ? `# Các bài trước\n${done.join("\n")}` : "",
       ex?.type === "exercise"
-        ? `# Bài hiện tại (${KIND_VI[ex.exerciseKind]}, level ${ex.level})\n${ex.markdown}\n\n${after.map((e) =>
+        ? `# Bài hiện tại (${KIND_VI[ex.exerciseKind]}, level ${ex.level})\n${ex.markdown}\n\n${olderSummary(after)}${after.slice(-RECENT).map((e) =>
             e.type === "attempt" ? `## Người học${e.solution ? " (xin xem lời giải)" : e.wantHint ? " (xin gợi ý)" : ""}\n${e.text || "(không viết gì)"}`
             : e.type === "coach" ? `## Bạn đã phản hồi (${VERDICT_VI[e.verdict]})\n${e.feedback}${e.hint ? `\nGợi ý: ${e.hint}` : ""}` : "").filter(Boolean).join("\n\n")}`
         : "",

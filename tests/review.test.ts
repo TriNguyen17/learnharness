@@ -34,7 +34,7 @@ test("reviewSchedule: a done session is due 1 day after it finished; not-done an
   expect(items).toEqual([{ sessionId: "s1", title: "Buổi s1", step: 0, lastAt: at, dueAt: day(at, 1), overdue: false, activeReviewId: null }]);
 });
 
-test("reviewSchedule: good review (≥70%) advances to 3 then 7 days; a bad review resets to 1 day; reviews without graded answers keep the step", () => {
+test("reviewSchedule: good review (≥70%) advances to 3 then 7 days; a bad review steps back two levels; reviews without graded answers keep the step", () => {
   const r1 = review("r1", "s1", day(at, 1), 7, 3);
   expect(reviewAccuracy(r1)).toBe(70);
   expect(reviewSchedule([done("s1", at), r1], at)[0]).toMatchObject({ step: 1, lastAt: day(at, 1), dueAt: day(at, 4) });
@@ -95,4 +95,22 @@ test("createReviewSession rejects a session that is not done (InputError) and an
   await t.sessions.save(makeSession({ id: "busy", phase: "teach" }));
   await expect(t.orch.createReviewSession("busy")).rejects.toBeInstanceOf(InputError);
   await expect(t.orch.createReviewSession("nope")).rejects.toBeInstanceOf(NotFoundError);
+});
+
+test("reviewSchedule counts from completedAt (later edits do not move the date) and skips level checks that taught nothing", () => {
+  const done = makeSession({ id: "r1", phase: "done", completedAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-09T10:00:00.000Z" });
+  const check = makeSession({ id: "c1", phase: "done", goalType: "check", completedNodeIds: [], completedAt: "2026-12-01T10:00:00.000Z" });
+  const items = reviewSchedule([done, check], "2026-12-10T00:00:00.000Z");
+  expect(items.map((i) => i.sessionId)).toEqual(["r1"]);
+  expect(items[0].dueAt).toBe("2026-12-02T10:00:00.000Z");
+  expect(items[0].overdue).toBe(true);
+});
+
+test("a failed review after three good ones steps back two levels instead of starting over", () => {
+  const r1 = review("r1", "s1", day(at, 1), 3, 0);
+  const r2 = review("r2", "s1", day(at, 4), 3, 0);
+  const r3 = review("r3", "s1", day(at, 11), 3, 0);
+  const bad = review("r4", "s1", day(at, 27), 0, 3);
+  expect(reviewSchedule([done("s1", at), r1, r2, r3], at)[0]).toMatchObject({ step: 3 });
+  expect(reviewSchedule([done("s1", at), r1, r2, r3, bad], at)[0]).toMatchObject({ step: 1, dueAt: day(at, 30) });
 });

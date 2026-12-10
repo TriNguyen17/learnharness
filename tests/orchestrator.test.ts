@@ -13,7 +13,7 @@ import { GraphStore } from "../server/store/graph";
 import { loadSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
 import { choiceQ, openQ } from "./helpers";
-import { answerSlots } from "../server/agents/role";
+import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
@@ -139,14 +139,28 @@ test("teacher prompt lists related claims from other sessions with the learner's
   // Mệnh đề sinh ra từ chính buổi này không được liệt kê là kiến thức cũ.
   expect(s.id).toBe("id1");
   expect(prompt).not.toContain("Giới hạn tỉ số gia số là đạo hàm");
-  // Vị trí đáp án đúng do app bốc ngẫu nhiên cho lượt soạn câu trắc nghiệm (teacher predict).
-  expect(prompt).toMatch(/# Vị trí đáp án đúng\n.*: [0-3]\./);
 });
 
-test("answerSlots draws one position in 0..3 per question", () => {
-  const seq = [0, 0.3, 0.6, 0.99];
+test("shuffleChoices reorders options of graded choice questions anywhere in the output and keeps correctIndex on the right option", () => {
+  const out = { learnerModel: "m", action: { kind: "ask", questions: [
+    { kind: "choice", prompt: "p", options: ["sai1", "ĐÚNG", "sai2", "sai3"], correctIndex: 1 },
+    { kind: "choice", prompt: "hồ sơ", options: ["a", "b"], correctIndex: null },
+    { kind: "open", prompt: "o", options: null, correctIndex: null },
+  ] } };
+  const seq = [0, 0, 0];
   let i = 0;
-  expect(answerSlots(4, () => seq[i++])).toContain(": 0, 1, 2, 3.");
+  const r = shuffleChoices(out, () => seq[i++] ?? 0);
+  const q = r.action.questions[0];
+  const opts = q.options as string[];
+  expect(opts[q.correctIndex as number]).toBe("ĐÚNG");
+  expect([...opts].sort()).toEqual(["sai1", "sai2", "sai3", "ĐÚNG"].sort());
+  expect(opts).not.toEqual(out.action.questions[0].options);
+  expect(r.action.questions[1]).toEqual(out.action.questions[1]);
+  expect((out.action.questions[0].options as string[])[1]).toBe("ĐÚNG");
+  // Phân bố vị trí đáp án đúng đều cho câu 3 phương án (lỗi cũ của answerSlots: dồn 50% về phương án cuối).
+  const count = [0, 0, 0];
+  for (let k = 0; k < 3000; k++) count[shuffleChoices({ kind: "choice", options: ["x", "y", "z"], correctIndex: 0 }).correctIndex]++;
+  for (const c of count) expect(c).toBeGreaterThan(800);
 });
 
 test("exportProfile writes the profile note through the exporter", async () => {

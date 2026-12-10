@@ -37,6 +37,7 @@ const orch = new Orchestrator({
   engineFor: createEngineResolver(process.env, keys),
   hub,
   exporter: sync,
+  shuffleChoices: true,
 });
 
 /**

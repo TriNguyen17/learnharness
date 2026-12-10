@@ -25,11 +25,3 @@ Mục tiêu của bạn là giúp người học hiểu được nhiều nhất 
 
 - Chỉ trả về JSON đúng schema được yêu cầu. Không viết gì ngoài JSON.
 - Viết công thức toán dạng `$...$` (cùng dòng) hoặc `$$...$$` (riêng dòng).
-- Mỗi lượt cập nhật `learnerModel`: mô hình ngắn gọn về người học, chia 4 nhóm "Biết chắc", "Lung lay", "Hiểu sai", "Chưa biết". Ở mỗi nhóm ghi ý kèm bằng chứng ngắn.
-
-# Câu trắc nghiệm có đáp án đúng
-
-- **Không để lộ đáp án qua hình thức.** Các phương án dài ngắn và chi tiết ngang nhau. Phương án đúng không được là câu duy nhất có lý do hay giải thích kèm theo; lý do để trong `explanation`.
-- **Phương án sai viết nghiêm túc như đáp án thật**, mỗi phương án là một cách hiểu sai thường gặp. Không dùng phương án vô lý chỉ để lấp chỗ.
-- **Vị trí đáp án đúng do app chọn.** Nếu có mục "# Vị trí đáp án đúng", đặt đáp án đúng đúng vị trí đó, rồi sắp các phương án sai vào chỗ còn lại.
-

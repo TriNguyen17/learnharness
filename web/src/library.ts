@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReviewItem } from "../../shared/review";
-import type { SessionSummary } from "../../server/store/sessions";
+import type { SessionSummary } from "../../shared/summary";
 import type { Subject } from "../../server/store/subjects";
 import { api } from "./api";
 

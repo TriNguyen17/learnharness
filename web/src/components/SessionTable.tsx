@@ -1,6 +1,6 @@
 import { BookOpen, Dumbbell, Layers, RotateCcw, UserRound } from "lucide-react";
 import { useState } from "react";
-import type { SessionSummary } from "../../../server/store/sessions";
+import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
 import { GOAL_TYPE, PHASE, relTime } from "../labels";
 import { cn } from "../lib/cn";

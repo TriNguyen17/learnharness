@@ -73,6 +73,14 @@ export const Answer = z.strictObject({
   myQuestions: z.array(z.string()),
 });
 export type Answer = z.infer<typeof Answer>;
+/** Câu trả lời người học gửi lên: có giới hạn độ dài. Không đặt giới hạn vào Answer, vì Answer còn dùng để đọc buổi đã lưu. */
+export const AnswerInput = Answer.extend({
+  text: z.string().max(8000).nullable(),
+  confidence: z.number().min(0).max(100).nullable(),
+  thinking: z.string().max(8000),
+  readingNotes: z.string().max(4000).nullable(),
+  myQuestions: z.array(z.string().max(1000)).max(20),
+});
 
 export const PROFILE_DIMENSIONS = [
   "goals", "background", "approach", "difficulty", "metacognition", "pace", "representation", "personality", "tone", "ai_habits",
@@ -316,6 +324,8 @@ export const Session = z.strictObject({
   goalType: GoalType,
   /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
   reviewOf: z.string().nullable().default(null),
+  /** Lúc buổi chuyển sang "xong", ghi một lần. Lịch ôn tính từ đây, không trôi theo các thao tác sau đó (ghi đồ thị, minh họa…). */
+  completedAt: z.string().nullable().default(null),
   /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */
   graphedAt: z.string().nullable().default(null),
   /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
@@ -342,11 +352,11 @@ export const Session = z.strictObject({
 export type Session = z.infer<typeof Session>;
 
 export const LearnerInput = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("answers"), answers: z.array(Answer) }),
+  z.strictObject({ type: z.literal("answers"), answers: z.array(AnswerInput).max(10) }),
   z.strictObject({ type: z.literal("stop_probe") }),
   z.strictObject({ type: z.literal("stop_interview") }),
   z.strictObject({ type: z.literal("plan_accept") }),
-  z.strictObject({ type: z.literal("plan_revise"), feedback: z.string() }),
+  z.strictObject({ type: z.literal("plan_revise"), feedback: z.string().max(4000) }),
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("continue_learning") }),
   z.strictObject({ type: z.literal("end_session") }),

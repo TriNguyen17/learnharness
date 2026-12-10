@@ -94,6 +94,20 @@ test("apply advance (not last): node_done event, completedNodeIds grows, current
   expect(r.next).toBeNull();
 });
 
+test("an open check is graded by the teacher's decision: advance marks the answer correct, a repair marks it wrong", () => {
+  const withOpenCheck = (): Session => teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
+  ] });
+  const ok = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(advance()));
+  expect(ok.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: true });
+  const bad = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(explain({ isRepair: true })));
+  expect(bad.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
+  // Lượt khác (ví dụ giảng lần đầu) không chấm.
+  const first = teacher.apply(ctx(withOpenCheck(), "explain"), turn(explain()));
+  expect(first.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: null });
+});
+
 test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when feynman enabled, teacher/finish when disabled", () => {
   const s = teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] });
   const last = turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null }));
