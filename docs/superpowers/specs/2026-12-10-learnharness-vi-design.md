@@ -411,3 +411,19 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - Trang chủ là bảng tổng quan: khung tạo buổi học, "Bầu trời kiến thức" (mỗi buổi là một ngôi sao trên lưới tọa độ) kèm 3 chỉ số, nhịp học 8 tháng, đến hạn ôn tập, bảng các buổi học có tiến độ và bộ lọc.
 - Cài đặt chia mục, mỗi dòng gồm mô tả bên trái và điều khiển bên phải; phương pháp học dùng công tắc; thanh lưu hiện khi có thay đổi.
 - Màn hình chờ trong `index.html` để cửa sổ không trống lúc mở app.
+
+## Môn học và lĩnh vực (học nhiều môn cùng lúc)
+
+**Vì sao:** học nhiều môn ở nhiều lĩnh vực thì danh sách buổi học phẳng không cho biết mình tiến tới đâu ở từng môn, và khó tìm lại môn đang học.
+
+**Cách làm đã chọn:** môn học là nhóm do người học đặt (AI chỉ gợi ý), không để AI tự xếp. Lý do: tên môn là cách người học nghĩ về việc học của họ; AI tự xếp dễ sai và khó sửa. Phương án gắn thẻ tự do bị bỏ vì một buổi thuộc nhiều thẻ làm tiến độ theo môn bị đếm trùng.
+
+- **Môn học:** `id`, `name`, `field` (lĩnh vực, chữ tự do, có gợi ý từ các lĩnh vực đã có; trống thì xếp vào "Chưa phân lĩnh vực"), `color` (một trong 8 màu dịu), `createdAt`.
+- **Gán buổi vào môn** lưu ở `subjects.json` (`assignments: { sessionId: subjectId }`), không ghi vào file buổi học, để đổi môn lúc AI đang chạy không đụng tới lượt đang lưu. Buổi ôn tập chưa gán thì theo môn của buổi gốc. Xóa môn thì các buổi của nó thành "Chưa xếp môn", không xóa buổi học.
+- **Tạo buổi mới:** chọn môn trong khung tạo buổi; app gợi ý môn có từ khóa trùng với chủ đề (so khớp không dấu trên tên môn và tên các buổi của môn). Có thể tạo môn mới ngay tại đó.
+- **Trang Môn học (`#/subjects`):** các môn nhóm theo lĩnh vực; mỗi thẻ có màu, tiến độ bước đã học/tổng bước, số buổi, số buổi đến hạn ôn, lần học cuối, nút "Học tiếp" mở buổi đang học gần nhất. Có ô lọc và sắp xếp (gần đây, tiến độ, tên).
+- **Trang một môn (`#/m/<id>`):** chỉ số (buổi, bước đã học, tỉ lệ đúng, đến hạn ôn, học lần cuối), bảng các buổi, "Chỗ còn hổng" và "Bước tiếp theo" gom từ phần tổng kết các buổi đã xong, nút "Buổi học mới trong môn này", sửa/xóa môn.
+- **Tìm nhanh (Ctrl+K):** tìm môn, buổi học và các trang; gõ không dấu vẫn ra.
+- **Thanh bên:** mục "Môn học" liệt kê các môn học gần nhất kèm tiến độ thay cho "Gần đây". **Trang buổi học:** đầu trang có ô chọn môn để chuyển buổi sang môn khác.
+
+**Không làm lần này:** môn lồng nhau, ghi môn vào note Obsidian, AI tự xếp môn.

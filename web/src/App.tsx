@@ -1,13 +1,19 @@
-import { LayoutDashboard, Plus, Settings2, UserRound } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { LayoutDashboard, Library, Plus, Search, Settings2, UserRound } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
+import { subjectStats } from "../../shared/subjects";
 import { api } from "./api";
+import { CommandPalette, openSearch } from "./components/CommandPalette";
+import { SubjectDot } from "./components/SubjectDialog";
+import { useLibrary } from "./library";
 import { cn } from "./lib/cn";
 import { Home } from "./pages/Home";
 import { Profile } from "./pages/Profile";
 import { SessionPage } from "./pages/SessionPage";
 import { Settings } from "./pages/Settings";
+import { SubjectPage } from "./pages/Subject";
+import { Subjects } from "./pages/Subjects";
 import { go, useRoute, type Route } from "./router";
 
 function NavItem({ href, icon, label, active, count }: { href: string; icon: ReactNode; label: string; active: boolean; count?: number }) {
@@ -46,15 +52,18 @@ function dot(s: SessionSummary) {
 }
 
 function Sidebar({ route }: { route: Route }) {
-  const [recent, setRecent] = useState<SessionSummary[]>([]);
-  const [due, setDue] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
-  const key = route.name === "session" ? route.id : route.name;
-
-  useEffect(() => {
-    api.sessions().then((s) => setRecent(s.slice(0, 6))).catch(() => {});
-    api.reviews().then((r) => setDue(r.filter((i) => Date.parse(i.dueAt) <= Date.now()).length)).catch(() => {});
-  }, [key]);
+  const key = route.name === "session" || route.name === "subject" ? route.id : route.name;
+  const { sessions, subjects, reviews } = useLibrary(key);
+  const due = reviews.filter((i) => Date.parse(i.dueAt) <= Date.now()).length;
+  const recent = sessions.slice(0, 4);
+  const top = useMemo(
+    () => subjects
+      .map((s) => ({ s, st: subjectStats(s.id, sessions, reviews) }))
+      .sort((a, b) => (b.st.lastAt ?? b.s.createdAt).localeCompare(a.st.lastAt ?? a.s.createdAt))
+      .slice(0, 8),
+    [subjects, sessions, reviews],
+  );
   useEffect(() => { api.status().then(setStatus).catch(() => {}); }, []);
 
   const ok = status?.claude.ok;
@@ -73,11 +82,44 @@ function Sidebar({ route }: { route: Route }) {
           <Plus className="size-4 text-star" />
           Buổi học mới
         </button>
+        <button
+          type="button"
+          onClick={openSearch}
+          className="-mt-4 flex h-8 cursor-pointer items-center gap-2 rounded-md px-3 text-[13px] text-muted transition-colors hover:bg-raised/60 hover:text-text"
+        >
+          <Search className="size-4" />
+          <span className="flex-1 text-left">Tìm nhanh</span>
+          <kbd className="tabular rounded border border-line-strong px-1 text-[10.5px] text-faint">Ctrl K</kbd>
+        </button>
         <nav className="flex flex-col gap-0.5 pl-3" aria-label="Chính">
           <NavItem href="#/" icon={<LayoutDashboard />} label="Tổng quan" active={route.name === "home"} count={due} />
+          <NavItem href="#/subjects" icon={<Library />} label="Môn học" active={route.name === "subjects"} />
           <NavItem href="#/profile" icon={<UserRound />} label="Hồ sơ học" active={route.name === "profile"} />
           <NavItem href="#/settings" icon={<Settings2 />} label="Cài đặt" active={route.name === "settings"} />
         </nav>
+        {top.length > 0 && (
+          <div>
+            <p className="mb-1.5 flex items-center px-3 text-xs text-faint"><span className="flex-1">Môn học</span><a href="#/subjects" className="hover:text-muted">Tất cả</a></p>
+            <ul className="flex flex-col gap-0.5 pl-3">
+              {top.map(({ s, st }) => {
+                const active = route.name === "subject" && route.id === s.id;
+                return (
+                  <li key={s.id}>
+                    <a href={`#/m/${s.id}`} title={s.field ? `${s.name} (${s.field})` : s.name}
+                      className={cn(
+                        "relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors",
+                        active ? "bg-raised text-bright before:absolute before:top-1.5 before:bottom-1.5 before:-left-3 before:w-[2px] before:rounded-full before:bg-star" : "text-muted hover:bg-raised/60 hover:text-text",
+                      )}>
+                      <SubjectDot color={s.color} />
+                      <span className="flex-1 truncate">{s.name}</span>
+                      {st.due > 0 ? <span className="tabular text-[11px] text-star">{st.due}</span> : st.nodes > 0 && <span className="tabular text-[11px] text-faint">{Math.round((st.done / st.nodes) * 100)}%</span>}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {recent.length > 0 && (
           <div>
             <p className="mb-1.5 px-3 text-xs text-faint">Gần đây</p>
@@ -121,11 +163,14 @@ export function App() {
     <div className="flex min-h-screen">
       <Sidebar route={route} />
       <main className="bg-grid relative min-w-0 flex-1">
-        {route.name === "home" && <Home />}
+        {route.name === "home" && <Home subjectId={route.subjectId} />}
+        {route.name === "subjects" && <Subjects />}
+        {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
         {route.name === "session" && <SessionPage key={route.id} id={route.id} />}
         {route.name === "settings" && <Settings />}
         {route.name === "profile" && <Profile />}
       </main>
+      <CommandPalette />
     </div>
   );
 }

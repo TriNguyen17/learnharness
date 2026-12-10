@@ -13,6 +13,7 @@ import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orch
 import type { Status } from "./status";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
+import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
 export type AppDeps = {
@@ -44,7 +45,9 @@ const NewSession = z.strictObject({
   goal: z.string().trim().min(1, "Hãy nhập điều bạn muốn học.").max(2000, "Mục tiêu tối đa 2000 ký tự."),
   context: z.string().max(4000, "Bối cảnh tối đa 4000 ký tự.").default(""),
   goalType: GoalType,
+  subjectId: z.string().min(1).nullable().default(null),
 });
+const SubjectAssign = z.strictObject({ subjectId: z.string().min(1).nullable() });
 const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
 
 class TooLarge extends Error {}
@@ -67,10 +70,12 @@ const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
   const store = new SessionStore(d.dir);
+  const subjects = new SubjectStore(d.dir);
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
-    if (e instanceof NotFoundError) return c.json({ error: e.message }, 404);
+    if (e instanceof NotFoundError || e instanceof SubjectNotFound) return c.json({ error: e.message }, 404);
+    if (e instanceof SubjectInputError) return c.json({ error: e.message }, 400);
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
     if (e instanceof z.ZodError) return c.json({ error: zodMessage(e) }, 400);
@@ -120,17 +125,41 @@ export function createApp(d: AppDeps): Hono {
   });
   app.post("/api/profile/interview", async (c) => c.json(await d.orch.createProfileSession(), 201));
 
-  app.get("/api/sessions", async (c) => c.json(await store.list()));
+  app.get("/api/sessions", async (c) => {
+    const subjectOf = await subjects.resolver();
+    return c.json((await store.list()).map((s) => ({ ...s, subjectId: subjectOf(s) })));
+  });
+  /** Tạo buổi rồi gán môn; môn không tồn tại thì báo lỗi trước khi tạo buổi. */
+  const createIn = async (info: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
+    const { subjectId, ...rest } = info;
+    if (subjectId && !(await subjects.load()).subjects.some((x) => x.id === subjectId)) throw new SubjectNotFound();
+    const s = await d.orch.createLearnSession({ ...rest, materials });
+    if (subjectId) await subjects.assign(s.id, subjectId);
+    return s;
+  };
   app.post("/api/sessions", async (c) => {
     if (tooBig(c, MAX_MATERIALS_PER_SESSION * MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("Tổng dung lượng file quá lớn.");
     const type = c.req.header("content-type") ?? "";
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
-      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType });
+      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null });
       const materials = await readFiles(asFiles(form.files));
-      return c.json(await d.orch.createLearnSession({ ...info, materials }), 201);
+      return c.json(await createIn(info, materials), 201);
     }
-    return c.json(await d.orch.createLearnSession(await body(c, NewSession)), 201);
+    return c.json(await createIn(await body(c, NewSession)), 201);
+  });
+  app.put("/api/sessions/:id/subject", async (c) => {
+    const { subjectId } = await body(c, SubjectAssign);
+    if (!(await store.load(c.req.param("id")))) throw new NotFoundError();
+    await subjects.assign(c.req.param("id"), subjectId);
+    return c.json({ ok: true });
+  });
+  app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));
+  app.post("/api/subjects", async (c) => c.json(await subjects.create(await body(c, SubjectInput)), 201));
+  app.put("/api/subjects/:id", async (c) => c.json(await subjects.update(c.req.param("id"), await body(c, SubjectInput))));
+  app.delete("/api/subjects/:id", async (c) => {
+    await subjects.remove(c.req.param("id"));
+    return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {
     const s = await store.load(c.req.param("id"));

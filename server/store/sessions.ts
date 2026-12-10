@@ -9,15 +9,29 @@ export type SessionSummary = Pick<Session, "id" | "kind" | "title" | "phase" | "
   done: number;
   /** Thời điểm người học trả lời, để vẽ nhịp học trên trang chủ. */
   activity: string[];
+  /** Số câu đã chấm và số câu đúng. */
+  graded: number;
+  correct: number;
+  /** Chỗ còn hổng và bước tiếp theo từ phần tổng kết gần nhất. */
+  gaps: string[];
+  nextSteps: string[];
+  /** Môn học của buổi; điền ở tầng API từ subjects.json. */
+  subjectId: string | null;
 };
 
 export function summarize(s: Session): SessionSummary {
   const { id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf } = s;
+  const finish = s.events.findLast((e) => e.type === "finish");
   return {
     id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf,
     nodes: s.plan?.nodes.length ?? 0,
     done: s.completedNodeIds.length,
     activity: s.events.filter((e) => e.type === "answer").map((e) => e.at),
+    graded: s.events.filter((e) => e.type === "answer" && e.correct !== null).length,
+    correct: s.events.filter((e) => e.type === "answer" && e.correct === true).length,
+    gaps: finish?.gaps ?? [],
+    nextSteps: finish?.nextSteps ?? [],
+    subjectId: null,
   };
 }
 

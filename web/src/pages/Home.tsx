@@ -1,8 +1,13 @@
 import { Activity as ActivityIcon, BookOpen, CalendarClock, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { GoalType } from "../../../shared/schemas";
 import type { SessionSummary } from "../../../server/store/sessions";
+import type { Subject } from "../../../server/store/subjects";
+import { suggestSubject } from "../../../shared/subjects";
+import { SessionTable } from "../components/SessionTable";
+import { SubjectPicker } from "../components/SubjectPicker";
+import { libraryChanged, useLibrary } from "../library";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { Badge } from "../components/ui/badge";
@@ -48,7 +53,14 @@ function ProfileBanner({ onSkip }: { onSkip: () => void }) {
   );
 }
 
-function NewSessionForm() {
+function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }: {
+  subjects: Subject[];
+  sessions: SessionSummary[];
+  initialSubject: string | null;
+  onSubjectCreated: () => void;
+}) {
+  const [subjectId, setSubjectId] = useState<string | null>(initialSubject);
+  useEffect(() => setSubjectId(initialSubject), [initialSubject]);
   const [goal, setGoal] = useState("");
   const [context, setContext] = useState("");
   const [goalType, setGoalType] = useState<GoalType>("deep");
@@ -56,6 +68,7 @@ function NewSessionForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const suggestion = useMemo(() => (goal.trim().length > 3 ? suggestSubject(goal, subjects, sessions) : null), [goal, subjects, sessions]);
 
   const addFiles = (list: FileList | null) => {
     if (!list) return;
@@ -72,7 +85,7 @@ function NewSessionForm() {
     setBusy(true);
     setError(null);
     try {
-      go(`/s/${(await api.createSession({ goal, context, goalType, files })).id}`);
+      go(`/s/${(await api.createSession({ goal, context, goalType, files, subjectId })).id}`);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -112,12 +125,16 @@ function NewSessionForm() {
           </button>
         ))}
       </div>
-      <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+      <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)_auto] items-start gap-3">
+        <div>
+          <Label htmlFor="subject">Môn học</Label>
+          <SubjectPicker subjects={subjects} value={subjectId} onChange={setSubjectId} suggestion={suggestion} onCreated={onSubjectCreated} />
+        </div>
         <div>
           <Label htmlFor="ctx">Bối cảnh <span className="font-normal text-muted">(không bắt buộc)</span></Label>
           <Input id="ctx" value={context} onChange={(e) => setContext(e.target.value)} maxLength={4000} placeholder="Bạn đã biết gì, học để làm gì" />
         </div>
-        <Button variant="secondary" onClick={() => fileInput.current?.click()} className="h-9">
+        <Button variant="secondary" onClick={() => fileInput.current?.click()} className="mt-[26px] h-9">
           <Paperclip />
           Tài liệu
         </Button>
@@ -166,7 +183,8 @@ function hash(s: string) {
 }
 
 /** Mỗi buổi học là một ngôi sao, nối theo thứ tự thời gian; sao càng lớn khi học càng nhiều bước. */
-function Sky({ sessions }: { sessions: SessionSummary[] }) {
+function Sky({ sessions, subjects }: { sessions: SessionSummary[]; subjects: Subject[] }) {
+  const colorOf = new Map(subjects.map((s) => [s.id, s.color]));
   const W = 520, H = 230;
   const learn = sessions.filter((s) => s.kind === "learn" && !s.reviewOf).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-14);
   const bg = Array.from({ length: 70 }, (_, i) => ({ x: hash(`x${i}`) * W, y: hash(`y${i}`) * H, r: 0.3 + hash(`r${i}`) * 0.8, o: 0.15 + hash(`o${i}`) * 0.35 }));
@@ -201,7 +219,7 @@ function Sky({ sessions }: { sessions: SessionSummary[] }) {
             <a key={s.id} href={`#/s/${s.id}`}>
               <title>{`${s.title}\n${s.nodes ? `${s.done}/${s.nodes} bước` : PHASE[s.phase]}`}</title>
               {i === pts.length - 1 && <circle cx={x} cy={y} r={16} fill="url(#sky-glow)" />}
-              <circle cx={x} cy={y} r={2.2 + p * 3.5} className={s.phase === "done" ? "fill-star" : "fill-text"} />
+              <circle cx={x} cy={y} r={2.2 + p * 3.5} style={{ fill: (s.subjectId && colorOf.get(s.subjectId)) || (s.phase === "done" ? "#d2a85b" : "#bfc4cd") }} />
               {s.phase !== "done" && s.nodes > 0 && <circle cx={x} cy={y} r={2.2 + p * 3.5 + 3} fill="none" className="stroke-star/50" strokeDasharray="2 2" />}
               <text x={x} y={y + 20} textAnchor="middle" fontSize="10" className="fill-muted">{s.title.length > 16 ? `${s.title.slice(0, 15)}…` : s.title}</text>
             </a>
@@ -229,7 +247,7 @@ function Metric({ label, value, sub }: { label: string; value: string | number; 
   );
 }
 
-function SkyPanel({ sessions }: { sessions: SessionSummary[] }) {
+function SkyPanel({ sessions, subjects }: { sessions: SessionSummary[]; subjects: Subject[] }) {
   const learn = sessions.filter((s) => s.kind === "learn");
   const days = new Set(sessions.flatMap((s) => s.activity.map((a) => dayKey(new Date(a)))));
   const nodes = learn.reduce((n, s) => n + s.nodes, 0);
@@ -238,7 +256,7 @@ function SkyPanel({ sessions }: { sessions: SessionSummary[] }) {
     <Card className="flex flex-col overflow-hidden">
       <CardHeader icon={<Sparkles />} meta={<><span className="tabular text-text">{learn.length}</span> buổi học</>}><CardTitle>Bầu trời kiến thức</CardTitle></CardHeader>
       <div className="relative min-h-[200px] flex-1 bg-[#060709]">
-        <Sky sessions={sessions} />
+        <Sky sessions={sessions} subjects={subjects} />
         {learn.length === 0 && <p className="absolute inset-x-0 bottom-4 text-center text-[13px] text-muted">Mỗi buổi học sẽ thành một ngôi sao ở đây.</p>}
       </div>
       <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
@@ -334,93 +352,19 @@ function Reviews({ items, onError }: { items: ReviewItem[]; onError: (m: string)
   );
 }
 
-type Filter = "all" | "active" | "done";
-const FILTERS: { id: Filter; label: string }[] = [{ id: "all", label: "Tất cả" }, { id: "active", label: "Đang học" }, { id: "done", label: "Hoàn thành" }];
-
-function SessionList({ sessions }: { sessions: SessionSummary[] }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const shown = sessions.filter((s) => filter === "all" || (filter === "done") === (s.phase === "done"));
-  return (
-    <Card>
-      <CardHeader
-        icon={<Layers />}
-        meta={
-          <div role="tablist" aria-label="Lọc buổi học" className="flex gap-0.5 rounded-md border border-line-strong p-0.5">
-            {FILTERS.map((f) => (
-              <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}
-                className={cn("h-6 cursor-pointer rounded px-2.5 text-xs transition-colors", filter === f.id ? "bg-raised text-bright" : "text-muted hover:text-text")}>
-                {f.label}
-              </button>
-            ))}
-          </div>
-        }
-      >
-        <CardTitle>Các buổi học</CardTitle>
-      </CardHeader>
-      {shown.length === 0 ? (
-        <p className="px-5 py-8 text-center text-[13px] text-muted">{sessions.length ? "Không có buổi nào trong mục này." : "Chưa có buổi học nào. Viết điều bạn muốn học ở khung phía trên để bắt đầu."}</p>
-      ) : (
-        <table className="w-full text-[13px]">
-          <thead>
-            <tr className="border-b border-line text-left text-xs text-faint">
-              <th className="py-2.5 pl-5 font-normal">Chủ đề</th>
-              <th className="w-[150px] font-normal">Kiểu</th>
-              <th className="w-[200px] font-normal">Tiến độ</th>
-              <th className="w-[140px] font-normal">Trạng thái</th>
-              <th className="w-[130px] pr-5 text-right font-normal">Cập nhật</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {shown.map((s) => {
-              const Icon = s.kind === "profile" ? UserRound : s.reviewOf ? RotateCcw : BookOpen;
-              const pct = s.nodes ? Math.round((s.done / s.nodes) * 100) : s.phase === "done" ? 100 : 0;
-              return (
-                <tr key={s.id} onClick={() => go(`/s/${s.id}`)} className="group cursor-pointer transition-colors hover:bg-raised/50">
-                  <td className="max-w-0 py-3 pl-5">
-                    <a href={`#/s/${s.id}`} className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
-                      <Icon className="size-4 shrink-0 text-faint group-hover:text-muted" />
-                      <span className="truncate text-text group-hover:text-bright">{s.title}</span>
-                    </a>
-                  </td>
-                  <td className="text-muted">{s.kind === "profile" ? "Hồ sơ" : s.reviewOf ? "Ôn tập" : GOAL_TYPE[s.goalType].label}</td>
-                  <td>
-                    {s.kind === "profile" ? <span className="text-faint">—</span> : (
-                      <div className="flex items-center gap-2.5 pr-6">
-                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised">
-                          <div className={cn("h-full rounded-full", s.phase === "done" ? "bg-good/80" : "bg-star/80")} style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="tabular w-10 text-right text-xs text-muted">{s.nodes ? `${s.done}/${s.nodes}` : `${pct}%`}</span>
-                      </div>
-                    )}
-                  </td>
-                  <td><Badge tone={s.phase === "done" ? "good" : s.kind === "profile" ? "nebula" : "star"}>{PHASE[s.phase]}</Badge></td>
-                  <td className="pr-5 text-right text-xs text-muted">{relTime(s.updatedAt)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </Card>
-  );
-}
-
-export function Home() {
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+export function Home({ subjectId }: { subjectId: string | null }) {
+  const lib = useLibrary();
+  const { sessions, subjects, reviews } = lib;
   const [hasProfile, setHasProfile] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(() => localStorage.getItem("lh.skipProfile") === "1");
 
   useEffect(() => {
-    Promise.all([api.sessions(), api.reviews(), api.profile()])
-      .then(([s, r, p]) => {
-        setSessions(s);
-        setReviews(r);
-        setHasProfile(p.profile !== null || s.some((x) => x.kind === "profile" && x.phase !== "done"));
-      })
+    api.profile()
+      .then((p) => setHasProfile(p.profile !== null))
       .catch((e) => setError((e as Error).message));
   }, []);
+  const interviewing = sessions.some((x) => x.kind === "profile" && x.phase !== "done");
 
   const today = new Date().toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return (
@@ -432,22 +376,24 @@ export function Home() {
         </div>
         <p className="pb-1 text-[13px] text-faint first-letter:uppercase">{today}</p>
       </header>
-      <ErrorNote message={error} />
-      {!hasProfile && !skipped && (
+      <ErrorNote message={error ?? lib.error} />
+      {!hasProfile && !interviewing && !skipped && (
         <ProfileBanner onSkip={() => { localStorage.setItem("lh.skipProfile", "1"); setSkipped(true); }} />
       )}
       <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-5 [animation-delay:60ms]">
         <Card>
           <CardHeader icon={<Plus />} meta="AI đo, lập lộ trình, rồi dạy từng bước"><CardTitle>Buổi học mới</CardTitle></CardHeader>
-          <CardContent><NewSessionForm /></CardContent>
+          <CardContent><NewSessionForm subjects={subjects} sessions={sessions} initialSubject={subjectId} onSubjectCreated={libraryChanged} /></CardContent>
         </Card>
-        <SkyPanel sessions={sessions} />
+        <SkyPanel sessions={sessions} subjects={subjects} />
       </div>
       <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-5 [animation-delay:120ms]">
         <Activity sessions={sessions} />
         <Reviews items={reviews} onError={setError} />
       </div>
-      <div className="animate-rise [animation-delay:180ms]"><SessionList sessions={sessions} /></div>
+      <div className="animate-rise [animation-delay:180ms]">
+        <SessionTable sessions={sessions} subjects={subjects} empty="Chưa có buổi học nào. Viết điều bạn muốn học ở khung phía trên để bắt đầu." />
+      </div>
     </div>
   );
 }

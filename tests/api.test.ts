@@ -178,3 +178,25 @@ test("POST /api/sessions/:id/review → 201 for a done session; GET /api/reviews
   expect(rs.reviewOf).toBe(s.id);
   await t.orch.idle(rs.id);
 });
+
+test("subjects API: create (201), duplicate name (400), assign a session on create and move it, unknown subject (404), delete unassigns", async () => {
+  const t = await setup();
+  const r = await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" });
+  expect(r.status).toBe(201);
+  const sub = await r.json();
+  expect((await t.json("POST", "/api/subjects", { name: "giải tích" })).status).toBe(400);
+  expect((await t.json("POST", "/api/sessions", { ...goal, subjectId: "khong-co" })).status).toBe(404);
+  const s = await (await t.json("POST", "/api/sessions", { ...goal, subjectId: sub.id })).json();
+  const list = async () => (await (await t.json("GET", "/api/sessions")).json()) as { id: string; subjectId: string | null }[];
+  expect((await list()).find((x) => x.id === s.id)?.subjectId).toBe(sub.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/subject`, { subjectId: null })).status).toBe(200);
+  expect((await list()).find((x) => x.id === s.id)?.subjectId).toBeNull();
+  expect((await t.json("PUT", `/api/sessions/nope/subject`, { subjectId: sub.id })).status).toBe(404);
+  await t.json("PUT", `/api/sessions/${s.id}/subject`, { subjectId: sub.id });
+  const up = await t.json("PUT", `/api/subjects/${sub.id}`, { name: "Giải tích 1", field: "Toán" });
+  expect((await up.json()).name).toBe("Giải tích 1");
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  expect((await (await t.json("GET", "/api/subjects")).json()).subjects).toEqual([]);
+  expect((await list()).find((x) => x.id === s.id)?.subjectId).toBeNull();
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(404);
+});

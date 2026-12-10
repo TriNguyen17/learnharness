@@ -1,6 +1,7 @@
 import type { ReviewItem } from "../../shared/review";
 import type { Calibration, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
+import type { Subject } from "../../server/store/subjects";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
 
@@ -29,7 +30,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
-export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[] };
+export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null };
+export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
   status: () => call<Status>("GET", "/status"),
@@ -42,11 +44,12 @@ export const api = {
   sessions: () => call<SessionSummary[]>("GET", "/sessions"),
   session: (id: string) => call<Session>("GET", `/sessions/${id}`),
   createSession: (i: NewSessionInput) => {
-    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType });
+    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId });
     const f = new FormData();
     f.append("goal", i.goal);
     f.append("context", i.context);
     f.append("goalType", i.goalType);
+    if (i.subjectId) f.append("subjectId", i.subjectId);
     for (const file of i.files) f.append("files", file);
     return call<Session>("POST", "/sessions", f);
   },
@@ -59,5 +62,10 @@ export const api = {
   abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
   review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),
   reviews: () => call<ReviewItem[]>("GET", "/reviews"),
+  subjects: () => call<{ subjects: Subject[] }>("GET", "/subjects").then((r) => r.subjects),
+  createSubject: (s: SubjectEdit) => call<Subject>("POST", "/subjects", s),
+  updateSubject: (id: string, s: SubjectEdit) => call<Subject>("PUT", `/subjects/${id}`, s),
+  deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
+  setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };

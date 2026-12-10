@@ -1,10 +1,12 @@
-import { CalendarClock, CheckCircle2, Hand, Loader2, Map as MapIcon, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, Hand, Library, Loader2, Map as MapIcon, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Answer, Calibration, LearnerInput, Session } from "../../../shared/schemas";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
+import { SubjectDialog, SubjectDot } from "../components/SubjectDialog";
+import { libraryChanged, useLibrary } from "../library";
 import { PlanPanel } from "../components/session/PlanPanel";
 import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
 import { ReportCard } from "../components/session/ReportCard";
@@ -17,6 +19,36 @@ import { GOAL_TYPE, PHASE, dueLabel } from "../labels";
 import { go } from "../router";
 import { useSession } from "../useSession";
 
+/** Chọn hoặc đổi môn của buổi học ngay ở đầu trang. */
+function SubjectSelect({ s }: { s: Session }) {
+  const { sessions, subjects, loaded } = useLibrary(s.id);
+  const [value, setValue] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const current = value ?? sessions.find((x) => x.id === s.id)?.subjectId ?? null;
+  const sub = subjects.find((x) => x.id === current);
+  if (!loaded) return null;
+  const set = async (id: string | null) => {
+    setValue(id);
+    try { await api.setSessionSubject(s.id, id); libraryChanged(); } catch { setValue(null); }
+  };
+  return (
+    <>
+      <label className="relative flex h-6 items-center gap-1.5 rounded-[5px] border border-line-strong pr-1.5 pl-2 text-[11.5px] text-muted transition-colors hover:border-faint hover:text-text">
+        {sub ? <SubjectDot color={sub.color} /> : <Library className="size-3" />}
+        <span className="max-w-[160px] truncate">{sub ? sub.name : "Xếp vào môn…"}</span>
+        <ChevronDown className="size-3" />
+        <select aria-label="Môn học của buổi này" className="absolute inset-0 cursor-pointer opacity-0" value={current ?? ""}
+          onChange={(e) => (e.target.value === "__new" ? setCreating(true) : void set(e.target.value || null))}>
+          <option value="">Chưa xếp môn</option>
+          {subjects.map((x) => <option key={x.id} value={x.id}>{x.field ? `${x.name} (${x.field})` : x.name}</option>)}
+          <option value="__new">+ Môn mới…</option>
+        </select>
+      </label>
+      <SubjectDialog open={creating} fields={[...new Set(subjects.map((x) => x.field).filter(Boolean))]} onClose={() => setCreating(false)} onSaved={(n) => { setCreating(false); void set(n.id); }} />
+    </>
+  );
+}
+
 function Header({ s, calibration, connected }: { s: Session; calibration: Calibration | null; connected: boolean }) {
   const last = s.usage.at(-1);
   const gap = calibration?.gap ?? 0;
@@ -27,6 +59,7 @@ function Header({ s, calibration, connected }: { s: Session; calibration: Calibr
           <h1 className="truncate text-[17px] font-semibold tracking-tight">{s.title}</h1>
           <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
           {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
+          {s.kind === "learn" && <SubjectSelect s={s} />}
           {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
         </div>
         {s.kind === "learn" && s.goal !== s.title && <p className="mt-0.5 truncate text-sm text-muted">{s.goal}</p>}
