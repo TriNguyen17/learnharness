@@ -484,3 +484,24 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - **Nhập ghi chú vào đồ thị:**
   - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc thả file .md/.txt; tối đa 20 note mỗi lần.
   - Extractor chạy ở chế độ `notes`, mỗi lượt khoảng 24.000 ký tự. Nguồn của mệnh đề là note, mở được bằng `obsidian://`.
+
+## Phần cuối: phương pháp còn thiếu, minh họa, phiên tập trung, thử nghiệm cách học
+
+- **Thẻ phương pháp mới** (đủ 24 thẻ):
+  - Zettelkasten cho vai ghi đồ thị;
+  - Drill, Directness, luyện tập có chủ đích, xen kẽ, 4 bước Pólya, chunking cho vai huấn luyện;
+  - chế độ tập trung/lan tỏa và Pomodoro cho phiên tập trung;
+  - Thử nghiệm cho vai chỉnh hồ sơ.
+  - File cài đặt cũ được bật sẵn các thẻ mới một lần (`knownMethods`), không bật lại thẻ người học đã tắt.
+- **Luyện xen kẽ:** chọn mệnh đề yếu từ nhiều môn, tối đa 2 mệnh đề mỗi môn; AI trộn mệnh đề và loại bài.
+- **Minh họa (vai `illustrator`, sonnet/medium):** nút "Minh họa" trên bài giảng và bài luyện vẽ sơ đồ SVG (lọc bằng whitelist ở server), hoặc demo HTML tương tác chạy trong iframe sandbox không có `allow-same-origin`, có CSP chặn mọi kết nối mạng.
+- **Phiên tập trung:**
+  - Nghi thức đầu buổi: ý định cho phiên, checklist.
+  - Đồng hồ Pomodoro (mặc định 25/5, chỉnh hoặc tắt trong Cài đặt).
+  - Giờ nghỉ gợi ý chế độ lan tỏa. Sau khi nghỉ, viết lại một ý (event `reflection`, không gọi AI).
+  - Phút tập trung được ghi ở `focus.json` và hiện trên nhịp học.
+- **Thử nghiệm cách học (vai `adapter`, opus/medium):**
+  - App tự tính số liệu hành vi.
+  - AI đề xuất chỉnh cách dạy và một thử nghiệm 2–6 buổi có cách đo; người học Áp dụng hoặc Bỏ qua.
+  - Thử nghiệm đang chạy được báo cho mọi vai dạy học qua phần hồ sơ trong prompt, và được đánh giá ở lần đề xuất sau.
+- **Còn để sau:** đồng bộ hai chiều với Obsidian; API key qua pi-ai.

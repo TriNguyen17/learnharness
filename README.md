@@ -35,6 +35,8 @@ Tài liệu: kéo thả file hoặc cả thư mục vào bất cứ đâu trong 
 
 Kiểm chứng: mặc định một model khác (sonnet) đọc soát từng bài giảng trước khi bạn thấy và sửa lỗi sai kiến thức; tắt được trong Cài đặt. Nút "Tìm nguồn đáng đọc" (ở trang buổi học và trang môn) cho Claude tìm trên web bằng WebSearch/WebFetch, nên chủ đề học được gửi thành câu tìm kiếm; app tự mở kiểm từng link trước khi hiện.
 
+Luyện tập, thẻ ôn và thói quen học: buổi luyện tập trên các mệnh đề (có luyện xen kẽ nhiều môn), thẻ ôn tự viết xếp lịch bằng FSRS, nút "Minh họa" vẽ sơ đồ hoặc demo tương tác (demo chạy trong khung cách ly, không truy cập mạng), phiên tập trung kiểu Pomodoro, và mục "Thử nghiệm cách học" trong Hồ sơ để AI đề xuất chỉnh cách dạy dựa trên số liệu học thật của bạn.
+
 Nút mic: app mở một cửa sổ Chrome nhỏ để nghe (Chrome nhận giọng nói bằng máy chủ của Google), chữ nhận được tự điền vào app. Lần đầu Chrome sẽ hỏi quyền dùng micro.
 
 Cập nhật app sau khi sửa code: đóng app rồi chạy lại `npm run install-app`.
