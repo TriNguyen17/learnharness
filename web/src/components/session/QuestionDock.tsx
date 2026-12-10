@@ -130,7 +130,7 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
       <p className="text-sm font-medium text-star">{ROLE_LABEL[role]}{questions.length > 1 ? ` · ${questions.length} câu` : ""}</p>
       {questions.map((q, i) => (
         <div key={q.id} className={cn(i > 0 && "border-t border-line pt-6")}>
-          <QuestionCard q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...get(q.id), ...p } }))} />
+          <QuestionCard q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} />
         </div>
       ))}
       <div className="flex justify-end">

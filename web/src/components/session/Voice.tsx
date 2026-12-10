@@ -23,6 +23,9 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
   const [on, setOn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rec = useRef<Recognition | null>(null);
+  // Luôn gọi onText mới nhất, để chữ gõ trong lúc đang nghe không bị ghi đè.
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
   const C = Ctor();
   useEffect(() => () => rec.current?.stop(), []);
   if (!C) return null;
@@ -36,7 +39,7 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
     r.onresult = (e) => {
       let text = "";
       for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) text += e.results[i][0].transcript;
-      if (text.trim()) onText(text.trim());
+      if (text.trim()) onTextRef.current(text.trim());
     };
     r.onerror = (e) => setError(e.error === "not-allowed" ? "Trình duyệt chưa cho phép dùng micro." : e.error === "no-speech" ? "Chưa nghe thấy gì." : `Lỗi micro: ${e.error}`);
     r.onend = () => setOn(false);
@@ -70,7 +73,9 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
 /** Đọc to một đoạn Markdown bằng giọng tiếng Việt nếu máy có. */
 export function SpeakButton({ markdown }: { markdown: string }) {
   const [speaking, setSpeaking] = useState(false);
-  useEffect(() => () => { if (speaking) speechSynthesis.cancel(); }, [speaking]);
+  const mine = useRef<SpeechSynthesisUtterance | null>(null);
+  // Chỉ dừng đọc khi rời trang và đoạn đang đọc là của nút này.
+  useEffect(() => () => { if (mine.current && speechSynthesis.speaking) speechSynthesis.cancel(); }, []);
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   const toggle = () => {
     if (speaking) {
@@ -81,9 +86,11 @@ export function SpeakButton({ markdown }: { markdown: string }) {
     u.lang = "vi-VN";
     const vi = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("vi"));
     if (vi) u.voice = vi;
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
+    const done = () => { if (mine.current === u) mine.current = null; setSpeaking(false); };
+    u.onend = done;
+    u.onerror = done;
     speechSynthesis.cancel();
+    mine.current = u;
     speechSynthesis.speak(u);
     setSpeaking(true);
   };

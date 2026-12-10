@@ -155,17 +155,27 @@ export function createApp(d: AppDeps): Hono {
 
   app.get("/api/sessions/:id/events", async (c) => {
     const id = c.req.param("id");
-    const first = await store.load(id);
-    if (!first) throw new NotFoundError();
+    if (!(await store.load(id))) throw new NotFoundError();
     return streamSSE(c, async (stream) => {
       const send = (s: Session) => stream.writeSSE({ event: "session", data: JSON.stringify(s) }).catch(() => {});
-      const off = d.hub.subscribe(id, send);
+      // Đăng ký nghe trước rồi mới đọc, để không lỡ lần publish xảy ra giữa hai bước; gửi theo thứ tự updatedAt.
+      let ready = false;
+      let lastAt = "";
+      const queued: Session[] = [];
+      const off = d.hub.subscribe(id, (s) => {
+        if (!ready) return void queued.push(s);
+        if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; void send(s); }
+      });
+      const first = await store.load(id);
       const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
       const closed = new Promise<void>((resolve) => {
         stream.onAbort(resolve);
         c.req.raw.signal.addEventListener("abort", () => resolve());
       });
-      await send(first);
+      for (const s of [first, ...queued].filter((x): x is Session => !!x).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+        if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; await send(s); }
+      }
+      ready = true;
       await closed;
       clearInterval(ping);
       off();

@@ -21,9 +21,10 @@ const DIM: Record<string, string> = {
   personality: "Tính cách khi học", tone: "Giọng dạy mong muốn", ai_habits: "Thói quen dùng AI",
 };
 
-export function noteFileName(title: string, createdAt: string): string {
+/** Tên note: "<ngày> - <tiêu đề> (<6 ký tự đầu của id>).md"; id giúp hai buổi trùng tên trong một ngày không ghi đè nhau. */
+export function noteFileName(title: string, createdAt: string, id?: string): string {
   const clean = title.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").trim().slice(0, 80).trim() || "Không tên";
-  return `${createdAt.slice(0, 10)} - ${clean}.md`;
+  return `${createdAt.slice(0, 10)} - ${clean}${id ? ` (${id.slice(0, 6)})` : ""}.md`;
 }
 
 const yamlStr = (v: string) => (/^[\w.:-]+$/.test(v) ? v : JSON.stringify(v));
@@ -147,7 +148,7 @@ export class ObsidianExporter implements Exporter {
     if (!vault || s.kind === "profile") return;
     const dir = join(vault, DIR, SESSIONS);
     await mkdir(dir, { recursive: true });
-    await writeManaged(join(dir, noteFileName(s.title, s.createdAt)), (ex) => renderSessionNote(s, ex));
+    await writeManaged(join(dir, noteFileName(s.title, s.createdAt, s.id)), (ex) => renderSessionNote(s, ex));
   }
 
   async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {

@@ -346,7 +346,7 @@ App chỉ chạy trên laptop hoặc desktop, không làm giao diện cho điệ
 
 - **Lịch ôn giãn cách:**
   - Một buổi học (`kind: "learn"`) đã `done` sẽ được hẹn ôn lại sau 1, 3, 7, 16, rồi 35 ngày, tính từ lần học hoặc lần ôn gần nhất.
-  - Buổi ôn được chấm theo tỉ lệ đúng của các câu đã chấm trong buổi đó. Đạt từ 70% trở lên thì lên mốc kế tiếp. Dưới 70% thì quay về mốc 1 ngày. Buổi ôn không có câu nào được chấm thì giữ nguyên mốc.
+  - Buổi ôn được chấm theo tỉ lệ đúng của các câu dò (probe) và câu kiểm tra (check) trong buổi đó. Câu đoán trước (predict) không tính, vì sai ở đó là bình thường. Đạt từ 70% trở lên thì lên mốc kế tiếp. Dưới 70% thì quay về mốc 1 ngày. Buổi ôn không có câu nào được chấm thì giữ nguyên mốc.
   - Mốc 35 ngày lặp lại mãi.
 - **Buổi ôn lại:**
   - Là một buổi học kiểu `review`, gắn `reviewOf` với buổi gốc. Buổi gốc là buổi đầu tiên trong chuỗi; buổi ôn của buổi ôn vẫn trỏ về buổi gốc.

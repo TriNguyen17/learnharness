@@ -1,8 +1,15 @@
 import { validatePlan } from "../../shared/plan";
 import { PlanTurn } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatAssessment, formatMaterials, formatProfile, formatSourceSession } from "./context";
-import { goalSection, join, withEvents, type Role } from "./role";
+import { formatAnswer, formatAssessment, formatMaterials, formatProfile, formatSourceSession } from "./context";
+import { goalSection, join, questionAnswers, withEvents, type Role } from "./role";
+
+function probeSection(s: Parameters<typeof questionAnswers>[0]): string {
+  if (s.probeSummary) return `# Kết quả dò hiểu biết\n${s.probeSummary}`;
+  const qa = questionAnswers(s, ["probe"]).filter((x) => x.a);
+  if (!qa.length) return "# Kết quả dò hiểu biết\n(người học bỏ qua bước dò)";
+  return `# Kết quả dò hiểu biết\nNgười học dừng sớm sau ${qa.length} câu. Tự đánh giá từ các câu đã trả lời:\n\n${qa.map((x, i) => `## Câu ${i + 1}\n${formatAnswer(x.q.question, x.a!.answer, x.a!.correct)}`).join("\n\n")}`;
+}
 
 export const planner: Role<PlanTurn> = {
   name: "planner",
@@ -15,7 +22,7 @@ export const planner: Role<PlanTurn> = {
     return join([
       goalSection(s),
       formatProfile(ctx.profile, ctx.calibration),
-      s.probeSummary ? `# Kết quả dò hiểu biết\n${s.probeSummary}` : "# Kết quả dò hiểu biết\n(người học bỏ qua bước dò)",
+      probeSection(s),
       formatAssessment(s.assessment),
       ctx.source ? formatSourceSession(ctx.source) : "",
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",

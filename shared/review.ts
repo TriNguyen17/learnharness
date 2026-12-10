@@ -18,9 +18,11 @@ export type ReviewItem = {
 
 /** % đúng trên các câu đã chấm (làm tròn); null nếu không có câu nào được chấm. */
 export function reviewAccuracy(s: Session): number | null {
+  // Câu đoán trước (predict) là kiểm tra trước khi học, sai là bình thường: không tính vào kết quả ôn.
+  const graded = new Set(s.events.filter((e) => e.type === "question" && (e.role === "probe" || e.role === "check")).map((e) => e.type === "question" ? e.question.id : ""));
   let n = 0, right = 0;
   for (const e of s.events) {
-    if (e.type !== "answer" || e.correct === null) continue;
+    if (e.type !== "answer" || e.correct === null || !graded.has(e.answer.questionId)) continue;
     n++;
     if (e.correct) right++;
   }

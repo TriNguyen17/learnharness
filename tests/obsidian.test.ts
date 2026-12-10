@@ -55,14 +55,14 @@ test("exportSession writes under LearnHarness/Buổi học/ and refuses a file w
   const ex = new ObsidianExporter(async () => vault);
   await ex.exportSession(full());
   const dir = join(vault, "LearnHarness", "Buổi học");
-  expect(await readdir(dir)).toEqual(["2026-12-10 - Đạo hàm.md"]);
+  expect(await readdir(dir)).toEqual(["2026-12-10 - Đạo hàm (s1).md"]);
   await ex.exportSession(makeSession({ kind: "profile", title: "Khám phá cách bạn học" }));
   expect(await readdir(dir)).toHaveLength(1);
   const other = makeSession({ id: "s2", title: "Của tôi" });
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "2026-12-10 - Của tôi.md"), "note tự viết");
+  await writeFile(join(dir, "2026-12-10 - Của tôi (s2).md"), "note tự viết");
   await expect(ex.exportSession(other)).rejects.toThrow(/lh_managed/);
-  expect(await readFile(join(dir, "2026-12-10 - Của tôi.md"), "utf8")).toBe("note tự viết");
+  expect(await readFile(join(dir, "2026-12-10 - Của tôi (s2).md"), "utf8")).toBe("note tự viết");
 });
 
 test("exporter does nothing when vaultPath is null", async () => {

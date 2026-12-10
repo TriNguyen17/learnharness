@@ -47,22 +47,28 @@ function currentNodeLog(s: Session): string {
   const answers = new Map<string, Extract<Session["events"][number], { type: "answer" }>>();
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
   const nodeId = s.currentNodeId;
+  const mine = s.events.filter((e) => (nodeId ? "nodeId" in e && e.nodeId === nodeId : e.type === "question" && e.role === "explain_back"));
+  // Giảng lại nhiều lần thì prompt phình ra: chỉ giữ nguyên văn từ bài giảng gần thứ nhì trở đi, phần cũ hơn rút gọn.
+  const explIdx = mine.flatMap((e, i) => (e.type === "explanation" ? [i] : []));
+  const cutoff = explIdx.length >= 2 ? explIdx[explIdx.length - 2] : 0;
   const lines: string[] = [];
-  for (const e of s.events) {
-    const mine = nodeId
-      ? ("nodeId" in e && e.nodeId === nodeId)
-      : (e.type === "question" && e.role === "explain_back");
-    if (!mine) continue;
+  mine.forEach((e, i) => {
+    const old = i < cutoff;
     if (e.type === "question") {
       const a = answers.get(e.question.id);
       const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu giải thích lại", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
-      lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
+      if (old) {
+        const verdict = !a ? "chưa trả lời" : a.answer.dontKnow ? "không biết" : a.correct === true ? "đúng" : a.correct === false ? "sai" : "đã trả lời";
+        lines.push(`## ${label} (trước, rút gọn)\n${e.question.prompt.slice(0, 200)} → ${verdict}`);
+      } else {
+        lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
+      }
     } else if (e.type === "explanation") {
-      lines.push(`## Bài giảng${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
+      lines.push(old ? `## Bài giảng trước (tóm tắt)\n${e.stepSummary}` : `## Bài giảng${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
     } else if (e.type === "feedback") {
       lines.push(`## Nhận xét\n${e.text}`);
     }
-  }
+  });
   return lines.length ? `# Diễn biến ở ${nodeId ? `nút hiện tại (${nodeId})` : "phần tổng kết"}\n${lines.join("\n\n")}` : "";
 }
 

@@ -64,6 +64,8 @@ export class Orchestrator {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly running = new Map<string, Promise<void>>();
+  /** Khóa theo session, lấy đồng bộ trước lần await đầu tiên để hai request cùng lúc không cùng lọt qua. */
+  private readonly locked = new Set<string>();
 
   constructor(private readonly d: OrchestratorDeps) {
     this.now = d.now ?? (() => new Date().toISOString());
@@ -107,6 +109,15 @@ export class Orchestrator {
   }
 
   async addMaterial(id: string, m: MaterialInput): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      return await this.addMaterialLocked(id, m);
+    } finally {
+      release();
+    }
+  }
+
+  private async addMaterialLocked(id: string, m: MaterialInput): Promise<Session> {
     const s = await this.get(id);
     if (s.turn.status === "running") throw new ConflictError();
     if (s.kind !== "learn" || s.phase === "done") throw new InputError("Buổi học này không nhận thêm tài liệu.");
@@ -119,6 +130,21 @@ export class Orchestrator {
   // ---------- đầu vào của người học
 
   async submit(id: string, input: LearnerInput): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      return await this.submitLocked(id, input);
+    } finally {
+      release();
+    }
+  }
+
+  private lock(id: string): () => void {
+    if (this.locked.has(id) || this.running.has(id)) throw new ConflictError();
+    this.locked.add(id);
+    return () => this.locked.delete(id);
+  }
+
+  private async submitLocked(id: string, input: LearnerInput): Promise<Session> {
     const s = await this.get(id);
     if (s.turn.status === "running" || this.running.has(id)) throw new ConflictError();
     switch (input.type) {
@@ -228,7 +254,9 @@ export class Orchestrator {
   private async start(s: Session, role: RoleName, expect: Expect): Promise<Session> {
     const next: Session = { ...s, updatedAt: this.now(), turn: { status: "running", role, expect, error: null, startedAt: this.now() } };
     await this.save(next);
-    const job = this.loop(next.id, role, expect).finally(() => this.running.delete(next.id));
+    const job = this.loop(next.id, role, expect)
+      .catch((e) => console.error(`Lượt của buổi ${next.id} lỗi ngoài dự kiến:`, e))
+      .finally(() => this.running.delete(next.id));
     this.running.set(next.id, job);
     return next;
   }
@@ -283,7 +311,11 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
-      await this.save({ ...s, updatedAt: this.now(), turn: { status: "error", role: roleName, expect, error: message, startedAt: s.turn.startedAt } });
+      try {
+        await this.save({ ...s, updatedAt: this.now(), turn: { status: "error", role: roleName, expect, error: message, startedAt: s.turn.startedAt } });
+      } catch (saveErr) {
+        console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
+      }
       return null;
     } finally {
       this.d.hub.clear(id);

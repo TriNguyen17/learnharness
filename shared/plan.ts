@@ -14,6 +14,7 @@ export function validatePlan(nodes: PlanNode[]): string[] {
     ids.add(n.id);
   }
   for (const n of nodes) {
+    if (new Set(n.dependsOn).size !== n.dependsOn.length) errors.push(`Nút "${n.id}" có phụ thuộc bị trùng trong dependsOn.`);
     for (const d of n.dependsOn) {
       if (d === n.id) errors.push(`Nút "${n.id}" phụ thuộc chính nó.`);
       else if (!ids.has(d)) errors.push(`Nút "${n.id}" phụ thuộc nút không tồn tại "${d}".`);
@@ -32,7 +33,7 @@ export function validatePlan(nodes: PlanNode[]): string[] {
 /** Thứ tự học (Kahn); khi hòa thì nút đứng trước trong mảng đi trước. Nút nằm trong vòng bị bỏ qua. */
 export function topoOrder(nodes: PlanNode[]): string[] {
   const index = new Map(nodes.map((n, i) => [n.id, i]));
-  const indeg = new Map(nodes.map((n) => [n.id, n.dependsOn.filter((d) => index.has(d) && d !== n.id).length]));
+  const indeg = new Map(nodes.map((n) => [n.id, new Set(n.dependsOn.filter((d) => index.has(d) && d !== n.id)).size]));
   const done = new Set<string>();
   const out: string[] = [];
   for (;;) {
@@ -50,12 +51,15 @@ export type NodeStatus = "done" | "current" | "todo";
 
 /** Sơ đồ Mermaid do app tự sinh từ JSON, không để model tự viết. */
 export function planToMermaid(nodes: PlanNode[], status: Record<string, NodeStatus>): string {
+  // Id trong sơ đồ là n<chỉ số>: id như "end" hay chứa "--" không phá cú pháp Mermaid, và không thể trùng nhau.
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const id = (x: string) => `n${index.get(x) ?? x}`;
   const lines = ["graph TD"];
-  for (const n of nodes) lines.push(`  ${n.id}["${n.title.replace(/"/g, "'")}"]`);
-  for (const n of nodes) for (const d of n.dependsOn) lines.push(`  ${d} --> ${n.id}`);
+  for (const n of nodes) lines.push(`  ${id(n.id)}["${n.title.replace(/"/g, "'")}"]`);
+  for (const n of nodes) for (const d of new Set(n.dependsOn)) lines.push(`  ${id(d)} --> ${id(n.id)}`);
   lines.push("  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d");
   lines.push("  classDef current fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#1e3a8a");
   lines.push("  classDef todo fill:#f8fafc,stroke:#94a3b8,color:#334155");
-  for (const n of nodes) lines.push(`  class ${n.id} ${status[n.id] ?? "todo"}`);
+  for (const n of nodes) lines.push(`  class ${id(n.id)} ${status[n.id] ?? "todo"}`);
   return lines.join("\n");
 }

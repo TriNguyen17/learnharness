@@ -8,7 +8,7 @@ import { EngineError, type Engine, type EngineRequest, type EngineResult } from 
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (/^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/.test(k)) continue;
+    if (k !== "CLAUDE_CODE_OAUTH_TOKEN" && /^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/.test(k)) continue;
     out[k] = v;
   }
   out.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";

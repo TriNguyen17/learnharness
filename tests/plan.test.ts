@@ -33,11 +33,11 @@ test("planToMermaid emits 'graph TD', one 'x --> y' per dependency, 'class y cur
   const out = planToMermaid([n("a", [], 'Câu "khó"'), n("b", ["a"]), n("c", ["a", "b"])], { a: "done", b: "current", c: "todo" });
   expect(out.startsWith("graph TD")).toBe(true);
   expect(out.match(/-->/g)?.length).toBe(3);
-  expect(out).toContain("a --> b");
-  expect(out).toContain("a --> c");
-  expect(out).toContain("b --> c");
-  expect(out).toContain("class b current");
-  expect(out).toContain("class a done");
-  expect(out).toContain(`a["Câu 'khó'"]`);
+  expect(out).toContain("n0 --> n1");
+  expect(out).toContain("n0 --> n2");
+  expect(out).toContain("n1 --> n2");
+  expect(out).toContain("class n1 current");
+  expect(out).toContain("class n0 done");
+  expect(out).toContain(`n0["Câu 'khó'"]`);
   expect(out).toContain("classDef current");
 });

@@ -36,8 +36,12 @@ export class SessionStore {
     const out: Session[] = [];
     for (const n of names) {
       if (!n.endsWith(".json")) continue;
-      const s = await this.load(n.slice(0, -5));
-      if (s) out.push(s);
+      try {
+        const s = await this.load(n.slice(0, -5));
+        if (s) out.push(s);
+      } catch (e) {
+        console.error(`Bỏ qua file buổi học không đọc được: ${n}`, (e as Error).message);
+      }
     }
     return out;
   }
