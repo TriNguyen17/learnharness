@@ -29,7 +29,13 @@ const recovered = await orch.recover();
 if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đoạn.`);
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
-const app = createApp({ orch, dir, hub, staticDir, status: () => getStatus(execRunner) });
+const app = createApp({
+  orch, dir, hub, staticDir, status: () => getStatus(execRunner),
+  onShutdown: () => {
+    console.log("Đã nhận lệnh tắt từ giao diện.");
+    process.exit(0);
+  },
+});
 
 serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, () => {
   console.log(`LearnHarness chạy ở http://localhost:${port} (dữ liệu: ${dir})${process.env.LH_ENGINE === "fake" ? " [chế độ demo]" : ""}`);

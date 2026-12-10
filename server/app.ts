@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
 import { computeCalibration } from "../shared/grading";
@@ -14,7 +15,30 @@ import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { loadSettings, saveSettings } from "./store/settings";
 
-export type AppDeps = { orch: Orchestrator; dir: string; hub: SessionHub; status: () => Promise<Status>; staticDir: string | null };
+export type AppDeps = {
+  orch: Orchestrator; dir: string; hub: SessionHub; status: () => Promise<Status>; staticDir: string | null;
+  /** Địa chỉ máy gửi request; mặc định lấy từ socket. */
+  remoteAddress?: (c: Context) => string | undefined;
+  /** Tắt server (nút "Tắt LearnHarness"). */
+  onShutdown?: () => void;
+};
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
+const socketAddress = (c: Context) => {
+  try {
+    return getConnInfo(c).remote.address;
+  } catch {
+    return undefined;
+  }
+};
 
 const NewSession = z.strictObject({
   goal: z.string().trim().min(1, "Hãy nhập điều bạn muốn học.").max(2000, "Mục tiêu tối đa 2000 ký tự."),
@@ -55,10 +79,26 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ error: `Lỗi máy chủ: ${e.message}` }, 500);
   });
 
+  // Chặn trang web khác gọi vào app trên máy (CSRF) và chặn DNS rebinding: chỉ nhận Host và Origin là máy này.
+  app.use("*", async (c, next) => {
+    if (!LOCAL_HOSTS.has(hostOf(c.req.url))) return c.json({ error: "Chỉ mở được LearnHarness từ chính máy này." }, 403);
+    const origin = c.req.header("origin");
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && origin && !LOCAL_HOSTS.has(hostOf(origin))) {
+      return c.json({ error: "Từ chối request đến từ trang web khác." }, 403);
+    }
+    await next();
+  });
+
   const body = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json());
   const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+  app.post("/api/shutdown", (c) => {
+    const addr = (d.remoteAddress ?? socketAddress)(c);
+    if (!addr || !LOOPBACK.has(addr)) return c.json({ error: "Chỉ tắt được từ chính máy này." }, 403);
+    setTimeout(() => d.onShutdown?.(), 10);
+    return c.json({ ok: true }, 202);
+  });
   app.get("/api/status", async (c) => c.json(await d.status()));
 
   app.get("/api/settings", async (c) => c.json(await loadSettings(d.dir)));

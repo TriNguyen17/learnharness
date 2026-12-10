@@ -59,4 +59,5 @@ export const api = {
   abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
   review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),
   reviews: () => call<ReviewItem[]>("GET", "/reviews"),
+  shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };

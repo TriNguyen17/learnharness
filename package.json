@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/main.ts",
-    "smoke": "tsx scripts/smoke-engines.ts"
+    "smoke": "tsx scripts/smoke-engines.ts",
+    "install-app": "vite build && tsx scripts/install-app.ts",
+    "uninstall-app": "tsx scripts/install-app.ts --uninstall"
   },
   "author": "",
   "license": "UNLICENSED",

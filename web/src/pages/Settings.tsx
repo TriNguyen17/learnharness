@@ -1,4 +1,4 @@
-import { CheckCircle2, Loader2, TriangleAlert } from "lucide-react";
+import { CheckCircle2, Loader2, Power, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Effort, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -42,6 +42,7 @@ export function Settings() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
 
   useEffect(() => {
     Promise.all([api.settings(), api.methods()]).then(([a, b]) => { setS(a); setMethods(b); }).catch((e) => setError((e as Error).message));
@@ -95,6 +96,19 @@ export function Settings() {
             </CardContent>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader><CardTitle>Ứng dụng</CardTitle></CardHeader>
+          <CardContent className="flex items-center gap-4">
+            <p className="flex-1 text-sm text-muted">
+              {stopped ? "Đã tắt LearnHarness. Bạn có thể đóng cửa sổ này; bấm shortcut LearnHarness để mở lại." : "Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh. Tắt hẳn khi không học nữa."}
+            </p>
+            <Button variant="danger" disabled={stopped} onClick={async () => {
+              if (!confirm("Tắt LearnHarness? Lượt AI đang chạy (nếu có) sẽ bị dừng.")) return;
+              try { await api.shutdown(); setStopped(true); } catch (e) { setError((e as Error).message); }
+            }}><Power />Tắt LearnHarness</Button>
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader><CardTitle>Model cho từng vai</CardTitle></CardHeader>
