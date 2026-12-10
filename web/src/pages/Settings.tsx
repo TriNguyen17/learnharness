@@ -6,6 +6,7 @@ import type { MethodCard } from "../../../server/methods/catalog";
 import type { Status } from "../../../server/status";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
+import { ObsidianSyncRow } from "../components/ObsidianSync";
 import { requestShutdown } from "../components/Shutdown";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/button";
@@ -109,6 +110,9 @@ export function Settings() {
               <Row title="Claude Code" hint="Bộ máy AI chạy trên máy bạn, dùng tài khoản Claude đã đăng nhập."><StatusCard status={status} /></Row>
               <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
                 <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
+              </Row>
+              <Row title="Đồng bộ với Obsidian" hint={<>App đọc lại những gì bạn sửa trong note mệnh đề ở <code>LearnHarness/Kiến thức</code>: câu mệnh đề, link trong mục Tiền đề và Dẫn tới, và phần "Ghi chú của tôi" (AI đọc phần này khi đo hiểu biết, lập lộ trình và luyện tập). Xóa note thì app hỏi lại trước khi xóa mệnh đề.</>}>
+                <ObsidianSyncRow vaultSet={!!s.vaultPath?.trim()} />
               </Row>
               <Row title="Phiên tập trung" hint="Mời bạn đặt ý định đầu buổi, chạy đồng hồ Pomodoro và nhắc nghỉ để não nối ý (chế độ lan tỏa).">
                 <div className="flex items-center gap-3 text-[13px]">

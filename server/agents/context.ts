@@ -136,20 +136,23 @@ const STATUS_VI = { solid: "vững", shaky: "lung lay", misconception: "hiểu s
 /**
  * Tóm tắt những gì đã học ở các buổi khác cùng môn, mới nhất trước, không quá MAX_SUBJECT_MEMORY ký tự.
  * Dựng từ dữ liệu đã lưu, không gọi AI. Null nếu chưa có buổi nào học được gì.
+ * notes: phần "Ghi chú của tôi" trong note Obsidian của từng buổi (id buổi → chữ).
  */
-export function formatSubjectMemory(subject: { name: string; field: string }, sessions: Session[]): string | null {
+export function formatSubjectMemory(subject: { name: string; field: string }, sessions: Session[], notes: Record<string, string> = {}): string | null {
   const blocks: string[] = [];
   for (const s of [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
     const done = (s.plan?.nodes ?? []).filter((n) => s.completedNodeIds.includes(n.id)).map((n) => n.title);
     const finish = s.events.findLast((e) => e.type === "finish");
     const topics = s.assessment?.topics.map((t) => `${t.name} (${STATUS_VI[t.status]})`) ?? [];
-    if (!done.length && !finish && !topics.length) continue;
+    const note = notes[s.id]?.replace(/\s+/g, " ").trim();
+    if (!done.length && !finish && !topics.length && !note) continue;
     const date = s.updatedAt.slice(0, 10);
     const lines = [`## ${s.title} (${s.phase === "done" ? "đã xong" : "đang học"}, ${date})`];
     if (done.length) lines.push(`- Đã học: ${done.join("; ")}`);
     if (topics.length) lines.push(`- Mức hiểu: ${topics.join("; ")}`);
     if (finish?.gaps.length) lines.push(`- Còn hổng: ${finish.gaps.join("; ")}`);
     if (finish?.nextSteps.length) lines.push(`- Bước tiếp: ${finish.nextSteps.join("; ")}`);
+    if (note) lines.push(`- Ghi chú của người học (trong Obsidian): "${note}"`);
     blocks.push(lines.map((l) => (l.length > 400 ? `${l.slice(0, 399)}…` : l)).join("\n"));
   }
   if (!blocks.length) return null;

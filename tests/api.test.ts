@@ -110,6 +110,14 @@ test("GET /api/sessions/:id/events forwards drafts as 'draft' events after the f
   await reader.cancel().catch(() => {});
 });
 
+test("Obsidian sync routes answer 'not enabled' without a sync object and validate deletions input", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/obsidian/sync")).json()).toEqual({ enabled: false, lastSync: null, pendingDeletes: [], errors: [] });
+  expect((await t.json("POST", "/api/obsidian/sync")).status).toBe(200);
+  expect((await t.json("POST", "/api/obsidian/deletions", { ids: [], action: "delete" })).status).toBe(400);
+  expect((await t.json("POST", "/api/obsidian/deletions", { ids: ["x"], action: "wipe" })).status).toBe(400);
+});
+
 test("GET/PUT /api/settings round-trip; PUT rejects an unknown method id", async () => {
   const t = await setup();
   const s = await (await t.app.request("/api/settings")).json();

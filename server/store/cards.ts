@@ -94,4 +94,14 @@ export class CardStore {
       return c;
     });
   }
+
+  /** Mệnh đề bị xóa khỏi đồ thị: thẻ vẫn giữ, chỉ bỏ liên kết. Trả số thẻ đã đổi. */
+  unlinkClaims(ids: string[]): Promise<number> {
+    const gone = new Set(ids);
+    return this.change((cards) => {
+      let n = 0;
+      for (const c of cards) if (c.claimId && gone.has(c.claimId)) { c.claimId = null; n++; }
+      return n;
+    });
+  }
 }

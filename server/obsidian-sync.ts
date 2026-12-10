@@ -1,0 +1,413 @@
+// Đồng bộ hai chiều với vault Obsidian.
+// Chiều ra: ghi note buổi học và note mệnh đề như ObsidianExporter, nhớ mã băm nội dung đã ghi.
+// Chiều về: note mệnh đề có mã băm khác bản đã ghi là do người học sửa; app đọc lại câu mệnh đề,
+// liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
+// Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
+import { createHash } from "node:crypto";
+import { mkdir, readdir, stat, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { wouldCycle, type Edge, type GraphData } from "../shared/graph";
+import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
+import {
+  DIR, KNOWLEDGE, NOTES, ObsidianExporter, SESSIONS,
+  claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderSessionNote, writeManaged,
+} from "./obsidian";
+import type { Exporter } from "./orchestrator";
+import type { CardStore } from "./store/cards";
+import { readJson, writeJsonAtomic } from "./store/files";
+import type { GraphStore } from "./store/graph";
+
+const Entry = z.strictObject({ file: z.string(), hash: z.string(), mtime: z.number() });
+const StateFile = z.strictObject({
+  version: z.literal(1),
+  /** Note app đã ghi hoặc đã đọc: tên file, mã băm nội dung, mtime lúc đó. */
+  claims: z.record(z.string(), Entry).default({}),
+  sessions: z.record(z.string(), Entry).default({}),
+  sessionNotes: z.record(z.string(), z.string()).default({}),
+  /** Mệnh đề có note bị xóa trong Obsidian, chờ người học chọn xóa hẳn hay khôi phục. */
+  pendingDeletes: z.array(z.string()).default([]),
+  lastSync: z.string().nullable().default(null),
+  errors: z.array(z.string()).default([]),
+});
+type State = z.infer<typeof StateFile>;
+const emptyState = (): State => ({ version: 1, claims: {}, sessions: {}, sessionNotes: {}, pendingDeletes: [], lastSync: null, errors: [] });
+
+export const MAX_CLAIM_TEXT = 500;
+export const SYNC_FILE = "obsidian-sync.json";
+const hash = (t: string) => createHash("sha1").update(t).digest("hex");
+type SessionMeta = Map<string, { title: string; createdAt: string }>;
+
+export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; conclusions: string[]; note: string };
+
+/** Đích của mọi [[wikilink]] trong một đoạn (bỏ #heading và |bí danh). */
+function linkTargets(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const l of lines) for (const m of l.matchAll(/\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g)) out.push(m[1].trim());
+  return out;
+}
+
+/** Đọc ngược một note mệnh đề do renderClaimNote tạo (có thể đã bị người học sửa). */
+export function parseClaimNote(raw: string): ParsedClaimNote {
+  const t = raw.replace(/\r\n/g, "\n");
+  const fm = t.match(/^---\n([\s\S]*?)\n---\n?/);
+  const id = fm?.[1].match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1] ?? null;
+  const body = fm ? t.slice(fm[0].length) : t;
+  const ni = body.indexOf(NOTES);
+  const main = ni >= 0 ? body.slice(0, ni) : body;
+  const note = ni >= 0 ? body.slice(ni + NOTES.length).trim() : "";
+  const text: string[] = [];
+  const sections = new Map<string, string[]>();
+  let section: string | null = null;
+  for (const line of main.split("\n")) {
+    const h = line.match(/^##\s+(.+?)\s*$/);
+    if (h) {
+      section = h[1];
+      if (!sections.has(section)) sections.set(section, []);
+      continue;
+    }
+    if (section !== null) sections.get(section)!.push(line);
+    else if (/^Câu kiểm tra:/.test(line.trim())) section = "";
+    else text.push(line);
+  }
+  return {
+    id,
+    text: text.join(" ").replace(/\s+/g, " ").trim(),
+    premises: linkTargets(sections.get("Tiền đề") ?? []),
+    conclusions: linkTargets(sections.get("Dẫn tới") ?? []),
+    note,
+  };
+}
+
+/** Phần người học tự viết (sau "## Ghi chú của tôi") của một note bất kỳ do app tạo. */
+export function userNotesOf(raw: string): string {
+  const t = raw.replace(/\r\n/g, "\n");
+  const i = t.indexOf(NOTES);
+  return i >= 0 ? t.slice(i + NOTES.length).trim() : "";
+}
+
+/** Tìm id mệnh đề từ đích wikilink: ưu tiên hậu tố "(6 ký tự id)", rồi tới tên file đầy đủ. */
+function claimResolver(g: GraphData): (target: string) => string | null {
+  const byPrefix = new Map<string, string[]>();
+  const byName = new Map<string, string>();
+  for (const c of g.claims) {
+    const p = c.id.slice(0, 6);
+    byPrefix.set(p, [...(byPrefix.get(p) ?? []), c.id]);
+    byName.set(claimFileName(c).replace(/\.md$/, ""), c.id);
+  }
+  return (target) => {
+    const base = target.split("/").pop()!.replace(/\.md$/, "").trim();
+    const m = base.match(/\(([A-Za-z0-9_-]{6})\)$/);
+    const ids = m ? byPrefix.get(m[1]) : undefined;
+    if (ids?.length === 1) return ids[0];
+    return byName.get(base) ?? null;
+  };
+}
+
+/**
+ * Áp các chỗ người học sửa trong note của mệnh đề `p.id` vào đồ thị (hàm thuần).
+ * Câu mệnh đề, cạnh vào (Tiền đề) và cạnh ra (Dẫn tới) theo đúng note; cạnh tạo vòng hoặc link lạ bị bỏ qua.
+ * touched: các mệnh đề cần ghi lại note (chính nó và đầu kia của cạnh đổi).
+ */
+export function applyClaimNote(g: GraphData, p: ParsedClaimNote, now: string): { graph: GraphData; touched: string[]; errors: string[] } {
+  const id = p.id;
+  const c = id ? g.claims.find((x) => x.id === id) : undefined;
+  if (!id || !c) return { graph: g, touched: [], errors: [] };
+  const errors: string[] = [];
+  const touched = new Set<string>();
+  const next = { ...c, userNote: p.note || null };
+  if (!p.text) errors.push(`Note "${claimFileName(c)}": câu mệnh đề bị xóa trống, giữ câu cũ.`);
+  else if (p.text.length > MAX_CLAIM_TEXT) errors.push(`Note "${claimFileName(c)}": câu mệnh đề dài quá ${MAX_CLAIM_TEXT} ký tự, giữ câu cũ.`);
+  else if (p.text !== c.text) {
+    next.text = p.text;
+    next.updatedAt = now;
+    touched.add(id);
+  }
+
+  const resolve = claimResolver(g);
+  const want = (targets: string[]) => [...new Set(targets.map(resolve).filter((x): x is string => !!x && x !== id))];
+  const pre = want(p.premises);
+  const post = want(p.conclusions);
+  const edges: Edge[] = [];
+  for (const e of g.edges) {
+    const dropped = (e.to === id && !pre.includes(e.from)) || (e.from === id && !post.includes(e.to));
+    if (dropped) touched.add(e.from).add(e.to);
+    else edges.push(e);
+  }
+  const add = (from: string, to: string) => {
+    if (edges.some((e) => e.from === from && e.to === to)) return;
+    if (wouldCycle(edges, from, to)) {
+      const name = (x: string) => g.claims.find((k) => k.id === x)?.text ?? x;
+      errors.push(`Bỏ qua liên kết "${name(from)}" → "${name(to)}": sẽ tạo vòng tiền đề.`);
+      return;
+    }
+    edges.push({ from, to });
+    touched.add(from).add(to);
+  };
+  for (const f of pre) add(f, id);
+  for (const t of post) add(id, t);
+  return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors };
+}
+
+export type SyncStatus = { enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[] };
+
+export class ObsidianSync implements Exporter {
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly profiles: ObsidianExporter;
+
+  constructor(private readonly d: {
+    dir: string;
+    vaultPath: () => Promise<string | null>;
+    graph: GraphStore;
+    cards: CardStore;
+    /** Tiêu đề và ngày tạo của mọi buổi học, để dựng link tới note buổi học. */
+    sessions: () => Promise<SessionMeta>;
+    now?: () => string;
+  }) {
+    this.profiles = new ObsidianExporter(d.vaultPath);
+  }
+
+  private now(): string {
+    return this.d.now?.() ?? new Date().toISOString();
+  }
+
+  private async load(): Promise<State> {
+    return (await readJson(join(this.d.dir, SYNC_FILE), StateFile)) ?? emptyState();
+  }
+
+  private save(st: State): Promise<void> {
+    return writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
+  }
+
+  /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const r = this.queue.then(fn);
+    this.queue = r.catch(() => {});
+    return r;
+  }
+
+  exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
+    return this.profiles.exportProfile(p, c);
+  }
+
+  async sessionNotes(): Promise<Record<string, string>> {
+    return (await this.load()).sessionNotes;
+  }
+
+  exportSession(s: Session): Promise<void> {
+    return this.run(async () => {
+      const vault = await this.d.vaultPath();
+      if (!vault || s.kind !== "learn") return;
+      const st = await this.load();
+      const dir = join(vault, DIR, SESSIONS);
+      await mkdir(dir, { recursive: true });
+      const file = noteFileName(s.title, s.createdAt, s.id);
+      const path = join(dir, file);
+      const prev = st.sessions[s.id];
+      // Tiêu đề đổi thì tên file đổi: mang phần ghi chú sang file mới rồi xóa file cũ.
+      const old = prev && prev.file !== file ? await readOrNull(join(dir, prev.file)) : null;
+      const carry = old !== null && isManaged(old) ? old : null;
+      const text = await writeManaged(path, (ex) => renderSessionNote(s, ex ?? carry));
+      if (carry !== null) await unlink(join(dir, prev!.file)).catch(() => {});
+      const note = userNotesOf(text);
+      if (note) st.sessionNotes[s.id] = note;
+      else delete st.sessionNotes[s.id];
+      st.sessions[s.id] = { file, hash: hash(text), mtime: (await stat(path)).mtimeMs };
+      await this.save(st);
+    });
+  }
+
+  /** Trước khi ghi đè, kéo các chỗ người học vừa sửa về; rồi ghi note của các mệnh đề và hàng xóm. */
+  exportClaims(_g: GraphData, ids: string[], sessions: SessionMeta): Promise<void> {
+    return this.run(async () => {
+      const vault = await this.d.vaultPath();
+      if (!vault || !ids.length) return;
+      const st = await this.load();
+      const errors: string[] = [];
+      const pulled = await this.pullClaims(vault, st, errors);
+      await this.writeClaims(vault, st, [...ids, ...pulled], sessions, errors);
+      if (errors.length) st.errors = errors;
+      await this.save(st);
+    });
+  }
+
+  /** Quét vault: áp các note mệnh đề người học đã sửa, ghi nhận note bị xóa, đọc ghi chú của các buổi học. */
+  pull(): Promise<SyncStatus> {
+    return this.run(async () => {
+      const vault = await this.d.vaultPath();
+      if (!vault) return this.statusOf(await this.load(), false);
+      const st = await this.load();
+      const errors: string[] = [];
+      try {
+        const touched = await this.pullClaims(vault, st, errors);
+        if (touched.length) await this.writeClaims(vault, st, touched, await this.d.sessions(), errors);
+        await this.pullSessions(vault, st);
+      } catch (e) {
+        errors.push(`Không đọc được vault: ${(e as Error).message}`);
+      }
+      st.lastSync = this.now();
+      st.errors = errors;
+      await this.save(st);
+      return this.statusOf(st, true);
+    });
+  }
+
+  async status(): Promise<SyncStatus> {
+    return this.statusOf(await this.load(), !!(await this.d.vaultPath()));
+  }
+
+  private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {
+    const g = await this.d.graph.load();
+    const byId = new Map(g.claims.map((c) => [c.id, c.text]));
+    return {
+      enabled,
+      lastSync: st.lastSync,
+      pendingDeletes: st.pendingDeletes.filter((id) => byId.has(id)).map((id) => ({ id, text: byId.get(id)! })),
+      errors: st.errors,
+    };
+  }
+
+  /** Xóa hẳn khỏi đồ thị (kèm cạnh; thẻ ôn giữ lại nhưng bỏ liên kết) hoặc ghi lại note cho các mệnh đề đang chờ. */
+  resolveDeletes(ids: string[], action: "delete" | "restore"): Promise<SyncStatus> {
+    return this.run(async () => {
+      const st = await this.load();
+      const chosen = ids.filter((id) => st.pendingDeletes.includes(id));
+      const vault = await this.d.vaultPath();
+      const errors: string[] = [];
+      if (chosen.length && action === "delete") {
+        const gone = new Set(chosen);
+        const neighbors = await this.d.graph.change((g) => {
+          const near = g.edges.filter((e) => gone.has(e.from) !== gone.has(e.to)).map((e) => (gone.has(e.from) ? e.to : e.from));
+          return {
+            graph: { ...g, claims: g.claims.filter((c) => !gone.has(c.id)), edges: g.edges.filter((e) => !gone.has(e.from) && !gone.has(e.to)) },
+            out: [...new Set(near)],
+          };
+        });
+        await this.d.cards.unlinkClaims(chosen);
+        for (const id of chosen) delete st.claims[id];
+        st.pendingDeletes = st.pendingDeletes.filter((id) => !gone.has(id));
+        if (vault && neighbors.length) await this.writeClaims(vault, st, neighbors, await this.d.sessions(), errors, false);
+      } else if (chosen.length && vault) {
+        st.pendingDeletes = st.pendingDeletes.filter((id) => !chosen.includes(id));
+        await this.writeClaims(vault, st, chosen, await this.d.sessions(), errors, false);
+      }
+      if (errors.length) st.errors = errors;
+      await this.save(st);
+      return this.statusOf(st, !!vault);
+    });
+  }
+
+  /** Đọc note mệnh đề có mtime đổi; trả các mệnh đề cần ghi lại. Cập nhật st tại chỗ. */
+  private async pullClaims(vault: string, st: State, errors: string[]): Promise<string[]> {
+    const dir = join(vault, DIR, KNOWLEDGE);
+    let listing: string[];
+    try {
+      listing = await readdir(dir);
+    } catch (e) {
+      // Thiếu cả thư mục (vault chưa mở, ổ chưa gắn…) thì không coi là người học xóa hết note.
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT" || Object.keys(st.claims).length) errors.push(`Không đọc được thư mục ${dir}: ${(e as Error).message}`);
+      return [];
+    }
+    const files = listing.filter((f) => f.endsWith(".md"));
+    const byFile = new Map(Object.entries(st.claims).map(([id, e]) => [e.file, id]));
+    const seen = new Set<string>();
+    const edited: { parsed: ParsedClaimNote; mtime: number }[] = [];
+    const firstSeen: ParsedClaimNote[] = [];
+    for (const file of files) {
+      const path = join(dir, file);
+      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
+      if (mtime === null) continue;
+      const known = byFile.get(file);
+      if (known && st.claims[known].mtime === mtime) {
+        seen.add(known);
+        continue;
+      }
+      const raw = await readOrNull(path);
+      if (raw === null || !isManaged(raw)) continue;
+      const parsed = parseClaimNote(raw);
+      if (!parsed.id) continue;
+      seen.add(parsed.id);
+      const prev = st.claims[parsed.id];
+      const h = hash(raw);
+      if (!prev) firstSeen.push(parsed);
+      else if (prev.hash !== h) edited.push({ parsed, mtime });
+      st.claims[parsed.id] = { file, hash: h, mtime };
+    }
+
+    // Note sửa sau cùng thắng khi hai note nói khác nhau về cùng một cạnh.
+    edited.sort((a, b) => a.mtime - b.mtime);
+    const now = this.now();
+    const touched = await this.d.graph.change((g) => {
+      let graph = g;
+      const out = new Set<string>();
+      for (const { parsed } of edited) {
+        const r = applyClaimNote(graph, parsed, now);
+        graph = r.graph;
+        r.touched.forEach((x) => out.add(x));
+        errors.push(...r.errors);
+      }
+      // Note có từ trước khi bật đồng bộ: chỉ lấy phần ghi chú, không coi phần còn lại là sửa đổi.
+      for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note || null } : c)) };
+      return { graph, out: [...out] };
+    });
+
+    const g = await this.d.graph.load();
+    const exists = new Set(g.claims.map((c) => c.id));
+    for (const id of Object.keys(st.claims)) {
+      if (seen.has(id)) continue;
+      if (!exists.has(id)) delete st.claims[id];
+      else if (!st.pendingDeletes.includes(id)) st.pendingDeletes.push(id);
+    }
+    // Người học khôi phục file (ví dụ từ thùng rác) thì thôi chờ xóa.
+    st.pendingDeletes = st.pendingDeletes.filter((id) => exists.has(id) && !seen.has(id));
+    return touched;
+  }
+
+  private async pullSessions(vault: string, st: State): Promise<void> {
+    const dir = join(vault, DIR, SESSIONS);
+    const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".md"));
+    const byFile = new Map(Object.entries(st.sessions).map(([id, e]) => [e.file, id]));
+    for (const file of files) {
+      const path = join(dir, file);
+      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
+      const known = byFile.get(file);
+      if (mtime === null || (known && st.sessions[known].mtime === mtime)) continue;
+      const raw = await readOrNull(path);
+      if (raw === null || !isManaged(raw)) continue;
+      const id = raw.replace(/\r\n/g, "\n").match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
+      if (!id) continue;
+      const note = userNotesOf(raw);
+      if (note) st.sessionNotes[id] = note;
+      else delete st.sessionNotes[id];
+      st.sessions[id] = { file, hash: hash(raw), mtime };
+    }
+  }
+
+  /**
+   * Ghi note của các mệnh đề `ids` và hàng xóm của chúng; đổi tên file khi câu mệnh đề đổi.
+   * Mệnh đề đang chờ xác nhận xóa không được ghi lại (trừ khi khôi phục: skipPending = false).
+   */
+  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[], skipPending = true): Promise<void> {
+    if (!ids.length) return;
+    const dir = join(vault, DIR, KNOWLEDGE);
+    await mkdir(dir, { recursive: true });
+    const g = await this.d.graph.load();
+    const want = new Set(ids);
+    for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
+    for (const c of g.claims) {
+      if (!want.has(c.id) || (skipPending && st.pendingDeletes.includes(c.id))) continue;
+      const file = claimFileName(c);
+      const path = join(dir, file);
+      const prev = st.claims[c.id];
+      try {
+        const old = prev && prev.file !== file ? await readOrNull(join(dir, prev.file)) : null;
+        const carry = old !== null && isManaged(old) ? old : null;
+        const text = await writeManaged(path, (ex) => renderClaimNote(c, g, sessions, ex ?? carry));
+        if (carry !== null) await unlink(join(dir, prev!.file)).catch(() => {});
+        st.claims[c.id] = { file, hash: hash(text), mtime: (await stat(path)).mtimeMs };
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+  }
+}

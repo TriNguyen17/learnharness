@@ -4,6 +4,7 @@ import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
 import type { Card } from "../../server/store/cards";
+import type { SyncStatus } from "../../server/obsidian-sync";
 
 export type AdaptProposal = {
   observations: string[];
@@ -118,6 +119,9 @@ export const api = {
   adapt: () => call<AdaptProposal>("POST", "/profile/adapt"),
   acceptAdapt: (p: AdaptProposal) => call<LearnerProfile>("POST", "/profile/adapt/accept", p),
   graph: () => call<GraphData>("GET", "/graph"),
+  obsidianSync: () => call<SyncStatus>("GET", "/obsidian/sync"),
+  obsidianSyncNow: () => call<SyncStatus>("POST", "/obsidian/sync"),
+  obsidianDeletions: (ids: string[], action: "delete" | "restore") => call<SyncStatus>("POST", "/obsidian/deletions", { ids, action }),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };

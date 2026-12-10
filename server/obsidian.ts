@@ -7,9 +7,9 @@ import type { Exporter } from "./orchestrator";
 import { MASTERY_LABEL, mastery, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
-const NOTES = "## Ghi chú của tôi";
-const DIR = "LearnHarness";
-const SESSIONS = "Buổi học";
+export const NOTES = "## Ghi chú của tôi";
+export const DIR = "LearnHarness";
+export const SESSIONS = "Buổi học";
 const PROFILE_FILE = "Hồ sơ của tôi.md";
 
 const LEVEL = { beginner: "Mới bắt đầu", basic: "Cơ bản", solid: "Vững", advanced: "Nâng cao" } as const;
@@ -129,7 +129,7 @@ export function renderProfileNote(p: LearnerProfile, c: Calibration, existing: s
   return withNotes(parts.join("\n\n") + "\n", existing);
 }
 
-const KNOWLEDGE = "Kiến thức";
+export const KNOWLEDGE = "Kiến thức";
 const KIND_VI = { concept: "khái niệm", fact: "điều cần nhớ", procedure: "cách làm" } as const;
 
 /** Tên note mệnh đề: "<rút gọn> (<6 ký tự id>).md". */
@@ -163,16 +163,22 @@ export function renderClaimNote(c: Claim, g: GraphData, sessions: Map<string, { 
   return withNotes(body, existing);
 }
 
-async function readOrNull(path: string): Promise<string | null> {
+export async function readOrNull(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch(() => null);
 }
 
-async function writeManaged(path: string, render: (existing: string | null) => string): Promise<void> {
+/** Note do LearnHarness tạo: frontmatter có lh_managed: true. */
+export const isManaged = (text: string) => /^---\r?\n(?:[^\n]*\n)*?lh_managed: true\r?\n/.test(text);
+
+/** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
+export async function writeManaged(path: string, render: (existing: string | null) => string): Promise<string> {
   const existing = await readOrNull(path);
-  if (existing !== null && !/^---\n(?:[^\n]*\n)*?lh_managed: true\n/.test(existing)) {
+  if (existing !== null && !isManaged(existing)) {
     throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
   }
-  await writeTextAtomic(path, render(existing));
+  const text = render(existing);
+  await writeTextAtomic(path, text);
+  return text;
 }
 
 export class ObsidianExporter implements Exporter {

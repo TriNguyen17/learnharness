@@ -1,0 +1,148 @@
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { claimLine, type Claim, type GraphData } from "../shared/graph";
+import { formatSubjectMemory } from "../server/agents/context";
+import { claimFileName, renderClaimNote } from "../server/obsidian";
+import { ObsidianSync, applyClaimNote, parseClaimNote } from "../server/obsidian-sync";
+import { CardStore } from "../server/store/cards";
+import { GraphStore } from "../server/store/graph";
+import { makeSession } from "./helpers";
+
+const claim = (id: string, text: string, over: Partial<Claim> = {}): Claim => ({
+  id, text, kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 },
+  createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z", userNote: null, ...over,
+});
+const A = claim("aaaaaa111", "Đạo hàm là giới hạn của tỉ số");
+const B = claim("bbbbbb222", "Hệ số góc tiếp tuyến bằng đạo hàm");
+const C = claim("cccccc333", "Vận tốc tức thời là đạo hàm của quãng đường");
+
+let tick = 0;
+/** Ghi file rồi đẩy mtime về sau, như khi người học sửa trong Obsidian. */
+async function edit(path: string, fn: (t: string) => string) {
+  await writeFile(path, fn(await readFile(path, "utf8")));
+  const t = new Date(Date.now() + 10_000 + ++tick * 1000);
+  await utimes(path, t, t);
+}
+
+async function setup(g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }], notes: {} }) {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync-"));
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-"));
+  const graph = new GraphStore(dir);
+  await graph.change(() => ({ graph: g, out: null }));
+  const cards = new CardStore(dir);
+  const sessions = new Map<string, { title: string; createdAt: string }>();
+  const sync = new ObsidianSync({ dir, graph, cards, vaultPath: async () => vault, sessions: async () => sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  const kdir = join(vault, "LearnHarness", "Kiến thức");
+  const fileOf = async (id: string) => (await readdir(kdir)).find((f) => f.includes(`(${id.slice(0, 6)})`));
+  const pathOf = async (id: string) => join(kdir, (await fileOf(id))!);
+  await sync.exportClaims(await graph.load(), [A.id, B.id, C.id], sessions);
+  return { dir, vault, graph, cards, sync, kdir, fileOf, pathOf, sessions };
+}
+
+test("parseClaimNote reads back what renderClaimNote writes", () => {
+  const g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }, { from: B.id, to: C.id }] };
+  const p = parseClaimNote(renderClaimNote({ ...B, evidence: { correct: 2, total: 3 } }, g, new Map(), "x\n## Ghi chú của tôi\nnhớ hình vẽ\n"));
+  expect(p).toEqual({ id: B.id, text: B.text, premises: [claimFileName(A).replace(/\.md$/, "")], conclusions: [claimFileName(C).replace(/\.md$/, "")], note: "nhớ hình vẽ" });
+  // Áp lại đúng note vừa render thì không đổi gì.
+  const r = applyClaimNote(g, { ...p, note: "" }, "now");
+  expect(r.touched).toEqual([]);
+  expect(r.graph.edges).toEqual(g.edges);
+});
+
+test("editing the claim sentence updates the graph, renames the note and keeps the learner's notes", async () => {
+  const t = await setup();
+  const old = (await t.fileOf(A.id))!;
+  await edit(join(t.kdir, old), (x) => x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số").replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nvẽ cát tuyến xoay dần\n"));
+  const st = await t.sync.pull();
+  expect(st.errors).toEqual([]);
+  const a = (await t.graph.load()).claims.find((c) => c.id === A.id)!;
+  expect(a.text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+  expect(a.userNote).toBe("vẽ cát tuyến xoay dần");
+  const now = (await t.fileOf(A.id))!;
+  expect(now).not.toBe(old);
+  expect(await readdir(t.kdir)).not.toContain(old);
+  expect(await readFile(join(t.kdir, now), "utf8")).toContain("vẽ cát tuyến xoay dần");
+  // Note của B (kết luận của A) được ghi lại để link tới tên file mới.
+  expect(await readFile(await t.pathOf(B.id), "utf8")).toContain(`[[${now.replace(/\.md$/, "")}]]`);
+  expect(claimLine(a)).toContain('ghi chú của người học: "vẽ cát tuyến xoay dần"');
+});
+
+test("adding and removing links in Tiền đề / Dẫn tới adds and removes edges; a cycle is refused", async () => {
+  const t = await setup();
+  const link = (c: Claim) => `[[${claimFileName(c).replace(/\.md$/, "")}]]`;
+  // B: bỏ tiền đề A, thêm kết luận C.
+  await edit(await t.pathOf(B.id), (x) => x.replace(/## Tiền đề\n- .*\n/, "").replace("## Ghi chú của tôi", `## Dẫn tới\n- ${link(C)}\n\n## Ghi chú của tôi`));
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.graph.load()).edges).toEqual([{ from: B.id, to: C.id }]);
+  expect(await readFile(await t.pathOf(C.id), "utf8")).toContain(`## Tiền đề\n- ${link(B)}`);
+  expect(await readFile(await t.pathOf(A.id), "utf8")).not.toContain("## Dẫn tới");
+  // C: thêm kết luận B thì thành vòng B → C → B.
+  await edit(await t.pathOf(C.id), (x) => x.replace("## Ghi chú của tôi", `## Dẫn tới\n- ${link(B)}\n\n## Ghi chú của tôi`));
+  const st = await t.sync.pull();
+  expect(st.errors.join(" ")).toContain("vòng");
+  expect((await t.graph.load()).edges).toEqual([{ from: B.id, to: C.id }]);
+});
+
+test("an app export right after the learner edits a note pulls the edit first instead of overwriting it", async () => {
+  const t = await setup();
+  await edit(await t.pathOf(C.id), (x) => x.replace(C.text, "Vận tốc tức thời là đạo hàm của vị trí"));
+  // Ví dụ: buổi luyện tập vừa đổi mức hiểu của C.
+  await t.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.id === C.id ? { ...c, evidence: { correct: 1, total: 1 } } : c)) }, out: null }));
+  await t.sync.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  const c = (await t.graph.load()).claims.find((x) => x.id === C.id)!;
+  expect(c.text).toBe("Vận tốc tức thời là đạo hàm của vị trí");
+  const note = await readFile(await t.pathOf(C.id), "utf8");
+  expect(note).toContain("Vận tốc tức thời là đạo hàm của vị trí");
+  expect(note).toContain('muc_hieu: "vững"');
+});
+
+test("a deleted note waits for confirmation; delete removes the claim, its edges and card links; restore writes the note again", async () => {
+  const t = await setup();
+  const card = await t.cards.create({ front: "f", back: "b", kind: "basic", claimId: A.id }, null);
+  await rm(await t.pathOf(A.id));
+  await rm(await t.pathOf(C.id));
+  let st = await t.sync.pull();
+  expect(st.pendingDeletes.map((x) => x.id).sort()).toEqual([A.id, C.id]);
+  expect((await t.graph.load()).claims).toHaveLength(3);
+  // Lần quét sau không ghi lại note đang chờ xóa.
+  await t.sync.exportClaims(await t.graph.load(), [B.id], t.sessions);
+  expect(await t.fileOf(A.id)).toBeUndefined();
+
+  st = await t.sync.resolveDeletes([A.id], "delete");
+  const g = await t.graph.load();
+  expect(g.claims.map((c) => c.id)).toEqual([B.id, C.id]);
+  expect(g.edges).toEqual([]);
+  expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
+  expect(await readFile(await t.pathOf(B.id), "utf8")).not.toContain("## Tiền đề");
+
+  st = await t.sync.resolveDeletes([C.id], "restore");
+  expect(st.pendingDeletes).toEqual([]);
+  expect(await t.fileOf(C.id)).toBeDefined();
+  expect((await t.sync.pull()).pendingDeletes).toEqual([]);
+});
+
+test("session notes are read from the vault and reach the subject memory", async () => {
+  const t = await setup();
+  const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
+  await t.sync.exportSession(s);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const file = (await readdir(sdir))[0];
+  await edit(join(sdir, file), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nCòn mơ hồ chỗ giới hạn một phía.\n"));
+  await t.sync.pull();
+  const notes = await t.sync.sessionNotes();
+  expect(notes).toEqual({ sess01: "Còn mơ hồ chỗ giới hạn một phía." });
+  expect(formatSubjectMemory({ name: "Giải tích", field: "" }, [s], notes)).toContain("Còn mơ hồ chỗ giới hạn một phía.");
+});
+
+test("files without lh_managed are never touched; a missing folder is not read as deleting every note", async () => {
+  const t = await setup();
+  await writeFile(join(t.kdir, "Ghi chú riêng.md"), "lh_id: aaaaaa111\nđừng đụng");
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect(await readFile(join(t.kdir, "Ghi chú riêng.md"), "utf8")).toBe("lh_id: aaaaaa111\nđừng đụng");
+  await rm(join(t.vault, "LearnHarness"), { recursive: true });
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect(st.errors.length).toBe(1);
+});

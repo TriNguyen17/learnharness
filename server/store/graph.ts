@@ -12,6 +12,7 @@ const Claim = z.strictObject({
   evidence: z.strictObject({ correct: z.number().int(), total: z.number().int() }),
   createdAt: z.string(),
   updatedAt: z.string(),
+  userNote: z.string().nullable().default(null),
 });
 const GraphFile = z.strictObject({
   version: z.literal(1),

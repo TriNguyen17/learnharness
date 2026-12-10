@@ -19,7 +19,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { MASTERY_LABEL, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { MASTERY_LABEL, claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -57,6 +57,8 @@ export class NotFoundError extends Error {
 
 export interface Exporter {
   exportSession(s: Session): Promise<void>;
+  /** Phần "Ghi chú của tôi" người học viết trong note của từng buổi (id buổi → chữ). */
+  sessionNotes?(): Promise<Record<string, string>>;
   exportClaims?(g: GraphData, ids: string[], sessions: Map<string, { title: string; createdAt: string }>): Promise<void>;
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
 }
@@ -70,6 +72,8 @@ export type OrchestratorDeps = {
   engineFor: (ref: ModelRef) => Engine;
   hub: SessionHub;
   exporter: Exporter | null;
+  /** Truyền vào để dùng chung một hàng đợi ghi đồ thị với phần đồng bộ Obsidian. */
+  graph?: GraphStore;
   now?: () => string;
   newId?: () => string;
 };
@@ -130,10 +134,27 @@ export class Orchestrator {
     return new SubjectStore(this.d.dir);
   }
 
+  private async sessionNotes(): Promise<Record<string, string>> {
+    return (await this.d.exporter?.sessionNotes?.().catch(() => ({}))) ?? {};
+  }
+
+  /** Ghi lại note Obsidian của các mệnh đề (và hàng xóm), ví dụ sau khi mức hiểu đổi. Lỗi chỉ được ghi log. */
+  async exportClaimIds(ids: string[]): Promise<void> {
+    if (!ids.length || !this.d.exporter?.exportClaims) return;
+    const [graph, all] = await Promise.all([this.graph.load(), this.d.sessions.all()]);
+    const sessions = new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]));
+    await this.d.exporter.exportClaims(graph, ids, sessions).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+  }
+
+  /** GraphStore dùng chung với app và phần đồng bộ Obsidian, để mọi lần ghi đồ thị nối đuôi nhau. */
+  get graphs(): GraphStore {
+    return this.graph;
+  }
+
   /** Một GraphStore dùng chung để các lần ghi đồ thị nối đuôi nhau. */
   private graphStore?: GraphStore;
   private get graph(): GraphStore {
-    return (this.graphStore ??= new GraphStore(this.d.dir));
+    return (this.graphStore ??= this.d.graph ?? new GraphStore(this.d.dir));
   }
 
   async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null }): Promise<Session> {
@@ -313,8 +334,8 @@ export class Orchestrator {
     const lib = sub.materials.length ? await loadMaterialTexts(this.d.dir, subjectOwner(sub.id), sub.materials) : [];
     const context = [
       formatProfile(profile, computeCalibration(all)),
-      formatSubjectMemory(sub, peers) ?? "",
-      claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => `- ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "",
+      formatSubjectMemory(sub, peers, await this.sessionNotes()) ?? "",
+      claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => claimLine(c)).join("\n")}` : "",
       formatMaterials(selectExcerpts(lib, `${sub.name} ${goal}`, 16_000)),
     ].filter(Boolean);
     const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor });
@@ -586,9 +607,9 @@ export class Orchestrator {
     // Mệnh đề liên quan trong đồ thị, kể cả của môn khác: buổi mới nối được với kiến thức cũ.
     const related = relatedClaims(graph, `${s.goal} ${s.context}`, id, 15).filter((c) => !c.sources.some((x) => x.sessionId === s.id));
     const graphPart = related.length
-      ? `# Đồ thị tri thức liên quan\nMệnh đề người học đã học ở các buổi trước, kèm mức hiểu theo câu kiểm tra.\n${related.map((c) => `- ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}`
+      ? `# Đồ thị tri thức liên quan\nMệnh đề người học đã học ở các buổi trước, kèm mức hiểu theo câu kiểm tra.\n${related.map((c) => claimLine(c)).join("\n")}`
       : "";
-    const parts = [sub ? formatSubjectMemory(sub, peers) : null, graphPart].filter(Boolean);
+    const parts = [sub ? formatSubjectMemory(sub, peers, await this.sessionNotes()) : null, graphPart].filter(Boolean);
     return parts.length ? parts.join("\n\n") : null;
   }
 
@@ -652,6 +673,8 @@ export class Orchestrator {
       },
       out: null,
     }));
+    // Mức hiểu trong note Obsidian của các mệnh đề này vừa đổi.
+    await this.exportClaimIds(r.claimIds);
   }
 
   /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */

@@ -16,7 +16,7 @@ import type { Status } from "./status";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
-import { GraphStore } from "./store/graph";
+import type { ObsidianSync } from "./obsidian-sync";
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
@@ -32,6 +32,10 @@ export type AppDeps = {
   remoteAddress?: (c: Context) => string | undefined;
   /** Tắt server (nút "Tắt LearnHarness"). */
   onShutdown?: () => void;
+  /** Đồng bộ hai chiều với Obsidian; null thì các route đồng bộ báo chưa bật. */
+  sync?: ObsidianSync | null;
+  /** Dùng chung CardStore với phần đồng bộ (bỏ liên kết thẻ khi xóa mệnh đề). */
+  cards?: CardStore;
 };
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -72,8 +76,8 @@ export function createApp(d: AppDeps): Hono {
   const store = new SessionStore(d.dir);
   const subjects = new SubjectStore(d.dir);
   const voice = new VoiceRelay();
-  const graphStore = new GraphStore(d.dir);
-  const cards = new CardStore(d.dir);
+  const graphStore = d.orch.graphs;
+  const cards = d.cards ?? new CardStore(d.dir);
   const focus = new FocusStore(d.dir);
 
   app.onError((e, c) => {
@@ -250,6 +254,7 @@ export function createApp(d: AppDeps): Hono {
         graph: { ...g, claims: g.claims.map((x) => (x.id === card.claimId ? { ...x, evidence: { correct: x.evidence.correct + (rating >= 3 ? 1 : 0), total: x.evidence.total + 1 } } : x)) },
         out: null,
       }));
+      await d.orch.exportClaimIds([card.claimId]);
     }
     return c.json(card);
   });
@@ -288,6 +293,13 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/focus", async (c) => c.json(await focus.all()));
   app.post("/api/focus", async (c) => c.json(await focus.add(await body(c, FocusInput)), 201));
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
+  const noSync = { enabled: false, lastSync: null, pendingDeletes: [], errors: [] };
+  app.get("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.status() : noSync));
+  app.post("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.pull() : noSync));
+  app.post("/api/obsidian/deletions", async (c) => {
+    const i = await body(c, z.strictObject({ ids: z.array(z.string()).min(1).max(500), action: z.enum(["delete", "restore"]) }));
+    return c.json(d.sync ? await d.sync.resolveDeletes(i.ids, i.action) : noSync);
+  });
   app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));
   app.post("/api/subjects", async (c) => c.json(await subjects.create(await body(c, SubjectInput)), 201));

@@ -8,6 +8,7 @@ import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../.
 import { fold } from "../../../shared/subjects";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
+import { PendingDeletes } from "../components/ObsidianSync";
 import { InlineMarkdown } from "../components/Markdown";
 import { SubjectDot } from "../components/SubjectDialog";
 import { Badge } from "../components/ui/badge";
@@ -217,6 +218,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
         </div>
       </header>
       <ErrorNote message={error} />
+      <PendingDeletes onChanged={() => { void loadGraph(); }} />
       <ImportNotes open={importing !== null} files={importing ?? []} subjects={subjects} onClose={() => setImporting(null)} onDone={() => { void loadGraph(); }} />
       <div className="flex min-h-0 flex-1">
         <div ref={box} className="relative min-w-0 flex-1 overflow-hidden bg-[#060709]">

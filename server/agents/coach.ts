@@ -1,5 +1,5 @@
 // Vai coach: buổi luyện tập. Ra bài theo level, đọc từng đoạn suy nghĩ, gợi ý tối thiểu, tự xét người học đã giải được chưa.
-import { MASTERY_LABEL, mastery } from "../../shared/graph";
+import { claimLine } from "../../shared/graph";
 import { CoachTurn, type CoachVerdict, type PracticeState, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatMaterials, formatProfile } from "./context";
@@ -48,7 +48,7 @@ export const coach: Role<CoachTurn> = {
               : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
     return join([
       `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? "\nĐây là buổi luyện xen kẽ nhiều môn: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào." : ""}`,
-      claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => `- [${c.id}] ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "",
+      claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => claimLine(c, true)).join("\n")}` : "",
       ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
       formatProfile(ctx.profile, ctx.calibration),
       formatMaterials(selectExcerpts(ctx.materials, claims.map((c) => c.text).join(" "), 8_000)),

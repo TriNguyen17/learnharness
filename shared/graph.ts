@@ -14,6 +14,8 @@ export type Claim = {
   evidence: { correct: number; total: number };
   createdAt: string;
   updatedAt: string;
+  /** Phần "Ghi chú của tôi" người học viết trong note Obsidian của mệnh đề. */
+  userNote?: string | null;
 };
 export type Edge = { from: string; to: string };
 /** notes: ghi chú đã nhập (đường dẫn → thời điểm sửa lúc nhập) để biết note nào mới hoặc đã đổi. */
@@ -79,3 +81,11 @@ export function mastery(c: Pick<Claim, "evidence">): Mastery {
   return c.evidence.correct / c.evidence.total >= 0.7 ? "solid" : "shaky";
 }
 export const MASTERY_LABEL: Record<Mastery, string> = { solid: "vững", shaky: "chưa chắc", untested: "chưa kiểm" };
+
+export const MAX_CLAIM_NOTE = 400;
+/** Một dòng mệnh đề cho prompt: chữ, mức hiểu và ghi chú của người học (rút gọn). withId thêm [id] ở đầu. */
+export function claimLine(c: Claim, withId = false): string {
+  const note = c.userNote?.replace(/\s+/g, " ").trim();
+  const short = note && note.length > MAX_CLAIM_NOTE ? `${note.slice(0, MAX_CLAIM_NOTE)}…` : note;
+  return `- ${withId ? `[${c.id}] ` : ""}${c.text} (${MASTERY_LABEL[mastery(c)]})${short ? ` — ghi chú của người học: "${short}"` : ""}`;
+}
