@@ -389,7 +389,7 @@ export function Home({ subjectId }: { subjectId: string | null }) {
 
   const today = new Date().toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-5 px-10 pt-9 pb-14">
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-4 px-10 pt-6 pb-6">
       <header className="animate-rise flex items-end justify-between gap-6">
         <div>
           <p className="text-[13px] text-muted">{greeting()}</p>
@@ -408,14 +408,14 @@ export function Home({ subjectId }: { subjectId: string | null }) {
           <span className="text-xs text-muted">Thử nghiệm cách học</span>
         </a>
       )}
-      <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-5 [animation-delay:60ms]">
+      <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-4 [animation-delay:60ms]">
         <Card>
           <CardHeader icon={<Plus />} meta="AI đo, lập lộ trình, rồi dạy từng bước"><CardTitle>Buổi học mới</CardTitle></CardHeader>
           <CardContent><NewSessionForm subjects={subjects} sessions={sessions} initialSubject={subjectId} onSubjectCreated={libraryChanged} /></CardContent>
         </Card>
         <SkyPanel sessions={sessions} subjects={subjects} />
       </div>
-      <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-5 [animation-delay:120ms]">
+      <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-4 [animation-delay:120ms]">
         <Activity sessions={sessions} />
         <Reviews items={reviews} onError={setError} />
       </div>
