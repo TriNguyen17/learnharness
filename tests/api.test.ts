@@ -48,12 +48,15 @@ test("POST /api/sessions rejects empty or >2000-char goal (400) and returns 201 
 
 test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatched answers; 404 for unknown id", async () => {
   let release!: () => void;
+  // Báo khi lượt thứ hai đã vào engine: thả nó ra lúc đó, không đoán bằng thời gian chờ.
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
   let calls = 0;
   const t = await setup(() => {
     calls++;
     if (calls === 1) return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
     if (calls > 2) throw new Error("planner không có trong test này");
-    return new Promise((r) => { release = () => r({ learnerModel: "m", action: { kind: "done", summary: "x", assessment: null } }); });
+    return new Promise((r) => { release = () => r({ learnerModel: "m", action: { kind: "done", summary: "x", assessment: null } }); entered(); });
   });
   const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
   await t.orch.idle(s.id);
@@ -65,7 +68,7 @@ test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatche
   const ans = { questionId: qid, choiceIndex: 1, dontKnow: false, text: null, confidence: 50, thinking: "", readingNotes: null, myQuestions: [] };
   expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "answers", answers: [ans] })).status).toBe(202);
   expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "stop_probe" })).status).toBe(409);
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   release();
   await t.orch.idle(s.id);
 });
@@ -322,16 +325,19 @@ test("PUT /api/settings rejects a model from another engine and Gemini for the r
 
 test("closing the request stops a side-role model call (research): the engine sees the abort", async () => {
   let seen: AbortSignal | null = null;
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
   const t = await setup((req) => {
     if (req.role !== "researcher") return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
     seen = req.signal;
+    entered();
     return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new Error("aborted"))));
   });
   const s = await (await t.json("POST", "/api/sessions", goal)).json();
   await t.orch.idle(s.id);
   const ac = new AbortController();
   const r = Promise.resolve(t.app.request(`/api/sessions/${s.id}/research`, { method: "POST", signal: ac.signal })).catch(() => null);
-  await new Promise((res) => setTimeout(res, 30));
+  await inEngine;
   ac.abort();
   await r;
   expect(seen).not.toBeNull();

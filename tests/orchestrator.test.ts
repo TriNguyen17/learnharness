@@ -260,10 +260,12 @@ test("answers not matching pending ids → InputError and no new events", async 
 test("submit while running → ConflictError", async () => {
   const t = await setup();
   let release!: () => void;
-  t.queues.prober.push(() => new Promise((r) => { release = () => r(probeAsk()); }));
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
+  t.queues.prober.push(() => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
   const s = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
   await expect(t.orch.submit(s.id, { type: "stop_probe" })).rejects.toBeInstanceOf(ConflictError);
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   release();
   await t.orch.idle(s.id);
 });
@@ -307,19 +309,25 @@ test("Stop works right after start and between chained turns: the next turn neve
 
 test("stopAll (server shutdown) stops running turns and waits for their error state to be saved", async () => {
   const t = await setup();
-  t.queues.prober.push((req: EngineRequest) => new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true)))));
+  const inEngine = new Promise<void>((entered) => t.queues.prober.push((req: EngineRequest) => {
+    entered();
+    return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true))));
+  }));
   const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   await t.orch.stopAll(1000);
   expect((await t.sessions.load(s0.id))!.turn).toMatchObject({ status: "error", error: "Đã dừng." });
 });
 
 test("abort → turn error 'Đã dừng.'; retry afterwards succeeds", async () => {
   const t = await setup();
-  t.queues.prober.push((req: EngineRequest) => new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true)))));
+  const inEngine = new Promise<void>((entered) => t.queues.prober.push((req: EngineRequest) => {
+    entered();
+    return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true))));
+  }));
   t.queues.prober.push(probeAsk());
   const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   await t.orch.abort(s0.id);
   await t.orch.idle(s0.id);
   let s = (await t.sessions.load(s0.id))!;
@@ -414,12 +422,14 @@ test("stop_probe in check mode runs prober with expect 'done' and lands in repor
 test("createLearnSession with materials stores text, adds material_added events and passes excerpts to the first prober call; addMaterial → ConflictError while running, InputError on the 31st file", async () => {
   const t = await setup();
   let release!: () => void;
-  t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); }));
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
+  t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
   const s0 = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "check", materials: [{ name: "chuong3.md", kind: "text", text: "Quy tắc chuỗi cho hàm hợp.", truncated: false }] });
   expect(s0.materials.map((m) => m.name)).toEqual(["chuong3.md"]);
   expect(s0.events.filter((e) => e.type === "material_added").length).toBe(1);
   await expect(t.orch.addMaterial(s0.id, { name: "x.md", kind: "text", text: "x", truncated: false })).rejects.toBeInstanceOf(ConflictError);
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   release();
   await t.orch.idle(s0.id);
   expect(t.engine.calls[0].prompt).toContain("Quy tắc chuỗi cho hàm hợp.");
