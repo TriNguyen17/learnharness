@@ -379,3 +379,25 @@ Người học mở LearnHarness như một app, không phải mở file HTML ha
   - `npm run uninstall-app` xóa các shortcut.
 - **Không chọn Electron hay Tauri.** Claude Code và dữ liệu nằm trong WSL. Nếu đóng gói app Windows thì vẫn phải gọi sang WSL, lại thêm khoảng 150 MB và một bước build Windows. Cách này không đem lại gì thêm cho người học.
 - **Hạn chế:** đóng cửa sổ app thì server vẫn chạy nền trong WSL, bấm shortcut lần nữa thì mở lại ngay. Tắt hẳn bằng nút "Tắt LearnHarness" trong Cài đặt (`POST /api/shutdown`, chỉ nhận từ 127.0.0.1).
+
+### Giao diện: "đài thiên văn kiến thức"
+
+Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạo.
+
+- **Màu:**
+  - nền `#05060A`, mặt khối `#0D1017`, khối nổi `#151A24`, viền `#252C3A`;
+  - chữ `#E9ECF3`, chữ phụ `#8C95A8`;
+  - vàng sao `#F5C451`: bước đang học, nút chính;
+  - tím tinh vân `#8B7CF6`: phần AI giảng;
+  - xanh đúng `#4FD1A5`, đỏ sai/quá hạn `#F2706B`.
+- **Chữ:**
+  - Be Vietnam Pro cho giao diện; tiêu đề lớn, đậm, chữ hơi khít;
+  - Literata (serif) cho bài giảng, dòng thưa hơn.
+  - Cả hai font đóng gói sẵn bằng @fontsource nên chạy được khi không có mạng.
+- **Điểm nhấn duy nhất:**
+  - Trang chủ có trường sao động: sao nhấp nháy chậm, vài chòm sao nối dần.
+  - Lộ trình hiện thành chòm sao: nút đã học sáng, nút đang học vàng, nút chưa học mờ.
+  - Bật "giảm chuyển động" trong hệ điều hành thì trường sao đứng yên.
+- **Bố cục desktop (≥ 1024px):**
+  - thanh bên trái 248px gồm logo chữ, Học, Hồ sơ, Cài đặt;
+  - vùng chính rộng tối đa 1200px.
