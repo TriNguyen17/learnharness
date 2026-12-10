@@ -341,3 +341,25 @@ App chỉ chạy trên laptop hoặc desktop, không làm giao diện cho điệ
 - **Đọc to:** nút loa trên bài giảng và câu hỏi, dùng `speechSynthesis` với giọng `vi-VN` nếu máy có. Công thức và khối code được bỏ qua khi đọc.
 - Trình duyệt không hỗ trợ thì ẩn nút.
 - **Riêng tư:** khi bấm mic, âm thanh được gửi tới máy chủ nhận dạng của trình duyệt (Google với Chrome, Microsoft với Edge). Tooltip của nút mic ghi rõ điều này.
+
+### Ôn tập sau khi học (đưa một phần từ chặng 5 lên chặng 1)
+
+- **Lịch ôn giãn cách:**
+  - Một buổi học (`kind: "learn"`) đã `done` sẽ được hẹn ôn lại sau 1, 3, 7, 16, rồi 35 ngày, tính từ lần học hoặc lần ôn gần nhất.
+  - Buổi ôn được chấm theo tỉ lệ đúng của các câu đã chấm trong buổi đó. Đạt từ 70% trở lên thì lên mốc kế tiếp. Dưới 70% thì quay về mốc 1 ngày. Buổi ôn không có câu nào được chấm thì giữ nguyên mốc.
+  - Mốc 35 ngày lặp lại mãi.
+- **Buổi ôn lại:**
+  - Là một buổi học kiểu `review`, gắn `reviewOf` với buổi gốc. Buổi gốc là buổi đầu tiên trong chuỗi; buổi ôn của buổi ôn vẫn trỏ về buổi gốc.
+  - Prober và planner nhận mục "# Buổi học gốc" gồm:
+    - mục tiêu;
+    - các nút đã học và tóm tắt từng bước;
+    - các câu từng sai hoặc trả lời "Không biết", kèm độ tự tin;
+    - chỗ hổng (`gaps`) và bước tiếp (`nextSteps`) lúc tổng kết;
+    - kết quả kiểm tra nếu có.
+  - Prober hỏi lại bằng câu mới về cùng ý, không lặp nguyên văn câu cũ, để buộc phải nhớ lại (truy hồi) chứ không nhận mặt câu hỏi.
+  - Lộ trình ôn ngắn, chỉ gồm chỗ còn yếu.
+- **Giao diện:**
+  - Trang chủ có mục "Đến hạn ôn tập". Mỗi dòng gồm tên buổi gốc, ngày đến hạn (quá hạn thì tô đỏ) và nút [Ôn ngay].
+  - Buổi học đã xong hiện ngày ôn kế tiếp và nút [Ôn lại buổi này].
+- **Obsidian:** frontmatter có thêm `review_of` và `next_review`.
+- **Chặng 5:** flashcard FSRS (người học tự viết thẻ, AI góp ý) vẫn ở chặng 5.
