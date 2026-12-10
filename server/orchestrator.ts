@@ -178,6 +178,11 @@ export class Orchestrator {
     return next;
   }
 
+  /** Engine cho một cấu hình model (dùng cho các vai chạy ngoài buổi học như góp ý thẻ). */
+  get engineFor(): (ref: ModelRef) => Engine {
+    return this.d.engineFor;
+  }
+
   /** Lấy chữ từ một file; ảnh và PDF scan nhờ vai reader (Claude) chép lại. */
   readMaterial(name: string, bytes: Uint8Array): Promise<MaterialInput> {
     return readMaterial(name, bytes, { loadSettings: this.d.loadSettings, engineFor: this.d.engineFor });

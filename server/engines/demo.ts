@@ -32,6 +32,8 @@ export function demoResponder(req: EngineRequest): unknown {
       if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
       return { action: { kind: "respond", verdict: req.prompt.includes("8") ? "solved" : "off_track", hint: "", feedback: req.prompt.includes("8") ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
     }
+    case "carder":
+      return { ok: false, issues: ["(Demo) Mặt trước nên hỏi \"vì sao\" thay vì hỏi định nghĩa."], front: "Vì sao độ dốc tại một điểm phải lấy giới hạn?", back: "Vì một điểm không cho được tỉ số thay đổi; phải xét hai điểm sát dần." };
     case "extractor":
       return {
         claims: [

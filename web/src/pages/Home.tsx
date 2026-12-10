@@ -314,10 +314,19 @@ function Activity({ sessions }: { sessions: SessionSummary[] }) {
 
 function Reviews({ items, onError }: { items: ReviewItem[]; onError: (m: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [cardsDue, setCardsDue] = useState(0);
+  useEffect(() => { api.cards().then((cs) => setCardsDue(cs.filter((c) => Date.parse(c.srs.due) <= Date.now()).length)).catch(() => {}); }, []);
   const due = items.filter((i) => Date.parse(i.dueAt) <= Date.now() + 86_400_000);
   return (
     <Card>
       <CardHeader icon={<CalendarClock />} meta={due.length ? <><span className="tabular text-text">{due.length}</span> buổi</> : undefined}><CardTitle>Đến hạn ôn tập</CardTitle></CardHeader>
+      {cardsDue > 0 && (
+        <a href="#/review" className="flex items-center gap-3 border-b border-line px-5 py-3 text-[13.5px] transition-colors hover:bg-raised/50">
+          <span className="tabular rounded bg-star-dim px-1.5 text-xs text-star">{cardsDue}</span>
+          <span className="flex-1 text-text">thẻ ôn đến hạn</span>
+          <span className="text-xs text-muted">Ôn thẻ</span>
+        </a>
+      )}
       <CardContent>
         {due.length === 0 ? (
           <p className="text-[13px] leading-relaxed text-muted">

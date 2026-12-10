@@ -1,4 +1,4 @@
-import { LayoutDashboard, Library, Network, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
+import { Layers3, LayoutDashboard, Library, Network, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
@@ -14,7 +14,9 @@ import { cn } from "./lib/cn";
 import { Home } from "./pages/Home";
 import { Profile } from "./pages/Profile";
 import { SessionPage } from "./pages/SessionPage";
+import { CardsPage } from "./pages/Cards";
 import { GraphPage } from "./pages/Graph";
+import { ReviewPage } from "./pages/Review";
 import { Settings } from "./pages/Settings";
 import { VoicePage } from "./pages/Voice";
 import { SubjectPage } from "./pages/Subject";
@@ -59,6 +61,13 @@ function Sidebar({ route }: { route: Route }) {
     [subjects, sessions, reviews],
   );
   useEffect(() => { api.status().then(setStatus).catch(() => {}); }, []);
+  const [cardsDue, setCardsDue] = useState(0);
+  useEffect(() => {
+    const load = () => api.cards().then((cs) => setCardsDue(cs.filter((c) => Date.parse(c.srs.due) <= Date.now()).length)).catch(() => {});
+    load();
+    window.addEventListener("lh:library", load);
+    return () => window.removeEventListener("lh:library", load);
+  }, [key]);
 
   const ok = status?.claude.ok;
   return (
@@ -89,6 +98,7 @@ function Sidebar({ route }: { route: Route }) {
           <NavItem href="#/" icon={<LayoutDashboard />} label="Tổng quan" active={route.name === "home"} count={due} />
           <NavItem href="#/subjects" icon={<Library />} label="Môn học" active={route.name === "subjects"} />
           <NavItem href="#/graph" icon={<Network />} label="Đồ thị tri thức" active={route.name === "graph"} />
+          <NavItem href="#/cards" icon={<Layers3 />} label="Thẻ ôn" active={route.name === "cards" || route.name === "review"} count={cardsDue} />
           <NavItem href="#/profile" icon={<UserRound />} label="Hồ sơ học" active={route.name === "profile"} />
           <NavItem href="#/settings" icon={<Settings2 />} label="Cài đặt" active={route.name === "settings"} />
         </nav>
@@ -175,6 +185,8 @@ export function App() {
         {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
         {route.name === "session" && <SessionPage key={route.id} id={route.id} eventId={route.eventId} />}
         {route.name === "graph" && <GraphPage claimId={route.claimId} />}
+        {route.name === "cards" && <CardsPage sessionId={route.sessionId} />}
+        {route.name === "review" && <ReviewPage />}
         {route.name === "settings" && <Settings />}
         {route.name === "profile" && <Profile />}
       </main>

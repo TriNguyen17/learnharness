@@ -1,4 +1,4 @@
-import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Layers3, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -124,6 +124,7 @@ function DonePanel({ s }: { s: Session }) {
           setBusy(true);
           try { go(`/s/${(await api.practice({ sessionId: s.id })).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
         }}><Dumbbell />Luyện các bước vừa học</Button>}
+        {s.graphedAt && <Button size="sm" onClick={() => go(`/cards?s=${s.id}`)}><Layers3 />Viết thẻ ôn</Button>}
         {s.graphedAt
           ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
           : <Button size="sm" disabled={busy} onClick={async () => { try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } }}><Network />Ghi vào đồ thị</Button>}

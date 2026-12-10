@@ -32,6 +32,8 @@ export const ROLE: Record<string, { label: string; hint: string }> = {
   teacher: { label: "Giảng dạy", hint: "Dạy từng bước, kiểm tra ngay" },
   reader: { label: "Đọc ảnh", hint: "Chép lại ảnh và PDF scan bạn thả vào" },
   extractor: { label: "Ghi đồ thị", hint: "Rút mệnh đề sau mỗi buổi để nối vào đồ thị" },
+  coach: { label: "Huấn luyện", hint: "Ra bài luyện tập, gợi ý tối thiểu" },
+  carder: { label: "Góp ý thẻ ôn", hint: "Nhận xét thẻ bạn tự viết khi được nhờ" },
 };
 
 export function relTime(iso: string, now = Date.now()): string {

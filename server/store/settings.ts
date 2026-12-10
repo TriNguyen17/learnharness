@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: Settings = {
     reader: { engine: "claude", model: "sonnet", effort: "medium" },
     extractor: { engine: "claude", model: "sonnet", effort: "medium" },
     coach: { engine: "claude", model: "opus", effort: "medium" },
+    carder: { engine: "claude", model: "sonnet", effort: "low" },
   },
   enabledMethods: [...METHOD_IDS],
   vaultPath: null,

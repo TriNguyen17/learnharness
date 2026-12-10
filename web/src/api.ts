@@ -3,6 +3,10 @@ import type { Calibration, GoalType, LearnerInput, LearnerProfile, Session, Sett
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
+import type { Card } from "../../server/store/cards";
+
+export type CardDraft = { front: string; back: string; kind: "basic" | "reinvent"; claimId?: string | null; sessionId?: string | null; subjectId?: string | null };
+export type DueCard = Card & { preview: Record<"1" | "2" | "3" | "4", string>; claim: string | null; premises: string[] };
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
 
@@ -81,6 +85,13 @@ export const api = {
     f.append("file", file);
     return call<{ text: string }>("POST", "/transcribe", f);
   },
+  cards: () => call<Card[]>("GET", "/cards"),
+  dueCards: () => call<DueCard[]>("GET", "/cards/due"),
+  createCard: (c: CardDraft) => call<Card>("POST", "/cards", c),
+  updateCard: (id: string, c: CardDraft) => call<Card>("PUT", `/cards/${id}`, c),
+  deleteCard: (id: string) => call<{ ok: boolean }>("DELETE", `/cards/${id}`),
+  reviewCard: (id: string, rating: 1 | 2 | 3 | 4) => call<Card>("POST", `/cards/${id}/review`, { rating }),
+  cardFeedback: (c: CardDraft) => call<{ ok: boolean; issues: string[]; front: string; back: string }>("POST", "/cards/feedback", c),
   graph: () => call<GraphData>("GET", "/graph"),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

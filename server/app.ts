@@ -17,6 +17,9 @@ import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import { GraphStore } from "./store/graph";
+import { CardInput, CardNotFound, CardStore } from "./store/cards";
+import { cardFeedback } from "./carder";
+import { isDue, previewIntervals } from "./srs";
 import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
@@ -67,10 +70,11 @@ export function createApp(d: AppDeps): Hono {
   const subjects = new SubjectStore(d.dir);
   const voice = new VoiceRelay();
   const graphStore = new GraphStore(d.dir);
+  const cards = new CardStore(d.dir);
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
-    if (e instanceof NotFoundError || e instanceof SubjectNotFound) return c.json({ error: e.message }, 404);
+    if (e instanceof NotFoundError || e instanceof SubjectNotFound || e instanceof CardNotFound) return c.json({ error: e.message }, 404);
     if (e instanceof SubjectInputError) return c.json({ error: e.message }, 400);
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
@@ -185,6 +189,51 @@ export function createApp(d: AppDeps): Hono {
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files);
     return c.json({ text: m.text });
+  });
+  // Thẻ ôn FSRS
+  const cardsFor = async (i: CardInput) => {
+    const g = await graphStore.load();
+    const claim = i.claimId ? g.claims.find((c) => c.id === i.claimId) : undefined;
+    return { claim, subjectId: i.subjectId ?? claim?.subjectId ?? null };
+  };
+  app.get("/api/cards", async (c) => c.json(await cards.all()));
+  /** Thẻ đến hạn, sớm nhất trước, kèm lần ôn tới cho từng mức chấm và tiền đề của mệnh đề (cho thẻ phát minh lại). */
+  app.get("/api/cards/due", async (c) => {
+    const now = new Date();
+    const g = await graphStore.load();
+    const byId = new Map(g.claims.map((x) => [x.id, x]));
+    const due = (await cards.all()).filter((x) => isDue(x.srs, now)).sort((x, y) => x.srs.due.localeCompare(y.srs.due));
+    return c.json(due.map((x) => ({
+      ...x, preview: previewIntervals(x.srs, now),
+      claim: x.claimId ? byId.get(x.claimId)?.text ?? null : null,
+      premises: x.claimId ? g.edges.filter((e) => e.to === x.claimId).map((e) => byId.get(e.from)?.text).filter(Boolean) : [],
+    })));
+  });
+  app.post("/api/cards", async (c) => {
+    const i = await body(c, CardInput);
+    return c.json(await cards.create(i, (await cardsFor(i)).subjectId), 201);
+  });
+  app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
+  app.delete("/api/cards/:id", async (c) => {
+    await cards.remove(c.req.param("id"));
+    return c.json({ ok: true });
+  });
+  app.post("/api/cards/:id/review", async (c) => {
+    const { rating } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }));
+    const card = await cards.review(c.req.param("id"), rating);
+    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa.
+    if (card.claimId) {
+      await graphStore.change((g) => ({
+        graph: { ...g, claims: g.claims.map((x) => (x.id === card.claimId ? { ...x, evidence: { correct: x.evidence.correct + (rating >= 3 ? 1 : 0), total: x.evidence.total + 1 } } : x)) },
+        out: null,
+      }));
+    }
+    return c.json(card);
+  });
+  app.post("/api/cards/feedback", async (c) => {
+    const i = await body(c, CardInput);
+    const { claim } = await cardsFor(i);
+    return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor }));
   });
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
   app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));

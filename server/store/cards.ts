@@ -1,0 +1,97 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { z } from "zod";
+import { newSrs, rateSrs, type Rating, type Srs } from "../srs";
+import { readJson, writeJsonAtomic } from "./files";
+
+const SrsSchema = z.strictObject({
+  due: z.string(), stability: z.number(), difficulty: z.number(), scheduled_days: z.number(), reps: z.number(), lapses: z.number(),
+  learning_steps: z.number(), state: z.number(), last_review: z.string().nullable(),
+});
+export const CardInput = z.strictObject({
+  front: z.string().trim().min(1, "Mặt trước không được trống.").max(2000),
+  back: z.string().trim().min(1, "Mặt sau không được trống.").max(4000),
+  kind: z.enum(["basic", "reinvent"]),
+  claimId: z.string().nullable().optional(),
+  sessionId: z.string().nullable().optional(),
+  subjectId: z.string().nullable().optional(),
+});
+export type CardInput = z.infer<typeof CardInput>;
+const Card = z.strictObject({
+  id: z.string(),
+  subjectId: z.string().nullable(),
+  claimId: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  kind: z.enum(["basic", "reinvent"]),
+  front: z.string(),
+  back: z.string(),
+  srs: SrsSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Card = z.infer<typeof Card> & { srs: Srs };
+const CardsFile = z.strictObject({ version: z.literal(1), cards: z.array(Card) });
+
+export class CardNotFound extends Error {
+  constructor() { super("Không tìm thấy thẻ."); }
+}
+
+/** Thẻ ôn do người học tự viết, lưu ở <dir>/cards.json; ghi tuần tự. */
+export class CardStore {
+  private readonly path: string;
+  private queue: Promise<unknown> = Promise.resolve();
+  constructor(dir: string) {
+    this.path = join(dir, "cards.json");
+  }
+
+  async all(): Promise<Card[]> {
+    return ((await readJson(this.path, CardsFile))?.cards ?? []) as Card[];
+  }
+
+  private change<T>(fn: (cards: Card[]) => T): Promise<T> {
+    const run = this.queue.then(async () => {
+      const cards = await this.all();
+      const out = fn(cards);
+      await writeJsonAtomic(this.path, { version: 1, cards });
+      return out;
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  create(i: CardInput, subjectId: string | null): Promise<Card> {
+    const now = new Date();
+    const c: Card = {
+      id: randomUUID().replace(/-/g, "").slice(0, 16), subjectId, claimId: i.claimId ?? null, sessionId: i.sessionId ?? null,
+      kind: i.kind, front: i.front, back: i.back, srs: newSrs(now), createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    };
+    return this.change((cards) => { cards.push(c); return c; });
+  }
+
+  update(id: string, i: Pick<CardInput, "front" | "back" | "kind">): Promise<Card> {
+    return this.change((cards) => {
+      const c = cards.find((x) => x.id === id);
+      if (!c) throw new CardNotFound();
+      Object.assign(c, { front: i.front, back: i.back, kind: i.kind, updatedAt: new Date().toISOString() });
+      return c;
+    });
+  }
+
+  remove(id: string): Promise<void> {
+    return this.change((cards) => {
+      const i = cards.findIndex((x) => x.id === id);
+      if (i < 0) throw new CardNotFound();
+      cards.splice(i, 1);
+    });
+  }
+
+  review(id: string, rating: Rating, now = new Date()): Promise<Card> {
+    return this.change((cards) => {
+      const c = cards.find((x) => x.id === id);
+      if (!c) throw new CardNotFound();
+      c.srs = rateSrs(c.srs, rating, now);
+      c.updatedAt = now.toISOString();
+      return c;
+    });
+  }
+}

@@ -1,4 +1,4 @@
-import { BookOpen, CornerDownLeft, FolderOpen, LayoutDashboard, Library, Network, Plus, RotateCcw, Search, Settings2, UserRound } from "lucide-react";
+import { BookOpen, CornerDownLeft, FolderOpen, Layers3, LayoutDashboard, Library, Network, Plus, RotateCcw, Search, Settings2, UserRound } from "lucide-react";
 import type { Claim } from "../../../shared/graph";
 import { api } from "../api";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -47,6 +47,8 @@ export function CommandPalette() {
       { id: "p-home", group: "Đi tới", label: "Tổng quan", icon: <LayoutDashboard />, to: "/", keys: "tong quan trang chu" },
       { id: "p-subjects", group: "Đi tới", label: "Môn học", icon: <Library />, to: "/subjects", keys: "mon hoc" },
       { id: "p-graph", group: "Đi tới", label: "Đồ thị tri thức", icon: <Network />, to: "/graph", keys: "do thi tri thuc menh de" },
+      { id: "p-cards", group: "Đi tới", label: "Thẻ ôn", icon: <Layers3 />, to: "/cards", keys: "the on flashcard fsrs" },
+      { id: "p-review", group: "Đi tới", label: "Ôn thẻ đến hạn", icon: <Layers3 />, to: "/review", keys: "on the den han review" },
       { id: "p-profile", group: "Đi tới", label: "Hồ sơ học", icon: <UserRound />, to: "/profile", keys: "ho so" },
       { id: "p-settings", group: "Đi tới", label: "Cài đặt", icon: <Settings2 />, to: "/settings", keys: "cai dat model" },
     ];

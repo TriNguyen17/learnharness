@@ -1,5 +1,6 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from "d3-force";
-import { ArrowRight, BookOpen, Dumbbell, Network, Search, X } from "lucide-react";
+import { ArrowRight, BookOpen, Dumbbell, Layers3, Network, Search, X } from "lucide-react";
+import { CardEditor } from "../components/CardEditor";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../../../shared/graph";
 import { fold } from "../../../shared/subjects";
@@ -10,7 +11,7 @@ import { SubjectDot } from "../components/SubjectDialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input, Select } from "../components/ui/field";
-import { useLibrary } from "../library";
+import { libraryChanged, useLibrary } from "../library";
 import { cn } from "../lib/cn";
 import { go } from "../router";
 
@@ -52,6 +53,7 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName }: {
   const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
   const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
   const m = mastery(c);
+  const [writing, setWriting] = useState(false);
   const List = ({ title, items }: { title: string; items: Claim[] }) => items.length ? (
     <div>
       <p className="mb-1.5 text-xs text-faint">{title}</p>
@@ -77,7 +79,11 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName }: {
         </div>
         <p className="font-serif text-[16px] leading-relaxed text-bright"><InlineMarkdown>{c.text}</InlineMarkdown></p>
       </div>
-      <Button variant="primary" size="sm" className="self-start" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { alert((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
+      <div className="flex gap-2">
+        <Button variant="primary" size="sm" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { alert((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
+        <Button size="sm" onClick={() => setWriting(true)}><Layers3 />Viết thẻ</Button>
+      </div>
+      <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); libraryChanged(); }} />
       <List title="Tiền đề (cần hiểu trước)" items={pre} />
       <List title="Dẫn tới" items={post} />
       <div>
