@@ -1,0 +1,32 @@
+import { readFile } from "node:fs/promises";
+import type { MethodId, RoleName } from "../../shared/schemas";
+import { METHODS, renderMethodCard, type MethodPhase } from "../methods/catalog";
+
+const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
+  profiler: [],
+  prober: ["probe"],
+  planner: ["plan"],
+  teacher: ["teach", "wrapup"],
+};
+
+const cache = new Map<string, string>();
+async function doc(name: string): Promise<string> {
+  let text = cache.get(name);
+  if (text === undefined) {
+    text = await readFile(new URL(`../prompts/vi/${name}.md`, import.meta.url), "utf8");
+    cache.set(name, text);
+  }
+  return text;
+}
+
+/** shared.md + <role>.md + các thẻ phương pháp đang bật có phase khớp vai trò. */
+export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Promise<string> {
+  const phases = ROLE_PHASES[role];
+  const cards = enabled
+    .map((id) => METHODS[id])
+    .filter((c) => c && c.phases.some((p) => phases.includes(p)))
+    .map(renderMethodCard);
+  const parts = [await doc("shared"), await doc(role)];
+  if (cards.length) parts.push(`# Thẻ phương pháp đang bật\n\nDùng các phương pháp này khi hợp; ghi id của phương pháp vào trường \`method\`.\n\n${cards.join("\n\n")}`);
+  return parts.join("\n\n");
+}
