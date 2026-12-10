@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { SUBJECT_COLORS, fold } from "../../shared/subjects";
+import { Roadmap } from "../../shared/roadmap";
 import { MaterialMeta, Source } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
 import { deleteMaterialText, saveMaterialText } from "./materials";
@@ -20,6 +21,8 @@ export const Subject = z.strictObject({
   materials: z.array(MaterialMeta).default([]),
   /** Nguồn đọc thêm cho cả môn. */
   sources: z.array(Source).default([]),
+  /** Lộ trình dài hạn của môn; null nếu chưa lập. */
+  roadmap: Roadmap.nullable().default(null),
 });
 export type Subject = z.infer<typeof Subject>;
 
@@ -76,7 +79,7 @@ export class SubjectStore {
       SubjectStore.check(f, i.name);
       const used = new Set(f.subjects.map((s) => s.color));
       const color = i.color ?? SUBJECT_COLORS.find((c) => !used.has(c)) ?? SUBJECT_COLORS[f.subjects.length % SUBJECT_COLORS.length];
-      const s: Subject = { id: randomUUID().replace(/-/g, "").slice(0, 12), name: i.name, field: i.field, color, createdAt: new Date().toISOString(), materials: [], sources: [] };
+      const s: Subject = { id: randomUUID().replace(/-/g, "").slice(0, 12), name: i.name, field: i.field, color, createdAt: new Date().toISOString(), materials: [], sources: [], roadmap: null };
       f.subjects.push(s);
       return s;
     });
@@ -126,6 +129,16 @@ export class SubjectStore {
     });
     await deleteMaterialText(this.dir, subjectOwner(subjectId), materialId);
     return out;
+  }
+
+  /** Sửa kho môn bằng một hàm (lộ trình…); ghi tuần tự như mọi thay đổi khác. */
+  edit(subjectId: string, fn: (s: Subject) => void): Promise<Subject> {
+    return this.change((f) => {
+      const s = f.subjects.find((x) => x.id === subjectId);
+      if (!s) throw new SubjectNotFound();
+      fn(s);
+      return s;
+    });
   }
 
   setSources(subjectId: string, sources: Source[]): Promise<Subject> {

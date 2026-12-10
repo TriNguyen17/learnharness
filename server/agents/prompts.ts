@@ -13,6 +13,7 @@ const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
   carder: [],
   reviewer: [],
   researcher: [],
+  curriculum: ["plan"],
 };
 /** Vai không dạy trực tiếp: không cần luật dạy chung trong shared.md. */
 const NO_SHARED = new Set<RoleName>(["reader", "extractor", "carder", "reviewer", "researcher"]);

@@ -21,6 +21,8 @@ export type RoleContext = {
   source?: Session | null;
   /** Mệnh đề cũ trong đồ thị liên quan tới buổi này (cho vai extractor). */
   related?: Claim[];
+  /** Vị trí trong lộ trình dài hạn (cho planner). */
+  roadmap?: string | null;
   /** Nguồn đọc thêm đã kiểm link (buổi + môn). */
   sources?: Source[];
   /** Buổi luyện tập: mệnh đề đang luyện và tiền đề của chúng. */

@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
     carder: { engine: "claude", model: "sonnet", effort: "low" },
     reviewer: { engine: "claude", model: "sonnet", effort: "medium" },
     researcher: { engine: "claude", model: "opus", effort: "medium" },
+    curriculum: { engine: "claude", model: "opus", effort: "high" },
   },
   reviewLectures: true,
   enabledMethods: [...METHOD_IDS],

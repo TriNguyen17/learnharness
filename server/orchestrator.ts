@@ -25,6 +25,9 @@ import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
 import { reviewLecture } from "./reviewer";
 import { research } from "./researcher";
+import { buildRoadmap, roadmapSection } from "./curriculum";
+import { formatMaterials, formatProfile } from "./agents/context";
+import { selectExcerpts } from "./materials";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -96,13 +99,13 @@ export class Orchestrator {
     return (this.graphStore ??= new GraphStore(this.d.dir));
   }
 
-  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null }): Promise<Session> {
+  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null }): Promise<Session> {
     const goal = i.goal.trim();
     if (!goal) throw new InputError("Hãy nhập điều bạn muốn học.");
     const mats = i.materials ?? [];
     if (mats.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const now = this.now();
-    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe" });
+    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe", roadmapItemId: i.roadmapItemId ?? null });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: i.goalType }]);
     if (i.subjectId && !(await this.subjects.load()).subjects.some((x) => x.id === i.subjectId)) throw new SubjectNotFound();
     for (const m of mats) s = await this.attach(s, m);
@@ -221,6 +224,42 @@ export class Orchestrator {
     } finally {
       release();
     }
+  }
+
+  /** Lập hoặc sửa lộ trình dài hạn của một môn. */
+  async planRoadmap(subjectId: string, goal: string, feedback: string | null) {
+    if (!goal.trim()) throw new InputError("Hãy viết mục tiêu dài hạn cho môn này.");
+    const [settings, file, profile, all, g] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.d.loadProfile(), this.d.sessions.all(), this.graph.load()]);
+    const sub = file.subjects.find((x) => x.id === subjectId);
+    if (!sub) throw new SubjectNotFound();
+    const subjectOf = await this.subjects.resolver();
+    const peers = all.filter((x) => x.kind === "learn" && subjectOf(x) === subjectId);
+    const claims = relatedClaims(g, `${sub.name} ${goal}`, subjectId, 20);
+    const lib = sub.materials.length ? await loadMaterialTexts(this.d.dir, subjectOwner(sub.id), sub.materials) : [];
+    const context = [
+      formatProfile(profile, computeCalibration(all)),
+      formatSubjectMemory(sub, peers) ?? "",
+      claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => `- ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "",
+      formatMaterials(selectExcerpts(lib, `${sub.name} ${goal}`, 16_000)),
+    ].filter(Boolean);
+    const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor });
+    console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
+    return this.subjects.edit(subjectId, (s) => { s.roadmap = roadmap; });
+  }
+
+  /** Bắt đầu (hoặc mở lại) buổi học của một mục trong lộ trình dài hạn. */
+  async startRoadmapItem(subjectId: string, itemId: string): Promise<Session> {
+    const sub = (await this.subjects.load()).subjects.find((x) => x.id === subjectId);
+    if (!sub) throw new SubjectNotFound();
+    const item = sub.roadmap?.items.find((x) => x.id === itemId);
+    if (!item) throw new NotFoundError("Không tìm thấy buổi này trong lộ trình.");
+    if (item.sessionId) {
+      const existing = await this.d.sessions.load(item.sessionId);
+      if (existing && existing.phase !== "done") return existing;
+    }
+    const s = await this.createLearnSession({ goal: item.goal, context: `Buổi "${item.title}" trong lộ trình dài hạn: ${sub.roadmap!.goal}`, goalType: "deep", subjectId, roadmapItemId: item.id });
+    await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => y.id === itemId); if (it) it.sessionId = s.id; });
+    return s;
   }
 
   /** Tìm nguồn đáng đọc cho cả một môn. */
@@ -461,6 +500,14 @@ export class Orchestrator {
     return s;
   }
 
+  /** Vị trí của buổi trong lộ trình dài hạn của môn (nếu buổi được mở từ lộ trình). */
+  private async roadmapFor(s: Session, all: Session[]): Promise<string | null> {
+    if (!s.roadmapItemId) return null;
+    const [file, subjectOf] = await Promise.all([this.subjects.load(), this.subjects.resolver()]);
+    const rm = file.subjects.find((x) => x.id === subjectOf(s))?.roadmap;
+    return rm ? roadmapSection(rm, s.roadmapItemId, new Map(all.map((x) => [x.id, x.phase]))) : null;
+  }
+
   /** Nguồn đã kiểm của buổi và của môn (bỏ link chết), để AI trích dẫn. */
   private async sourcesFor(s: Session): Promise<Source[]> {
     const [file, subjectOf] = await Promise.all([this.subjects.load(), this.subjects.resolver()]);
@@ -526,6 +573,7 @@ export class Orchestrator {
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
         related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
         practice: roleName === "coach" ? await this.practiceFor(s) : undefined,
+        roadmap: roleName === "planner" ? await this.roadmapFor(s, all) : undefined,
         sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.sourcesFor(s) : undefined,
       };
       const ref = settings.roles[roleName];
@@ -613,7 +661,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, sources: [], phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

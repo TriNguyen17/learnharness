@@ -32,6 +32,16 @@ export function demoResponder(req: EngineRequest): unknown {
       if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
       return { action: { kind: "respond", verdict: req.prompt.includes("8") ? "solved" : "off_track", hint: "", feedback: req.prompt.includes("8") ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
     }
+    case "curriculum":
+      return {
+        message: "(Demo) Đi từ giới hạn tới đạo hàm rồi ứng dụng.",
+        items: [
+          { id: "r1", title: "Giới hạn", goal: "Hiểu giới hạn của hàm số và tính được giới hạn đơn giản", why: "Nền của đạo hàm", dependsOn: [] },
+          { id: "r2", title: "Đạo hàm", goal: "Hiểu đạo hàm là độ dốc tức thời và tính đạo hàm đa thức", why: "Lõi của môn", dependsOn: ["r1"] },
+          { id: "r3", title: "Quy tắc chuỗi", goal: "Tính đạo hàm hàm hợp bằng quy tắc chuỗi", why: "Dùng khắp nơi trong học máy", dependsOn: ["r2"] },
+          { id: "r4", title: "Ứng dụng đạo hàm", goal: "Dùng đạo hàm tìm cực trị và vẽ đồ thị", why: "Biến hiểu thành kỹ năng", dependsOn: ["r2"] },
+        ],
+      };
     case "reviewer":
       return { ok: true, issues: [], corrected: null };
     case "researcher":

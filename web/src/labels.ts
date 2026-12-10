@@ -36,6 +36,7 @@ export const ROLE: Record<string, { label: string; hint: string }> = {
   carder: { label: "Góp ý thẻ ôn", hint: "Nhận xét thẻ bạn tự viết khi được nhờ" },
   reviewer: { label: "Soát bài giảng", hint: "Nên khác model giảng dạy để bắt lỗi tốt hơn" },
   researcher: { label: "Tìm nguồn", hint: "Tìm trên web khi bạn bấm, rồi app kiểm link" },
+  curriculum: { label: "Lộ trình dài hạn", hint: "Chia mục tiêu lớn của môn thành chuỗi buổi học" },
 };
 
 export function relTime(iso: string, now = Date.now()): string {

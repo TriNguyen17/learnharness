@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -30,6 +30,7 @@ export const Settings = z.strictObject({
     carder: ModelRef.default({ engine: "claude", model: "sonnet", effort: "low" }),
     reviewer: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
     researcher: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
+    curriculum: ModelRef.default({ engine: "claude", model: "opus", effort: "high" }),
   }),
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
@@ -216,7 +217,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -302,6 +303,8 @@ export const Session = z.strictObject({
   practice: PracticeState.nullable().default(null),
   /** Nguồn đọc thêm đã tìm cho buổi này. */
   sources: z.array(Source).default([]),
+  /** Buổi này là một mục trong lộ trình dài hạn của môn. */
+  roadmapItemId: z.string().nullable().default(null),
   phase: Phase,
   learnerModel: z.string(),
   probeSummary: z.string().nullable(),

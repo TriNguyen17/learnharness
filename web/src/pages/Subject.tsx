@@ -8,6 +8,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Progress, SessionTable } from "../components/SessionTable";
 import { SubjectDialog } from "../components/SubjectDialog";
 import { SubjectLibrary } from "../components/SubjectLibrary";
+import { RoadmapCard } from "../components/RoadmapCard";
 import { SourceList } from "../components/Sources";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -83,7 +84,10 @@ export function SubjectPage({ id }: { id: string }) {
           </div>
         </Card>
         <div className="grid grid-cols-[minmax(0,8fr)_minmax(0,4fr)] items-start gap-5">
+          <div className="flex min-w-0 flex-col gap-5">
+          {subject && <RoadmapCard subject={subject} phaseOf={new Map(sessions.map((x) => [x.id, x.phase]))} />}
           <SessionTable sessions={mine} subjects={subjects} showSubject={false} title="Buổi học trong môn" empty="Môn này chưa có buổi học nào. Bấm 'Buổi học mới' để bắt đầu." />
+          </div>
           <div className="flex flex-col gap-5">
             {subject && <SubjectLibrary subject={subject} />}
             {subject && (

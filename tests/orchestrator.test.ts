@@ -18,7 +18,7 @@ type Out = unknown | ((req: EngineRequest) => unknown);
 
 async function setup(opts: { exporterFails?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
-  const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [] };
+  const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [], curriculum: [] };
   const engine = new FakeEngine((req) => {
     const q = queues[req.role];
     if (!q.length) throw new Error(`hết output cho ${req.role}/${req.expect}`);

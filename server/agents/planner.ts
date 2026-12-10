@@ -29,6 +29,7 @@ export const planner: Role<PlanTurn> = {
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.probeSummary ?? ""}`, 24_000)),
       formatSources(ctx.sources),
+      ctx.roadmap ?? "",
       revising ? `# Lộ trình trước\n${s.plan!.nodes.map((n) => `- ${n.id}: ${n.title} (cần: ${n.dependsOn.join(", ") || "không"})`).join("\n")}` : "",
       revising ? `# Góp ý của người học về lộ trình\n${feedback.text}` : "",
       "# Việc cần làm lượt này\nLập lộ trình (bigPicture, metalearning, nodes, message) theo hướng dẫn vai trò.",
