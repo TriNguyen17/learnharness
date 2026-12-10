@@ -1,10 +1,12 @@
-import { LayoutDashboard, Library, Plus, Search, Settings2, UserRound } from "lucide-react";
+import { LayoutDashboard, Library, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
 import { subjectStats } from "../../shared/subjects";
 import { api } from "./api";
 import { CommandPalette, openSearch } from "./components/CommandPalette";
+import { Logo } from "./components/Logo";
+import { Shutdown, requestShutdown } from "./components/Shutdown";
 import { SubjectDot } from "./components/SubjectDialog";
 import { useLibrary } from "./library";
 import { cn } from "./lib/cn";
@@ -33,17 +35,6 @@ function NavItem({ href, icon, label, active, count }: { href: string; icon: Rea
   );
 }
 
-export function Logo({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <path d="M6 24 L13 9 L20 17 L26 6" fill="none" className="stroke-star/50" strokeWidth="1.2" />
-      <circle cx="6" cy="24" r="2" className="fill-text" />
-      <circle cx="13" cy="9" r="2.2" className="fill-text" />
-      <circle cx="20" cy="17" r="1.8" className="fill-text" />
-      <circle cx="26" cy="6" r="3" className="fill-star" />
-    </svg>
-  );
-}
 
 function dot(s: SessionSummary) {
   if (s.phase === "done") return "bg-good";
@@ -146,12 +137,23 @@ function Sidebar({ route }: { route: Route }) {
           </div>
         )}
       </div>
-      <div className="border-t border-line px-5 py-3.5 text-xs">
-        <p className="flex items-center gap-2 text-muted">
-          <span className={cn("size-1.5 rounded-full", status === null ? "bg-faint" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
-          {status === null ? "Đang kiểm tra…" : ok ? "Claude Code sẵn sàng" : "Claude Code chưa sẵn sàng"}
-        </p>
-        <p className="tabular mt-1 text-[11px] text-faint">{ok && status?.claude.version ? `v${status.claude.version} · ` : ""}{location.host}</p>
+      <div className="flex items-center gap-2 border-t border-line py-3 pr-3 pl-5 text-xs">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 text-muted">
+            <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
+            <span className="truncate">{status === null ? "Đang kiểm tra…" : ok ? "Claude Code sẵn sàng" : "Claude Code chưa sẵn sàng"}</span>
+          </p>
+          <p className="tabular mt-1 truncate text-[11px] text-faint">{ok && status?.claude.version ? `v${status.claude.version} · ` : ""}{location.host}</p>
+        </div>
+        <button
+          type="button"
+          onClick={requestShutdown}
+          title="Tắt hẳn LearnHarness (không chạy nền)"
+          aria-label="Tắt hẳn LearnHarness"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line-strong text-muted transition-colors hover:border-bad/50 hover:bg-bad/10 hover:text-bad"
+        >
+          <Power className="size-4" />
+        </button>
       </div>
     </aside>
   );
@@ -171,6 +173,7 @@ export function App() {
         {route.name === "profile" && <Profile />}
       </main>
       <CommandPalette />
+      <Shutdown />
     </div>
   );
 }

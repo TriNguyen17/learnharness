@@ -6,6 +6,7 @@ import type { MethodCard } from "../../../server/methods/catalog";
 import type { Status } from "../../../server/status";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
+import { requestShutdown } from "../components/Shutdown";
 import { PageHeader } from "../components/PageHeader";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader, CardTitle } from "../components/ui/card";
@@ -62,7 +63,6 @@ export function Settings() {
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stopped, setStopped] = useState(false);
 
   useEffect(() => {
     Promise.all([api.settings(), api.methods()]).then(([a, b]) => { setS(a); setMethods(b); }).catch((e) => setError((e as Error).message));
@@ -110,11 +110,8 @@ export function Settings() {
               <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
                 <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
               </Row>
-              <Row title="Tắt ứng dụng" hint={stopped ? "Đã tắt. Đóng cửa sổ này; bấm shortcut LearnHarness để mở lại." : "Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh."}>
-                <Button variant="danger" disabled={stopped} onClick={async () => {
-                  if (!confirm("Tắt LearnHarness? Lượt AI đang chạy (nếu có) sẽ bị dừng.")) return;
-                  try { await api.shutdown(); setStopped(true); } catch (e) { setError((e as Error).message); }
-                }}><Power />Tắt LearnHarness</Button>
+              <Row title="Tắt ứng dụng" hint="Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh. Nút này tắt hẳn, kể cả phần chạy nền; nút nguồn ở góc dưới thanh bên cũng làm việc này.">
+                <Button variant="danger" onClick={requestShutdown}><Power />Tắt hẳn LearnHarness</Button>
               </Row>
             </div>
           </Card>
