@@ -50,7 +50,7 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
         return (
           <g key={n.id}>
             <title>{`${plainMath(n.title)}\n${plainMath(n.summary)}`}</title>
-            {st === "current" && <circle cx={p.x} cy={p.y} r={18} fill="url(#glow)"><animate attributeName="r" values="14;20;14" dur="3s" repeatCount="indefinite" /></circle>}
+            {st === "current" && <circle cx={p.x} cy={p.y} r={17} fill="url(#glow)" className="plan-glow" />}
             <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
             <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
               {(() => { const t = plainMath(n.title); return t.length > p.chars ? `${t.slice(0, p.chars - 1)}…` : t; })()}
@@ -141,7 +141,14 @@ export function PlanPanel({ s }: { s: Session }) {
                     <span className={cn("tabular mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-[10.5px]", st === "done" ? "bg-good/15 text-good" : st === "current" ? "bg-star text-void" : "border border-line-strong text-faint")}>
                       {st === "done" ? <Check className="size-3" /> : i + 1}
                     </span>
-                    <span className={cn(st === "todo" && "text-muted", st === "done" && "text-muted line-through decoration-faint")} title={plainMath(n.summary)}><InlineMarkdown>{n.title}</InlineMarkdown></span>
+                    {(() => {
+                      // Bước đã học hoặc đang học: bấm để cuộn tới bài giảng đầu tiên của bước đó.
+                      const lecture = st === "todo" ? undefined : s.events.find((e) => e.type === "explanation" && e.nodeId === id)?.id;
+                      const label = <span className={cn(st === "todo" && "text-muted", st === "done" && "text-muted line-through decoration-faint")} title={plainMath(n.summary)}><InlineMarkdown>{n.title}</InlineMarkdown></span>;
+                      return lecture
+                        ? <button type="button" className="cursor-pointer text-left hover:underline" onClick={() => document.getElementById(`ev-${lecture}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{label}</button>
+                        : label;
+                    })()}
                   </li>
                 );
               })}

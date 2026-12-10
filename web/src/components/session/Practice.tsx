@@ -27,7 +27,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     // Chỉ xóa ô khi đã gửi được: lỗi 409/mất mạng thì bài viết vẫn còn nguyên.
     if (await send({ type: "practice_attempt", text, wantHint })) setText("");
   };
-  // Thả ảnh bài làm viết tay: Claude chép thành chữ rồi chèn vào ô suy nghĩ.
+  // Thả ảnh bài làm viết tay: AI chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
     label: "Thả ảnh hoặc file bài làm để chép vào ô suy nghĩ",
     onFiles: async (files) => {

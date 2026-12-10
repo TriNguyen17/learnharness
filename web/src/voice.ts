@@ -1,10 +1,10 @@
 // Giọng nói: hiểu câu trả lời trắc nghiệm đọc bằng giọng và chuẩn bị chữ để đọc to.
 
-const WORDS: Record<string, number> = { "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6 };
+const WORDS: Record<string, number> = { "một": 1, "mốt": 1, "nhất": 1, "hai": 2, "nhì": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6 };
 const LETTERS = "abcdef";
 /** Cách nhận dạng giọng nói tiếng Việt thường viết tên chữ cái. */
-const LETTER_NAMES: Record<string, number> = { "a": 0, "bê": 1, "bờ": 1, "xê": 2, "cê": 2, "cờ": 2, "đê": 3, "dê": 3, "đờ": 3, "e": 4, "ê": 4, "ép": 5, "ép-phờ": 5 };
-const FILLER = ["tôi chọn", "em chọn", "mình chọn", "phương án", "đáp án", "lựa chọn", "chọn", "câu", "là", "số"];
+const LETTER_NAMES: Record<string, number> = { "a": 0, "bê": 1, "bờ": 1, "xê": 2, "cê": 2, "cờ": 2, "đê": 3, "dê": 3, "đờ": 3, "e": 4, "ê": 4, "ép": 5, "ép-phờ": 5, "đ": 3 };
+const FILLER = ["tôi chọn", "em chọn", "mình chọn", "phương án", "đáp án", "lựa chọn", "chọn", "câu", "là", "số", "thứ", "ạ", "nhé", "nha", "đi"];
 
 /** Số thứ tự (0-based) của lựa chọn nghe được, "dontKnow", hoặc null khi không rõ hay ngoài phạm vi. */
 export function parseChoice(heard: string, optionCount: number): number | "dontKnow" | null {
@@ -25,6 +25,8 @@ export function parseChoice(heard: string, optionCount: number): number | "dontK
 export function speakableText(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/gm, "")
     .replace(/\$\$[\s\S]*?\$\$/g, " công thức ")
     .replace(/\$[^$\n]+\$/g, "công thức")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

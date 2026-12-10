@@ -44,6 +44,8 @@ export function Shutdown() {
       <dialog
         ref={ref}
         onClose={() => setState((s) => (s === "off" ? s : "idle"))}
+        // Đang tắt thì Esc không đóng hộp (việc tắt vẫn đang chạy).
+        onCancel={(e) => { if (state === "busy") e.preventDefault(); }}
         className="m-auto w-[400px] rounded-xl border border-line-strong bg-surface p-0 text-text shadow-[0_30px_80px_-20px_#000] backdrop:bg-black/60 backdrop:backdrop-blur-[2px]"
       >
         <div className="flex flex-col gap-4 p-5">

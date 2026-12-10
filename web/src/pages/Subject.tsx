@@ -38,6 +38,7 @@ export function SubjectPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
   const loose = id === "none";
   const subject = subjects.find((s) => s.id === id) ?? null;
 
@@ -47,6 +48,8 @@ export function SubjectPage({ id }: { id: string }) {
   const subjectId = loose ? null : id;
   const st = subjectStats(subjectId, sessions, reviews);
   const mine = sessions.filter((s) => s.kind === "learn" && s.subjectId === subjectId);
+  // Bảng buổi học của môn hiện cả buổi luyện tập (số liệu tiến độ vẫn chỉ tính buổi học).
+  const listed = sessions.filter((s) => (s.kind === "learn" || s.kind === "practice") && s.subjectId === subjectId);
   const ids = new Set(mine.map((s) => s.id));
   const due = reviews.filter((r) => ids.has(r.sessionId)).slice(0, 6);
   const fields = [...new Set(subjects.map((s) => s.field).filter(Boolean))];
@@ -60,11 +63,15 @@ export function SubjectPage({ id }: { id: string }) {
         actions={!loose && subject && (
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={() => setEditing(true)}><Pencil />Sửa</Button>
-            <Button variant="ghost" className="hover:text-bad" onClick={async () => {
+            <Button variant="ghost" className="hover:text-bad" disabled={acting} onClick={async () => {
               if (!(await askConfirm(`Xóa môn "${subject.name}"? Các buổi học vẫn giữ nguyên, chỉ chuyển sang "Chưa xếp môn".`, { confirmLabel: "Xóa môn", danger: true }))) return;
-              try { await api.deleteSubject(subject.id); libraryChanged(); go("/subjects"); } catch (e) { setErr((e as Error).message); }
+              setActing(true);
+              try { await api.deleteSubject(subject.id); libraryChanged(); go("/subjects"); } catch (e) { setErr((e as Error).message); setActing(false); }
             }}><Trash2 />Xóa</Button>
-            <Button onClick={async () => { try { go(`/s/${(await api.practice({ subjectId: subject.id })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện chỗ yếu</Button>
+            <Button disabled={acting} onClick={async () => {
+              setActing(true);
+              try { go(`/s/${(await api.practice({ subjectId: subject.id })).id}`); } catch (e) { setErr((e as Error).message); setActing(false); }
+            }}><Dumbbell />Luyện chỗ yếu</Button>
             <Button variant="primary" onClick={() => { go(`/?m=${subject.id}`); setTimeout(() => document.getElementById("goal")?.focus(), 80); }}><Plus />Buổi học mới</Button>
           </div>
         )}
@@ -87,7 +94,7 @@ export function SubjectPage({ id }: { id: string }) {
         <div className="grid grid-cols-[minmax(0,8fr)_minmax(0,4fr)] items-start gap-5">
           <div className="flex min-w-0 flex-col gap-5">
           {subject && <RoadmapCard subject={subject} phaseOf={new Map(sessions.map((x) => [x.id, x.phase]))} />}
-          <SessionTable sessions={mine} subjects={subjects} showSubject={false} title="Buổi học trong môn" empty="Môn này chưa có buổi học nào. Bấm 'Buổi học mới' để bắt đầu." />
+          <SessionTable sessions={listed} subjects={subjects} showSubject={false} title="Buổi học trong môn" empty="Môn này chưa có buổi học nào. Bấm 'Buổi học mới' để bắt đầu." />
           </div>
           <div className="flex flex-col gap-5">
             {subject && <SubjectLibrary subject={subject} />}

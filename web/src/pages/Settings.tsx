@@ -15,6 +15,10 @@ import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
 
+// Kẹp số phút khi rời ô hoặc lúc lưu (kẹp ngay khi gõ thì không gõ được "15": gõ "1" đã bị đổi thành 5).
+const clampWork = (n: number) => Math.max(5, Math.min(120, Math.round(n) || 25));
+const clampBreak = (n: number) => Math.max(1, Math.min(60, Math.round(n) || 5));
+
 const ENGINE_LABEL: Record<EngineId, string> = { claude: "Claude (gói)", gemini: "Gemini (API key)" };
 const EFFORTS: { id: Effort; label: string }[] = [
   { id: "low", label: "low" }, { id: "medium", label: "medium" }, { id: "high", label: "high" },
@@ -97,9 +101,11 @@ export function Settings() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<Record<EngineId, string[]>>({ claude: [], gemini: [] });
+  // Đồng bộ Obsidian chạy theo vault đã lưu, không theo chữ đang gõ trong ô.
+  const [savedVault, setSavedVault] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([api.settings(), api.methods()]).then(([a, b]) => { setS(a); setMethods(b); }).catch((e) => setError((e as Error).message));
+    Promise.all([api.settings(), api.methods()]).then(([a, b]) => { setS(a); setSavedVault(a.vaultPath); setMethods(b); }).catch((e) => setError((e as Error).message));
     api.models().then(setModels).catch(() => {});
     api.status().then(setStatus).catch(() => {});
   }, []);
@@ -114,7 +120,9 @@ export function Settings() {
     setSaving(true);
     setError(null);
     try {
-      setS(await api.saveSettings({ ...s, vaultPath: s.vaultPath?.trim() || null }));
+      const next = await api.saveSettings({ ...s, vaultPath: s.vaultPath?.trim() || null, focus: { ...s.focus, workMinutes: clampWork(s.focus.workMinutes), breakMinutes: clampBreak(s.focus.breakMinutes) } });
+      setS(next);
+      setSavedVault(next.vaultPath);
       setSaved(true);
       setDirty(false);
     } catch (e) {
@@ -146,15 +154,15 @@ export function Settings() {
                 <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
               </Row>
               <Row title="Đồng bộ với Obsidian" hint={<>App đọc lại những gì bạn sửa trong note mệnh đề ở <code>LearnHarness/Kiến thức</code>: câu mệnh đề, link trong mục Tiền đề và Dẫn tới, và phần "Ghi chú của tôi" (AI đọc phần này khi đo hiểu biết, lập lộ trình và luyện tập). Xóa note thì app hỏi lại trước khi xóa mệnh đề.</>}>
-                <ObsidianSyncRow vaultSet={!!s.vaultPath?.trim()} />
+                <ObsidianSyncRow vaultSet={!!savedVault} />
               </Row>
               <Row title="Phiên tập trung" hint="Mời bạn đặt ý định đầu buổi, chạy đồng hồ Pomodoro và nhắc nghỉ để não nối ý (chế độ lan tỏa).">
                 <div className="flex items-center gap-3 text-[13px]">
                   <Switch checked={s.focus.enabled} onChange={() => update({ ...s, focus: { ...s.focus, enabled: !s.focus.enabled } })} label="Bật phiên tập trung" />
                   <span className="text-muted">Học</span>
-                  <Input type="number" min={5} max={120} aria-label="Số phút học" className="h-8 w-16" value={s.focus.workMinutes} onChange={(e) => update({ ...s, focus: { ...s.focus, workMinutes: Math.max(5, Math.min(120, Number(e.target.value) || 25)) } })} />
+                  <Input type="number" min={5} max={120} aria-label="Số phút học" className="h-8 w-16" value={s.focus.workMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, workMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, workMinutes: clampWork(s.focus.workMinutes) } })} />
                   <span className="text-muted">phút, nghỉ</span>
-                  <Input type="number" min={1} max={60} aria-label="Số phút nghỉ" className="h-8 w-16" value={s.focus.breakMinutes} onChange={(e) => update({ ...s, focus: { ...s.focus, breakMinutes: Math.max(1, Math.min(60, Number(e.target.value) || 5)) } })} />
+                  <Input type="number" min={1} max={60} aria-label="Số phút nghỉ" className="h-8 w-16" value={s.focus.breakMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, breakMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, breakMinutes: clampBreak(s.focus.breakMinutes) } })} />
                   <span className="text-muted">phút</span>
                 </div>
               </Row>
@@ -187,6 +195,7 @@ export function Settings() {
                       {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m || "mặc định"}</option>)}
                     </Select>
                     <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
+                      {s.roles[r].effort === null && <option value="">mặc định</option>}
                       {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                     </Select>
                   </div>

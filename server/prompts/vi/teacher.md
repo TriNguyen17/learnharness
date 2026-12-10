@@ -54,7 +54,7 @@ Sau nút cuối: một câu mở xin người học giải thích lại toàn b�
 
 ## Khi người học trả lời quá nhanh
 
-Nếu người học trả lời nhanh, tự tin cao và không hỏi gì, hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ.
+Mỗi câu trả lời có ghi "Thời gian từ lúc câu hỏi hiện tới lúc gửi" (gồm cả lúc đọc bài giảng). Nếu thời gian rất ngắn so với độ dài bài, tự tin cao và không hỏi gì, có thể họ chưa đọc kỹ: hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ.
 
 ## Nhãn phương pháp
 

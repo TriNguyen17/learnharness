@@ -25,19 +25,36 @@ export function DropOverlay() {
       e.preventDefault();
       depth.current = 0;
       setLabel(null);
-      const { files, skipped } = await collectFiles(e.dataTransfer!);
+      let got: Awaited<ReturnType<typeof collectFiles>>;
+      try {
+        got = await collectFiles(e.dataTransfer!);
+      } catch (err) {
+        setNote(`Không đọc được các file vừa thả: ${(err as Error).message}`);
+        return;
+      }
+      const { files, skipped } = got;
       if (skipped) setNote(`Bỏ qua ${skipped} file không đọc được hoặc vượt giới hạn.`);
       else setNote(null);
       if (!files.length) return;
       const t = currentTarget();
       if (t) t.onFiles(files);
-      else { go("/"); setTimeout(() => setPending(files), 50); }
+      // Đặt file chờ trước rồi mới chuyển trang: Trang chủ lấy file chờ ngay khi hiện, không phụ thuộc thời gian.
+      else { setPending(files); go("/"); }
     };
+    // Kéo ra khỏi cửa sổ thật nhanh, nhả chuột ngoài cửa sổ, hoặc bấm Esc: một số trình duyệt không bắn đủ dragleave.
+    const reset = () => { depth.current = 0; setLabel(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") reset(); };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
     window.addEventListener("dragleave", leave);
     window.addEventListener("drop", drop);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("blur", reset);
+    window.addEventListener("keydown", esc);
     return () => {
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("keydown", esc);
       window.removeEventListener("dragenter", enter);
       window.removeEventListener("dragover", over);
       window.removeEventListener("dragleave", leave);
@@ -57,7 +74,7 @@ export function DropOverlay() {
           <div className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-star/50 bg-star-dim/30">
             <FileUp className="size-10 text-star" />
             <p className="text-[17px] font-medium text-bright">{label}</p>
-            <p className="max-w-[70ch] text-center text-[13px] text-muted">Nhận cả thư mục. Đọc được văn bản, PDF, Word, PowerPoint, EPUB, trang web, code, notebook và ảnh; ảnh và PDF scan được Claude đọc.</p>
+            <p className="max-w-[70ch] text-center text-[13px] text-muted">Nhận cả thư mục. Đọc được văn bản, PDF, Word, PowerPoint, EPUB, trang web, code, notebook và ảnh; ảnh và PDF scan được AI đọc.</p>
           </div>
         </div>
       )}

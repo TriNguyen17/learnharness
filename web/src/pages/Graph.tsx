@@ -142,7 +142,13 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const [vaultName, setVaultName] = useState<string | null>(null);
   useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
   const [importing, setImporting] = useState<File[] | null>(null);
-  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", onFiles: (fs) => setImporting(fs.filter((f) => /\.(md|markdown|txt)$/i.test(f.name))) });
+  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", onFiles: (fs) => {
+    const notes = fs.filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+    // Không có file ghi chú nào: báo rõ thay vì mở danh sách note trong vault.
+    if (!notes.length) return setError("Chỉ nhập được ghi chú .md, .markdown hoặc .txt vào đồ thị.");
+    setError(null);
+    setImporting(notes);
+  } });
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -195,8 +201,15 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
 
   const pick = (id: string | null) => go(id ? `/graph?c=${id}` : "/graph");
   const onWheel = (e: RWheelEvent) => setView((v) => ({ ...v, k: Math.min(3, Math.max(0.3, v.k * (e.deltaY < 0 ? 1.12 : 0.89))) }));
-  const onDown = (e: RPointerEvent) => { drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; (e.target as Element).setPointerCapture?.(e.pointerId); };
-  const onMove = (e: RPointerEvent) => { const d = drag.current; if (d) setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y })); };
+  // moved: lần kéo vừa rồi có dời nền quá 4px không; có thì cú nhả chuột không tính là bấm vào nền (không đóng khung chi tiết).
+  const moved = useRef(false);
+  const onDown = (e: RPointerEvent) => { moved.current = false; drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; (e.target as Element).setPointerCapture?.(e.pointerId); };
+  const onMove = (e: RPointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 4) moved.current = true;
+    setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+  };
   const onUp = () => { drag.current = null; };
   const showLabels = view.k >= 1.25 || claims.length <= 30;
 
@@ -239,7 +252,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
             </div>
           ) : (
             <svg className="size-full cursor-grab touch-none select-none active:cursor-grabbing" onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}
-              onClick={(e) => { if (e.target === e.currentTarget) pick(null); }}>
+              onClick={(e) => { if (e.target === e.currentTarget && !moved.current) pick(null); }}>
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3a404c" /></marker>
                 <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#d2a85b" /></marker>

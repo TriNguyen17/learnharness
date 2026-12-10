@@ -78,7 +78,8 @@ function currentNodeLog(s: Session): string {
         const verdict = !a ? "chưa trả lời" : a.answer.dontKnow ? "không biết" : a.correct === true ? "đúng" : a.correct === false ? "sai" : "đã trả lời";
         lines.push(`## ${label} (trước, rút gọn)\n${e.question.prompt.slice(0, 200)} → ${verdict}`);
       } else {
-        lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
+        const secs = a ? (Date.parse(a.at) - Date.parse(e.at)) / 1000 : null;
+        lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct, Number.isFinite(secs) ? secs : null) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
       }
     } else if (e.type === "explanation") {
       lines.push(old ? `## Bài giảng trước (tóm tắt)\n${e.stepSummary}` : `## Bài giảng${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);

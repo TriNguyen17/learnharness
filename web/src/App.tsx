@@ -6,6 +6,7 @@ import { subjectStats } from "../../shared/subjects";
 import { api } from "./api";
 import { CommandPalette, openSearch } from "./components/CommandPalette";
 import { DropOverlay } from "./components/DropOverlay";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Logo } from "./components/Logo";
 import { Shutdown, requestShutdown } from "./components/Shutdown";
 import { SubjectDot } from "./components/SubjectDialog";
@@ -182,6 +183,7 @@ export function App() {
     <div className="flex min-h-screen">
       <Sidebar route={route} />
       <main className="bg-grid relative min-w-0 flex-1">
+        <ErrorBoundary resetKey={JSON.stringify(route)}>
         <Suspense fallback={<div className="flex h-screen items-center justify-center text-sm text-muted">Đang mở…</div>}>
         {route.name === "home" && <Home subjectId={route.subjectId} />}
         {route.name === "subjects" && <Subjects />}
@@ -193,6 +195,7 @@ export function App() {
         {route.name === "settings" && <Settings />}
         {route.name === "profile" && <Profile />}
         </Suspense>
+        </ErrorBoundary>
       </main>
       <CommandPalette />
       <DropOverlay />

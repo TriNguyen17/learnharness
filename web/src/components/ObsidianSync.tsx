@@ -48,19 +48,35 @@ export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
 /** Trang Đồ thị: mệnh đề có note bị xóa trong Obsidian; xóa hẳn khỏi đồ thị hoặc ghi lại note. */
 export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   const { st, busy, error, run } = useSyncStatus();
+  const [open, setOpen] = useState(false);
   const items = st?.pendingDeletes ?? [];
   if (!items.length) return null;
-  const act = (action: "delete" | "restore") => run(() => api.obsidianDeletions(items.map((x) => x.id), action), onChanged);
+  const act = (ids: string[], action: "delete" | "restore") => run(() => api.obsidianDeletions(ids, action), onChanged);
+  const all = items.map((x) => x.id);
   return (
-    <div role="status" className="mx-6 mb-3 flex items-start gap-4 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
-      <div className="min-w-0 flex-1">
-        <p className="font-medium text-bright">{items.length} mệnh đề đã bị xóa note trong Obsidian</p>
-        <p className="mt-0.5 truncate text-muted" title={items.map((x) => x.text).join("\n")}>{items.slice(0, 3).map((x) => x.text).join(" · ")}{items.length > 3 ? ` · và ${items.length - 3} mệnh đề khác` : ""}</p>
-        <p className="mt-0.5 text-faint">Xóa khỏi đồ thị thì mất cả liên kết tiền đề; thẻ ôn vẫn giữ nhưng không còn gắn với mệnh đề.</p>
-        <ErrorNote message={error} />
+    <div role="status" className="mx-6 mb-3 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-bright">{items.length} mệnh đề đã bị xóa note trong Obsidian</p>
+          {!open && <p className="mt-0.5 truncate text-muted">{items.slice(0, 3).map((x) => x.text).join(" · ")}{items.length > 3 ? ` · và ${items.length - 3} mệnh đề khác` : ""}</p>}
+          <p className="mt-0.5 text-faint">Xóa khỏi đồ thị thì mất cả liên kết tiền đề; thẻ ôn vẫn giữ nhưng không còn gắn với mệnh đề.</p>
+          <button type="button" className="mt-1 cursor-pointer text-xs text-star underline-offset-2 hover:underline" onClick={() => setOpen((o) => !o)}>{open ? "Thu gọn" : "Chọn từng mệnh đề"}</button>
+          <ErrorNote message={error} />
+        </div>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(all, "restore")}><Undo2 />Khôi phục tất cả</Button>
+        <Button size="sm" variant="danger" disabled={busy} onClick={() => act(all, "delete")}><Trash2 />Xóa tất cả</Button>
       </div>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("restore")}><Undo2 />Khôi phục note</Button>
-      <Button size="sm" variant="danger" disabled={busy} onClick={() => act("delete")}><Trash2 />Xóa khỏi đồ thị</Button>
+      {open && (
+        <ul className="mt-2 flex max-h-60 flex-col divide-y divide-line overflow-y-auto rounded-md border border-line bg-surface/60">
+          {items.map((x) => (
+            <li key={x.id} className="flex items-center gap-2 px-3 py-1.5">
+              <span className="min-w-0 flex-1 truncate text-text" title={x.text}>{x.text}</span>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => act([x.id], "restore")} aria-label={`Khôi phục note: ${x.text}`}><Undo2 /></Button>
+              <Button size="sm" variant="ghost" className="hover:text-bad" disabled={busy} onClick={() => act([x.id], "delete")} aria-label={`Xóa khỏi đồ thị: ${x.text}`}><Trash2 /></Button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

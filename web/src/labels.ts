@@ -50,8 +50,10 @@ export function relTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString("vi-VN");
 }
 
+/** Theo ngày lịch (giờ máy): hạn hôm qua 23:00 thì sáng nay là "quá hạn từ hôm qua", không phải "hôm nay". */
 export function dueLabel(iso: string, now = Date.now()): string {
-  const days = Math.round((Date.parse(iso) - now) / 86_400_000);
+  const day = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const days = Math.round((day(Date.parse(iso)) - day(now)) / 86_400_000);
   if (days < -1) return `quá hạn ${-days} ngày`;
   if (days === -1) return "quá hạn từ hôm qua";
   if (days === 0) return "hôm nay";

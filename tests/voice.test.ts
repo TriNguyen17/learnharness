@@ -29,3 +29,13 @@ test("speakableText drops code blocks and replaces math with 'công thức'", ()
   expect(t).toContain("Đạo hàm của công thức là 2x.");
   expect(t).toContain("Xem tài liệu nhé");
 });
+
+test("parseChoice understands ordinals and polite fillers; speakableText drops images and table rules", () => {
+  expect(parseChoice("phương án thứ nhất ạ", 4)).toBe(0);
+  expect(parseChoice("chọn đ nhé", 4)).toBe(3);
+  expect(parseChoice("câu thứ hai đi", 4)).toBe(1);
+  const t = speakableText("Xem hình ![đồ thị](data:image/png;base64,AAA)\n\n| a | b |\n|---|:---:|\n| 1 | 2 |");
+  expect(t).not.toContain("data:image");
+  expect(t).not.toContain("---");
+  expect(t).toContain("Xem hình");
+});

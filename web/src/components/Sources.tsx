@@ -20,9 +20,10 @@ export function SourceList({ sources, onSearch, compact }: { sources: Source[]; 
     <div className="flex flex-col gap-2.5">
       {sources.length > 0 && (
         <ul className="flex flex-col gap-1">
-          {sources.map((s) => (
-            <li key={s.url}>
-              <a href={s.url} target="_blank" rel="noreferrer" title={s.url} className={cn("group block rounded-md px-2 py-1.5 hover:bg-raised", s.link === "dead" && "opacity-50")}>
+          {sources.map((s, i) => (
+            <li key={`${s.url}-${i}`}>
+              {/* Link do AI tìm: chỉ mở http(s). */}
+              <a href={/^https?:\/\//i.test(s.url) ? s.url : undefined} target="_blank" rel="noopener noreferrer" title={compact ? `${s.why}\n${s.url}` : s.url} className={cn("group block rounded-md px-2 py-1.5 hover:bg-raised", s.link === "dead" && "opacity-50")}>
                 <span className="flex items-start gap-1.5 text-[13px] text-text group-hover:text-bright">
                   <span className="min-w-0 flex-1">{s.title}</span>
                   <ExternalLink className="mt-0.5 size-3 shrink-0 text-faint" />
@@ -38,7 +39,7 @@ export function SourceList({ sources, onSearch, compact }: { sources: Source[]; 
         </ul>
       )}
       <Button size="sm" variant={sources.length ? "ghost" : "secondary"} className="self-start" disabled={busy} onClick={run}
-        title="Claude tìm trên web (chủ đề học được gửi thành câu tìm kiếm), rồi app tự mở kiểm từng link.">
+        title="AI tìm trên web (chủ đề học được gửi thành câu tìm kiếm), rồi app tự mở kiểm từng link.">
         {busy ? <Loader2 className="animate-spin" /> : sources.length ? <Search /> : <BookMarked />}
         {busy ? "Đang tìm và kiểm link… (khoảng 1 phút)" : sources.length ? "Tìm lại" : "Tìm nguồn đáng đọc"}
       </Button>

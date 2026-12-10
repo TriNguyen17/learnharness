@@ -45,13 +45,15 @@ export function formatQuestion(q: Question): string {
   return lines.join("\n");
 }
 
-export function formatAnswer(q: Question, a: Answer, correct: boolean | null): string {
+/** seconds: thời gian từ lúc câu hỏi hiện tới lúc người học gửi (gồm cả lúc đọc bài giảng đi kèm), nếu biết. */
+export function formatAnswer(q: Question, a: Answer, correct: boolean | null, seconds: number | null = null): string {
   const lines = [formatQuestion(q)];
   const mark = correct === true ? " ✓" : correct === false ? " ✗" : "";
   if (a.dontKnow) lines.push(`Người học: Không biết${mark}`);
   else if (q.kind === "choice" && a.choiceIndex !== null) lines.push(`Người học chọn: ${LETTERS[a.choiceIndex] ?? "?"}. ${q.options?.[a.choiceIndex] ?? ""}${mark}`);
   if (a.text) lines.push(`Người học trả lời: ${a.text}`);
   if (a.confidence !== null) lines.push(`Độ tự tin: ${a.confidence}%`);
+  if (seconds !== null && seconds >= 0) lines.push(`Thời gian từ lúc câu hỏi hiện tới lúc gửi: ${seconds < 90 ? `${Math.round(seconds)} giây` : `${Math.round(seconds / 60)} phút`}`);
   if (a.thinking.trim()) lines.push(`Suy nghĩ: ${a.thinking.trim()}`);
   if (a.readingNotes?.trim()) lines.push(`Suy nghĩ khi đọc bài giảng: ${a.readingNotes.trim()}`);
   if (a.myQuestions.length) lines.push(`Câu hỏi của người học: ${a.myQuestions.join(" | ")}`);

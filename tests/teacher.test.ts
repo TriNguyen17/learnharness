@@ -183,3 +183,11 @@ test("teacher prompt with a 200000-char material stays under 34000 chars and con
   expect(p.length).toBeLessThan(34_000);
   expect(p).toContain("quy tắc chuỗi: đạo hàm hàm hợp");
 });
+
+test("the teacher sees how long the learner took to answer", () => {
+  const s = teachSession({ events: [
+    { id: "q", at: "2026-12-10T09:00:00.000Z", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "c1" }) },
+    { id: "ans", at: "2026-12-10T09:00:30.000Z", type: "answer", answer: answer({ questionId: "c1", choiceIndex: 1, confidence: 90 }), correct: true },
+  ] });
+  expect(teacher.prompt(ctx(s, "explain_or_advance"))).toContain("Thời gian từ lúc câu hỏi hiện tới lúc gửi: 30 giây");
+});

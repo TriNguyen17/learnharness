@@ -187,7 +187,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
           </article>
         );
       case "feedback":
-        return <p key={e.id} className="border-l-2 border-good/60 pl-4 font-serif text-[15px] leading-relaxed text-text/90">{e.text}</p>;
+        return <div key={e.id} className="border-l-2 border-good/60 pl-4 font-serif text-[15px] leading-relaxed text-text/90"><Markdown>{e.text}</Markdown></div>;
       case "plan":
         return <Divider key={e.id} icon={<Sparkles />} tone="star">Lộ trình {e.nodes.length} bước đã sẵn sàng: <InlineMarkdown>{e.message}</InlineMarkdown></Divider>;
       case "plan_feedback":
@@ -195,7 +195,18 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
       case "plan_accepted":
         return <Divider key={e.id} icon={<Flag />} tone="star">Bắt đầu học</Divider>;
       case "probe_done":
-        return <Divider key={e.id} icon={<Check />}>{e.summary ?? (e.stoppedByLearner ? "Bạn đã dừng phần đo hiểu biết" : "Đã đo xong hiểu biết")}</Divider>;
+        // Tóm tắt dò có thể dài (Biết chắc / Lung lay / Hiểu sai…): gấp lại dưới dòng ngăn cách, mở ra khi cần.
+        return (
+          <div key={e.id} className="flex flex-col gap-2">
+            <Divider icon={<Check />}>{e.stoppedByLearner ? "Bạn đã dừng phần đo hiểu biết" : "Đã đo xong hiểu biết"}</Divider>
+            {e.summary && (
+              <details className="mx-auto max-w-[70ch] text-[13.5px] text-muted">
+                <summary className="cursor-pointer text-center text-xs text-faint">Xem AI đánh giá bạn đang ở đâu</summary>
+                <Markdown className="mt-2">{e.summary}</Markdown>
+              </details>
+            )}
+          </div>
+        );
       case "node_done":
         return <Divider key={e.id} icon={<Star />} tone="good">Xong bước: {title(e.nodeId)}</Divider>;
       case "learner_questions":
@@ -206,7 +217,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
         return (
           <div key={e.id} className="rounded-xl border border-good/30 bg-[linear-gradient(160deg,#5bbf9a12,transparent_55%)] p-6">
             <p className="text-sm text-good">Tổng kết</p>
-            <p className="mt-2 font-serif text-[17px] leading-relaxed">{e.feedback}</p>
+            <div className="mt-2 font-serif text-[17px] leading-relaxed"><Markdown>{e.feedback}</Markdown></div>
             <div className="mt-4 grid grid-cols-2 gap-5 text-sm">
               {e.gaps.length > 0 && <div><p className="text-xs text-muted">Chỗ còn hổng</p><ul className="mt-1 list-disc pl-4">{e.gaps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}
               {e.nextSteps.length > 0 && <div><p className="text-xs text-muted">Bước tiếp</p><ul className="mt-1 list-disc pl-4">{e.nextSteps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}

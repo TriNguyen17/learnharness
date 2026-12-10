@@ -24,14 +24,15 @@ import { useSession } from "../useSession";
 /** Chọn hoặc đổi môn của buổi học ngay ở đầu trang. */
 function SubjectSelect({ s }: { s: Session }) {
   const { sessions, subjects, loaded } = useLibrary(s.id);
-  const [value, setValue] = useState<string | null>(null);
+  // undefined = chưa đổi (lấy theo thư viện); null = vừa chọn "Chưa xếp môn".
+  const [value, setValue] = useState<string | null | undefined>(undefined);
   const [creating, setCreating] = useState(false);
-  const current = value ?? sessions.find((x) => x.id === s.id)?.subjectId ?? null;
+  const current = value !== undefined ? value : sessions.find((x) => x.id === s.id)?.subjectId ?? null;
   const sub = subjects.find((x) => x.id === current);
   if (!loaded) return null;
   const set = async (id: string | null) => {
     setValue(id);
-    try { await api.setSessionSubject(s.id, id); libraryChanged(); } catch { setValue(null); }
+    try { await api.setSessionSubject(s.id, id); libraryChanged(); } catch { setValue(undefined); }
   };
   return (
     <>
@@ -130,7 +131,7 @@ function DonePanel({ s }: { s: Session }) {
         {s.graphedAt && <Button size="sm" onClick={() => go(`/cards?s=${s.id}`)}><Layers3 />Viết thẻ ôn</Button>}
         {s.graphedAt
           ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
-          : <Button size="sm" disabled={busy} onClick={async () => { try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } }}><Network />Ghi vào đồ thị</Button>}
+          : <Button size="sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><Network />Ghi vào đồ thị</Button>}
       </div>
       <ErrorNote message={error} />
     </div>
@@ -153,6 +154,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
   // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
   const anchored = useRef(false);
+  const seen = useRef<number | null>(null);
   useEffect(() => {
     if (!s) return;
     if (eventId && !anchored.current) {
@@ -160,7 +162,16 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
       setTimeout(() => document.getElementById(`ev-${eventId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
       return;
     }
-    if (!eventId) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (eventId) return;
+    // Có bài giảng / bài luyện / tổng kết mới: cuộn tới đầu của nó để đọc từ trên xuống, không đẩy nó trôi lên.
+    const prev = seen.current;
+    seen.current = s.events.length;
+    const fresh = prev !== null && s.events.length > prev ? s.events.slice(prev).find((e) => e.type === "explanation" || e.type === "exercise" || e.type === "finish") : undefined;
+    if (fresh) {
+      setTimeout(() => document.getElementById(`ev-${fresh.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+      return;
+    }
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [s?.events.length, s?.turn.status, eventId]);
   // Chữ bắt đầu hiện thì cuộn tới đầu bản nháp một lần; sau đó để người học tự đọc theo nhịp của mình.
   const drafting = !!draft;

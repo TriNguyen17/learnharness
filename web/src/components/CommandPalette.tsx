@@ -26,7 +26,8 @@ export function CommandPalette() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); setOpen((o) => !o); }
+      // Ctrl+F như người dùng đã chọn; Ctrl+K là phím quen thuộc của các app khác, dùng được cả hai.
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "k")) { e.preventDefault(); setOpen((o) => !o); }
     };
     const show = () => setOpen(true);
     window.addEventListener("keydown", key);
@@ -110,7 +111,7 @@ export function CommandPalette() {
           const head = i.group !== last ? i.group : null;
           last = i.group;
           return (
-            <li key={i.id} role="option" aria-selected={n === active}>
+            <li key={i.id} role="option" aria-selected={n === active} ref={n === active ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}>
               {head && <p className="px-3 pt-2.5 pb-1 text-xs text-faint">{head}</p>}
               <button type="button" onMouseMove={() => setActive(n)} onClick={() => pick(i)}
                 className={cn("flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-3 text-left text-[13.5px] [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-faint", n === active ? "bg-raised text-bright" : "text-text")}>
