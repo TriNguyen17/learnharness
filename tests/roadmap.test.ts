@@ -69,3 +69,21 @@ test("an invalid roadmap (cycle) is rejected and retried, never saved", async ()
   expect((await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "g" })).status).toBe(502);
   expect((await (await t.json("GET", "/api/subjects")).json()).subjects[0].roadmap).toBeNull();
 });
+
+test("revising a roadmap keeps a session started on an item while the AI was planning", async () => {
+  let started: (() => Promise<unknown>) | null = null;
+  const t = await setup(async () => {
+    if (started) await started();
+    return { message: "m", items };
+  });
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua Giải tích 1" });
+  let sessionId = "";
+  started = async () => {
+    started = null;
+    sessionId = (await (await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`)).json()).id;
+  };
+  const r = await (await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua Giải tích 1", feedback: "sửa" })).json();
+  expect(sessionId).not.toBe("");
+  expect(r.roadmap.items.find((x: { id: string }) => x.id === "r1").sessionId).toBe(sessionId);
+});

@@ -74,7 +74,7 @@ const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
   const store = new SessionStore(d.dir);
-  const subjects = new SubjectStore(d.dir);
+  const subjects = d.orch.subjects;
   const voice = new VoiceRelay();
   const graphStore = d.orch.graphs;
   const cards = d.cards ?? new CardStore(d.dir);
@@ -331,6 +331,7 @@ export function createApp(d: AppDeps): Hono {
     const form = await c.req.parseBody({ all: true });
     const files = asFiles(form.file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
+    await d.orch.assertCanAddMaterial(c.req.param("id"));
     const [m] = await readFiles(files);
     return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
   });
@@ -366,8 +367,13 @@ export function createApp(d: AppDeps): Hono {
         stream.onAbort(resolve);
         c.req.raw.signal.addEventListener("abort", () => resolve());
       });
-      for (const s of [first, ...queued].filter((x): x is Session => !!x).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
-        if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; await send(s); }
+      // Bản publish tới trong lúc đang gửi vẫn vào queued: gửi tiếp tới khi hết rồi mới chuyển sang gửi trực tiếp.
+      let batch: (Session | null)[] = [first, ...queued.splice(0)];
+      while (batch.length) {
+        for (const s of batch.filter((x): x is Session => !!x).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+          if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; await send(s); }
+        }
+        batch = queued.splice(0);
       }
       ready = true;
       await closed;

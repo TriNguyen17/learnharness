@@ -130,8 +130,10 @@ export class Orchestrator {
 
   // ---------- tạo buổi
 
-  private get subjects(): SubjectStore {
-    return new SubjectStore(this.d.dir);
+  private subjectStore?: SubjectStore;
+  /** Một SubjectStore dùng chung với app, để các lần ghi subjects.json nối đuôi nhau. */
+  get subjects(): SubjectStore {
+    return (this.subjectStore ??= new SubjectStore(this.d.dir));
   }
 
   private async sessionNotes(): Promise<Record<string, string>> {
@@ -247,11 +249,20 @@ export class Orchestrator {
     }
   }
 
-  private async addMaterialLocked(id: string, m: MaterialInput): Promise<Session> {
-    const s = await this.get(id);
+  private materialCheck(s: Session): void {
     if (s.turn.status === "running") throw new ConflictError();
     if (s.kind !== "learn" || s.phase === "done") throw new InputError("Buổi học này không nhận thêm tài liệu.");
     if (s.materials.length >= MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+  }
+
+  /** Kiểm tra trước khi đọc file (đọc ảnh/PDF scan tốn token), để không đọc rồi mới bị từ chối. */
+  async assertCanAddMaterial(id: string): Promise<void> {
+    this.materialCheck(await this.get(id));
+  }
+
+  private async addMaterialLocked(id: string, m: MaterialInput): Promise<Session> {
+    const s = await this.get(id);
+    this.materialCheck(s);
     const next = await this.attach(s, m);
     await this.save(next);
     return next;
@@ -282,11 +293,10 @@ export class Orchestrator {
   }
 
   /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng hoặc bài luyện trong buổi. */
+  /** Vẽ minh họa cho một bài giảng/bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
   async illustrate(id: string, eventId: string): Promise<Session> {
-    const release = this.lock(id);
-    try {
+    {
       const s = await this.get(id);
-      if (s.turn.status === "running") throw new ConflictError();
       const ev = s.events.find((e) => e.id === eventId);
       if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
       const settings = await this.d.loadSettings();
@@ -302,11 +312,16 @@ export class Orchestrator {
       const o = res.output;
       const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
       const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
-      const next = this.push(s, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...s.usage, usage] });
-      await this.save(next);
-      return next;
-    } finally {
-      release();
+      await this.idle(id);
+      const release = this.lock(id);
+      try {
+        const cur = await this.get(id);
+        const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
+        await this.save(next);
+        return next;
+      } finally {
+        release();
+      }
     }
   }
 
@@ -347,7 +362,11 @@ export class Orchestrator {
     ].filter(Boolean);
     const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor });
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
-    return this.subjects.edit(subjectId, (s) => { s.roadmap = roadmap; });
+    // Trong lúc AI lập lộ trình (khoảng một phút), người học có thể đã bắt đầu một buổi: lấy sessionId từ bản đang lưu.
+    return this.subjects.edit(subjectId, (s) => {
+      const started = new Map((s.roadmap?.items ?? []).map((x) => [x.id, x.sessionId]));
+      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: started.get(x.id) ?? x.sessionId })) };
+    });
   }
 
   /** Bắt đầu (hoặc mở lại) buổi học của một mục trong lộ trình dài hạn. */
@@ -488,6 +507,11 @@ export class Orchestrator {
       case "practice_solution": {
         if (s.kind !== "practice" || s.phase !== "practice" || !s.practice) throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
         if (!s.events.some((e) => e.type === "exercise")) throw new InputError("Chưa có bài để làm.");
+        // Bài đã giải xong hoặc đã xem lời giải thì không nhận thêm, kẻo một bài được tính điểm hai lần.
+        const lastEx = s.events.findLastIndex((e) => e.type === "exercise");
+        if (s.events.slice(lastEx).some((e) => e.type === "coach" && (e.verdict === "solved" || e.verdict === "gave_up"))) {
+          throw new InputError("Bài này đã xong. Chuyển sang bài tiếp theo hoặc kết thúc buổi luyện.");
+        }
         const sol = input.type === "practice_solution";
         const text = sol ? "" : input.text.trim();
         if (!sol && !text && !input.wantHint) throw new InputError("Hãy viết suy nghĩ của bạn trước khi gửi.");

@@ -71,3 +71,17 @@ test("an interactive demo is stored wrapped with the CSP; an SVG answer that is 
   const bad = await setup({ kind: "svg", title: "x", caption: "y", content: "<div>không phải svg</div>" });
   expect((await bad.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" })).status).toBe(502);
 });
+
+test("while an illustration is being drawn the learner can still act on the session, and the illustration is saved on top", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const t = await setup(gate.then(() => ({ kind: "svg", title: "T", caption: "c", content: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' })));
+  const drawing = t.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" });
+  await new Promise((r) => setTimeout(r, 20));
+  const r = await t.json("POST", "/api/sessions/s1/input", { type: "reflection", text: "ý mới" });
+  expect(r.status).toBe(202);
+  release();
+  expect((await drawing).status).toBe(201);
+  const s = (await t.sessions.load("s1"))!;
+  expect(s.events.map((e) => e.type)).toEqual(["explanation", "reflection", "illustration"]);
+});

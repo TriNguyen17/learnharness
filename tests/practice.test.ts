@@ -82,6 +82,9 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(t.engine.calls.at(-1)!.prompt).toContain("2x cos(x^2)");
   let g = await t.graph.load();
   expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 4 });
+  // Bài đã giải xong thì không nhận thêm lời giải hay câu trả lời, kẻo tính điểm hai lần.
+  await expect(t.orch.submit(s.id, { type: "practice_attempt", text: "lại lần nữa", wantHint: false })).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.submit(s.id, { type: "practice_solution" })).rejects.toBeInstanceOf(InputError);
 
   t.queue.push(exercise("find_bug"), respond("gave_up", "", "Lời giải đầy đủ"));
   await t.orch.submit(s.id, { type: "practice_next" });

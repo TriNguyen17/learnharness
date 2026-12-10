@@ -12,7 +12,7 @@ import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
 import type { Session } from "../shared/schemas";
-import { choiceQ } from "./helpers";
+import { choiceQ, makeSession } from "./helpers";
 
 async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })) {
   const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
@@ -26,7 +26,7 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "2.1.337", error: null } }) });
   const json = (method: string, path: string, body?: unknown) =>
     app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { dir, app, orch, json, sessions, hub };
+  return { dir, app, orch, json, sessions, hub, engine };
 }
 const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
 
@@ -253,6 +253,17 @@ test("an image dropped into a session is transcribed by the reader role and its 
   const after = await r.json();
   expect(after.materials.at(-1)).toMatchObject({ name: "de.png", kind: "image" });
   expect(after.usage.some((u: { role: string }) => u.role === "reader")).toBe(true);
+});
+
+test("an image dropped on a finished session is refused before the reader spends tokens on it", async () => {
+  const t = await setup((req) => (req.role === "reader" ? { text: "x" } : { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
+  const s = makeSession({ id: "finished1", phase: "done" });
+  await t.sessions.save(s);
+  const f = new FormData();
+  f.append("file", new File([new Uint8Array([137, 80, 78, 71])], "de.png", { type: "image/png" }));
+  const r = await t.app.request(`/api/sessions/${s.id}/materials`, { method: "POST", body: f });
+  expect(r.status).toBe(400);
+  expect(t.engine.calls.some((c) => c.role === "reader")).toBe(false);
 });
 
 test("subject library: add and remove files; a new session in that subject sees library excerpts in its first prompt", async () => {
