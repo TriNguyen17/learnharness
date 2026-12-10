@@ -146,3 +146,33 @@ test("files without lh_managed are never touched; a missing folder is not read a
   expect(st.pendingDeletes).toEqual([]);
   expect(st.errors.length).toBe(1);
 });
+
+test("an edge the app adds after a note was written survives the learner editing that note", async () => {
+  const t = await setup();
+  // Người học chỉ viết ghi chú ở note của B; trước lần quét, buổi học mới thêm cạnh C → B.
+  await edit(await t.pathOf(B.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nghi chú mới\n"));
+  await t.graph.change((g) => ({ graph: { ...g, edges: [...g.edges, { from: C.id, to: B.id }] }, out: null }));
+  await t.sync.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  const g = await t.graph.load();
+  expect(g.edges).toContainEqual({ from: C.id, to: B.id });
+  expect(g.edges).toContainEqual({ from: A.id, to: B.id });
+  expect(g.claims.find((c) => c.id === B.id)!.userNote).toBe("ghi chú mới");
+});
+
+test("switching to another vault does not report the old vault's notes as deleted", async () => {
+  const t = await setup();
+  const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => other, sessions: async () => t.sessions });
+  await sync2.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  const st = await sync2.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect((await readdir(join(other, "LearnHarness", "Kiến thức"))).length).toBe(1);
+});
+
+test("if none of the notes the app wrote can be found, nothing is marked for deletion", async () => {
+  const t = await setup();
+  for (const f of await readdir(t.kdir)) await rm(join(t.kdir, f));
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect(st.errors.join(" ")).toContain("bỏ qua việc phát hiện note bị xóa");
+});
