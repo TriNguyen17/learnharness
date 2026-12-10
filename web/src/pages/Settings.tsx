@@ -1,10 +1,10 @@
 import { Bot, CheckCircle2, Cpu, Library, Loader2, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import type { Effort, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
+import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Status } from "../../../server/status";
-import { api } from "../api";
+import { api, type KeySummary } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { ObsidianSyncRow } from "../components/ObsidianSync";
 import { requestShutdown } from "../components/Shutdown";
@@ -15,7 +15,7 @@ import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
 
-const MODELS = ["opus", "sonnet", "haiku", "fable"];
+const ENGINE_LABEL: Record<EngineId, string> = { claude: "Claude (gói)", gemini: "Gemini (API key)" };
 const EFFORTS: { id: Effort; label: string }[] = [
   { id: "low", label: "low" }, { id: "medium", label: "medium" }, { id: "high", label: "high" },
   { id: "xhigh", label: "xhigh" }, { id: "max", label: "max (chậm, tốn hạn mức)" },
@@ -34,6 +34,38 @@ function StatusCard({ status }: { status: Status | null }) {
         <p>{c.error}</p>
         <code className="mt-1.5 inline-block rounded bg-raised px-2 py-1 text-text">claude</code> <span className="text-muted">rồi gõ</span> <code className="rounded bg-raised px-2 py-1 text-text">/login</code>
       </div>
+    </div>
+  );
+}
+
+/** Ô nhập API key: không bao giờ hiện lại key đã lưu, chỉ 4 ký tự cuối. */
+function KeyField() {
+  const [sum, setSum] = useState<KeySummary | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.keys().then(setSum).catch((e) => setError((e as Error).message)); }, []);
+  const save = async (key: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setSum(await api.saveKey("gemini", key));
+      setText("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cur = sum?.gemini;
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      <div className="flex items-center gap-2">
+        <Input type="password" autoComplete="off" aria-label="API key Gemini" className="tabular text-[12.5px]" value={text} onChange={(e) => setText(e.target.value)} placeholder={cur?.set ? `Đã lưu key ••••${cur.last4}. Dán key mới để thay.` : "Dán API key Gemini"} />
+        <Button size="sm" className="shrink-0" disabled={busy || !text.trim()} onClick={() => save(text)}>Lưu key</Button>
+        {cur?.set && <Button size="sm" variant="ghost" className="shrink-0" disabled={busy} onClick={() => save(null)}>Xóa</Button>}
+      </div>
+      <ErrorNote message={error} />
     </div>
   );
 }
@@ -64,9 +96,11 @@ export function Settings() {
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [models, setModels] = useState<Record<EngineId, string[]>>({ claude: [], gemini: [] });
 
   useEffect(() => {
     Promise.all([api.settings(), api.methods()]).then(([a, b]) => { setS(a); setMethods(b); }).catch((e) => setError((e as Error).message));
+    api.models().then(setModels).catch(() => {});
     api.status().then(setStatus).catch(() => {});
   }, []);
 
@@ -133,14 +167,24 @@ export function Settings() {
           <Card id="models" className="scroll-mt-8">
             <CardHeader icon={<Bot />} meta="Mức suy nghĩ cao hơn thì chậm hơn và tốn hạn mức hơn"><CardTitle>Model AI cho từng vai</CardTitle></CardHeader>
             <div className="divide-y divide-line">
+              <Row title="API key Gemini" hint={<>Để dùng Gemini cho vai nào đó khi gói Claude hết hạn mức. Lấy key miễn phí ở Google AI Studio. Key chỉ lưu trên máy này (quyền chỉ bạn đọc). Vai tìm nguồn trên web vẫn cần Claude.</>}>
+                <KeyField />
+              </Row>
               <Row title="Soát bài giảng" hint="Một model khác đọc lại từng bài giảng trước khi bạn thấy, sửa lỗi sai kiến thức. Tốn thêm một lượt AI mỗi bài.">
                 <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
               </Row>
               {ROLES.map((r) => (
                 <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-3">
+                    <Select aria-label={`Engine cho ${ROLE[r].label}`} value={s.roles[r].engine} onChange={(e) => {
+                      const engine = e.target.value as EngineId;
+                      // Đổi engine thì chọn model đầu danh sách của engine đó (null = mặc định của engine).
+                      update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], engine, model: models[engine][0] ?? null } } });
+                    }}>
+                      {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x}>{ENGINE_LABEL[x]}</option>)}
+                    </Select>
                     <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
-                      {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m || "mặc định"}</option>)}
                     </Select>
                     <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
                       {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}

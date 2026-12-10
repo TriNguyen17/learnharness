@@ -57,16 +57,17 @@ npm run smoke               # gọi thử Claude một lần
 
 - **Model cho từng vai:** mặc định phỏng vấn `sonnet/medium`, đo hiểu biết `opus/high`, lập lộ trình `opus/xhigh`, giảng dạy `opus/high`. Muốn tiết kiệm hạn mức thì chuyển sang `sonnet`. `max` chậm và tốn hạn mức, ít khi cần.
 - **Phương pháp học:** bật/tắt 14 phương pháp; AI chỉ dùng những cái đang bật.
-- **Vault Obsidian:** đường dẫn kiểu `/mnt/c/Users/<tên>/Documents/<Vault>`. Note nằm trong thư mục `LearnHarness/` của vault.
+- **Engine cho từng vai:** Claude (gói thuê bao, mặc định) hoặc Gemini (API key Google, lấy miễn phí ở Google AI Studio). Dán key ở mục "API key Gemini" rồi chọn Gemini cho vai muốn chuyển, ví dụ khi gói Claude hết hạn mức. Vai tìm nguồn trên web vẫn cần Claude, và Gemini chưa đọc được PDF scan.
+- **Vault Obsidian:** đường dẫn kiểu `/mnt/c/Users/<tên>/Documents/<Vault>`. Note nằm trong thư mục `LearnHarness/` của vault. App đọc lại những gì bạn sửa trong note mệnh đề (câu, link tiền đề, "Ghi chú của tôi") và hỏi lại trước khi xóa mệnh đề có note bị xóa.
 
 ## Dữ liệu nằm ở đâu
 
-- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `materials/` (chữ trích từ tài liệu), `server.log`.
+- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `graph.json`, `cards.json`, `obsidian-sync.json`, `materials/` (chữ trích từ tài liệu), `server.log`, và `keys.json` (API key, quyền chỉ bạn đọc).
 - Launcher và hồ sơ trình duyệt riêng của app: `%LOCALAPPDATA%\LearnHarness` trên Windows.
 
 ## Lưu ý riêng tư và sử dụng
 
-- Mỗi lượt, app gửi tới Claude: mục tiêu, các câu hỏi và câu trả lời trong buổi, hồ sơ người học, và đoạn trích tài liệu bạn tải lên. Đừng tải lên tài liệu bạn không muốn gửi đi.
+- Mỗi lượt, app gửi tới Claude (hoặc Google, với các vai bạn chọn Gemini): mục tiêu, các câu hỏi và câu trả lời trong buổi, hồ sơ người học, và đoạn trích tài liệu bạn tải lên. Đừng tải lên tài liệu bạn không muốn gửi đi.
 - Giọng nói dùng tính năng nhận dạng của trình duyệt: âm thanh được gửi tới máy chủ nhận dạng của Google/Microsoft, không qua LearnHarness.
 - Server chỉ nghe ở `127.0.0.1` và từ chối request đến từ trang web khác.
 - App dùng gói thuê bao Claude cá nhân của bạn qua Claude Code. Chỉ dùng cho riêng bạn: không host, không chia sẻ cho người khác dùng chung.

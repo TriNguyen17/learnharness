@@ -1,0 +1,108 @@
+// Engine dùng API key qua thư viện pi-ai (MIT). Hiện mở cho Google Gemini; thêm hãng khác là thêm một mục vào PI_ENGINES.
+import { getModels, streamSimple, type Context, type ImageContent, type Model, type TextContent, type ThinkingLevel } from "@mariozechner/pi-ai";
+import type { Effort } from "../../shared/schemas";
+import { EngineError, safeDraft, type Engine, type EngineRequest, type EngineResult } from "./types";
+
+/** Engine của app → hãng trong pi-ai, model mặc định, và tên hiển thị. */
+export const PI_ENGINES = {
+  gemini: { provider: "google", defaultModel: "gemini-2.5-flash", label: "Google Gemini" },
+} as const;
+export type PiEngineId = keyof typeof PI_ENGINES;
+
+/** Tool duy nhất model được gọi: tham số của nó chính là JSON trả lời theo schema của vai. */
+const TOOL = "tra_loi";
+const TOOL_RULE = `\n\n# Cách gửi câu trả lời\nGửi toàn bộ câu trả lời bằng đúng một lần gọi tool \`${TOOL}\`, tham số là JSON đúng schema. Không viết gì ngoài lần gọi tool đó.`;
+
+const REASONING: Record<Effort, ThinkingLevel> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "xhigh" };
+
+/** Model có suy luận và đọc được ảnh của một hãng, để chọn trong Cài đặt; bỏ bản preview có ngày, bản live và Gemma. */
+export function piModels(engine: PiEngineId): string[] {
+  return getModels(PI_ENGINES[engine].provider)
+    .filter((m) => m.reasoning && m.input.includes("image") && /^gemini-/.test(m.id) && !/preview-\d|live|customtools/.test(m.id))
+    .map((m) => m.id);
+}
+
+function errorOf(message: string | undefined, label: string): EngineError {
+  const m = message ?? "không rõ lỗi";
+  if (/\b(401|403)\b|api key|API_KEY_INVALID|permission/i.test(m)) return new EngineError(`${label}: API key không hợp lệ hoặc không có quyền. Kiểm tra lại key trong Cài đặt.`, false);
+  if (/\b429\b|quota|RESOURCE_EXHAUSTED|rate limit/i.test(m)) return new EngineError(`${label}: đã chạm hạn mức của key. Đợi một lúc hoặc chọn Claude cho vai này.`, false);
+  return new EngineError(`${label} báo lỗi: ${m.slice(0, 200)}`, true);
+}
+
+/** Model đôi khi trả JSON dạng chữ thay vì gọi tool: lấy khối {...} đầu tiên nếu đọc được. */
+function jsonFromText(text: string): unknown {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+export class PiAiEngine implements Engine {
+  readonly id: PiEngineId;
+  private readonly apiKey: () => Promise<string | null>;
+  private readonly resolveModel: (id: string) => Model<any> | undefined;
+  private readonly stream: typeof streamSimple;
+
+  constructor(opts: {
+    engine: PiEngineId;
+    apiKey: () => Promise<string | null>;
+    /** Test truyền model của provider giả. */
+    resolveModel?: (id: string) => Model<any> | undefined;
+    stream?: typeof streamSimple;
+  }) {
+    this.id = opts.engine;
+    this.apiKey = opts.apiKey;
+    this.resolveModel = opts.resolveModel ?? ((id) => getModels(PI_ENGINES[opts.engine].provider).find((m) => m.id === id));
+    this.stream = opts.stream ?? streamSimple;
+  }
+
+  async run(req: EngineRequest): Promise<EngineResult> {
+    const { label, defaultModel } = PI_ENGINES[this.id];
+    if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+    if (req.tools?.length) throw new EngineError(`Vai này cần tìm trên web, hiện chỉ Claude làm được. Chọn Claude cho vai này trong Cài đặt.`, false);
+    if (req.attachments?.some((a) => !a.mediaType.startsWith("image/"))) {
+      throw new EngineError(`${label} trong app chưa đọc được PDF scan. Chọn Claude cho vai đọc tài liệu trong Cài đặt.`, false);
+    }
+    const apiKey = await this.apiKey();
+    if (!apiKey) throw new EngineError(`Chưa có API key ${label}. Nhập key trong Cài đặt.`, false);
+    const modelId = req.model ?? defaultModel;
+    const model = this.resolveModel(modelId);
+    if (!model) throw new EngineError(`${label}: không có model "${modelId}". Chọn model khác trong Cài đặt.`, false);
+
+    const content: (TextContent | ImageContent)[] = [
+      ...(req.attachments ?? []).map((a) => ({ type: "image" as const, data: a.data, mimeType: a.mediaType })),
+      { type: "text", text: req.prompt },
+    ];
+    const context: Context = {
+      systemPrompt: req.system + TOOL_RULE,
+      messages: [{ role: "user", content, timestamp: Date.now() }],
+      // Schema của vai là JSON Schema thường; pi-ai gửi nguyên cho Gemini (parametersJsonSchema).
+      tools: [{ name: TOOL, description: "Gửi câu trả lời cho lượt này.", parameters: req.schema as never }],
+    };
+    const started = Date.now();
+    const s = this.stream(model, context, { apiKey, signal: req.signal, ...(req.effort ? { reasoning: REASONING[req.effort] } : {}) });
+    for await (const ev of s) {
+      if (req.onDraft && ev.type === "toolcall_delta") {
+        const block = ev.partial.content[ev.contentIndex];
+        // Tham số đang viết dở đã được pi-ai đọc thành object; chuyển lại JSON để dùng chung cách đọc bản nháp với Claude.
+        if (block?.type === "toolCall" && block.name === TOOL) safeDraft(req.onDraft, JSON.stringify(block.arguments ?? {}));
+      }
+    }
+    const m = await s.result();
+    if (m.stopReason === "aborted" || req.signal.aborted) throw new EngineError("Đã dừng.", true);
+    if (m.stopReason === "error") throw errorOf(m.errorMessage, label);
+    const call = m.content.find((b) => b.type === "toolCall" && b.name === TOOL);
+    const text = m.content.filter((b): b is TextContent => b.type === "text").map((b) => b.text).join("\n");
+    return {
+      // Không có lần gọi tool nào đọc được thì để runStructured báo sai định dạng và thử lại.
+      output: call && call.type === "toolCall" ? call.arguments : jsonFromText(text),
+      usage: { input: m.usage.input, output: m.usage.output, cacheRead: m.usage.cacheRead, cacheWrite: m.usage.cacheWrite },
+      durationMs: Date.now() - started,
+      model: modelId,
+    };
+  }
+}

@@ -1,7 +1,8 @@
 // Mọi kiểu dữ liệu dùng chung giữa server và web. Object do model trả về dùng z.strictObject.
 import { z } from "zod";
 
-export const EngineId = z.enum(["claude"]);
+// claude: gói thuê bao qua Claude Code. gemini: API key Google qua pi-ai (server/engines/pi.ts).
+export const EngineId = z.enum(["claude", "gemini"]);
 export type EngineId = z.infer<typeof EngineId>;
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;

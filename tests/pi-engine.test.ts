@@ -1,0 +1,93 @@
+import { mkdtemp, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxText, fauxToolCall, registerFauxProvider, type Context } from "@mariozechner/pi-ai";
+import { afterEach, expect, test } from "vitest";
+import { PiAiEngine } from "../server/engines/pi";
+import { createEngineResolver } from "../server/engines/registry";
+import { EngineError, type EngineRequest } from "../server/engines/types";
+import { KeyStore } from "../server/store/keys";
+import { draftText } from "../shared/draft";
+
+const req = (over: Partial<EngineRequest> = {}): EngineRequest => ({
+  role: "teacher", expect: "explain", system: "Bạn là gia sư.", prompt: "Giảng đi", schema: { type: "object", properties: { markdown: { type: "string" } } },
+  model: "faux-1", effort: "high", signal: new AbortController().signal,
+  meta: { sessionId: "s1", goalType: "deep", currentNodeId: "n1", nextNodeId: null }, ...over,
+});
+
+let reg: ReturnType<typeof registerFauxProvider> | null = null;
+afterEach(() => { reg?.unregister(); reg = null; });
+
+/** Engine Gemini nhưng model là của provider giả; ghi lại context model nhận được. */
+function engine(responses: Parameters<NonNullable<typeof reg>["setResponses"]>[0], key: string | null = "k-123") {
+  reg = registerFauxProvider({ models: [{ id: "faux-1", reasoning: true, input: ["text", "image"] }], tokensPerSecond: 100_000 });
+  const seen: { context: Context | null } = { context: null };
+  reg.setResponses(responses.map((r) => (ctx: Context) => { seen.context = ctx; return typeof r === "function" ? (r as never as (c: Context) => never)(ctx) : r; }) as never);
+  const e = new PiAiEngine({ engine: "gemini", apiKey: async () => key, resolveModel: (id) => reg!.getModel(id) });
+  return { e, seen };
+}
+
+test("PiAiEngine returns the answer tool's arguments, maps usage, streams drafts readable by draftText, and tells the model to use the tool", async () => {
+  const { e, seen } = engine([fauxAssistantMessage(fauxToolCall("tra_loi", { markdown: "## Đạo hàm là giới hạn của tỉ số gia số" }), { stopReason: "toolUse" })]);
+  const drafts: string[] = [];
+  const r = await e.run(req({ onDraft: (j) => drafts.push(j) }));
+  expect(r.output).toEqual({ markdown: "## Đạo hàm là giới hạn của tỉ số gia số" });
+  expect(r.model).toBe("faux-1");
+  expect(r.usage).toMatchObject({ input: expect.any(Number), output: expect.any(Number) });
+  expect(drafts.length).toBeGreaterThan(0);
+  expect(draftText(drafts.at(-1)!)).toBe("## Đạo hàm là giới hạn của tỉ số gia số");
+  expect(seen.context!.systemPrompt).toContain("tra_loi");
+  expect(seen.context!.tools!.map((t) => t.name)).toEqual(["tra_loi"]);
+});
+
+test("PiAiEngine reads JSON written as text when the model skips the tool, and leaves output undefined when there is none", async () => {
+  let { e } = engine([fauxAssistantMessage(fauxText('Đây: {"markdown": "chữ"}'))]);
+  expect((await e.run(req())).output).toEqual({ markdown: "chữ" });
+  reg!.unregister();
+  ({ e } = engine([fauxAssistantMessage(fauxText("không có JSON"))]));
+  expect((await e.run(req())).output).toBeUndefined();
+});
+
+test("PiAiEngine sends images before the text and refuses what it cannot do, with Vietnamese messages", async () => {
+  const { e, seen } = engine([fauxAssistantMessage(fauxToolCall("tra_loi", { markdown: "x" }), { stopReason: "toolUse" })]);
+  await e.run(req({ attachments: [{ mediaType: "image/png", data: "AAAA" }] }));
+  const content = seen.context!.messages[0].content as { type: string }[];
+  expect(content.map((c) => c.type)).toEqual(["image", "text"]);
+
+  const err = (p: Promise<unknown>) => p.then(() => null, (x) => x as EngineError);
+  expect((await err(e.run(req({ tools: ["WebSearch"] }))))!.message).toContain("chỉ Claude");
+  expect((await err(e.run(req({ attachments: [{ mediaType: "application/pdf", data: "AAAA" }] }))))!.message).toContain("PDF");
+  expect((await err(e.run(req({ model: "khong-co" }))))!.message).toContain('không có model "khong-co"');
+  reg!.unregister();
+  const noKey = engine([], null).e;
+  const e2 = await err(noKey.run(req()));
+  expect(e2).toBeInstanceOf(EngineError);
+  expect(e2!.message).toContain("Chưa có API key");
+  expect(e2!.retryable).toBe(false);
+});
+
+test("PiAiEngine maps provider errors: quota is not retryable, other errors are", async () => {
+  let { e } = engine([fauxAssistantMessage([], { stopReason: "error", errorMessage: "429 RESOURCE_EXHAUSTED quota" })]);
+  let x = (await e.run(req()).catch((y) => y)) as EngineError;
+  expect(x.message).toContain("hạn mức");
+  expect(x.retryable).toBe(false);
+  reg!.unregister();
+  ({ e } = engine([fauxAssistantMessage([], { stopReason: "error", errorMessage: "socket hang up" })]));
+  x = (await e.run(req()).catch((y) => y)) as EngineError;
+  expect(x.retryable).toBe(true);
+});
+
+test("registry picks Gemini for roles set to gemini, reading the key from the key store; KeyStore keeps keys private", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-keys-"));
+  const keys = new KeyStore(dir);
+  expect(await keys.summary()).toEqual({ gemini: { set: false, last4: null } });
+  await keys.set("gemini", "  AIza-secret-9876  ");
+  expect(await keys.get("gemini")).toBe("AIza-secret-9876");
+  expect(await keys.summary()).toEqual({ gemini: { set: true, last4: "9876" } });
+  expect((await stat(join(dir, "keys.json"))).mode & 0o777).toBe(0o600);
+  const resolve = createEngineResolver({}, keys);
+  expect(resolve({ engine: "gemini", model: "gemini-2.5-flash", effort: "medium" })).toBeInstanceOf(PiAiEngine);
+  expect(resolve({ engine: "claude", model: "sonnet", effort: "medium" }).id).toBe("claude");
+  await keys.set("gemini", null);
+  expect(await keys.get("gemini")).toBeNull();
+});

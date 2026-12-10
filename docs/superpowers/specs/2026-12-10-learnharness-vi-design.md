@@ -504,7 +504,7 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - App tự tính số liệu hành vi.
   - AI đề xuất chỉnh cách dạy và một thử nghiệm 2–6 buổi có cách đo; người học Áp dụng hoặc Bỏ qua.
   - Thử nghiệm đang chạy được báo cho mọi vai dạy học qua phần hồ sơ trong prompt, và được đánh giá ở lần đề xuất sau.
-- **Còn để sau:** API key qua pi-ai.
+- **Còn để sau:** (không còn mục nào; API key qua pi-ai đã làm, xem mục cuối).
 
 ## Stream chữ và đồng bộ hai chiều Obsidian
 
@@ -528,3 +528,13 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - Trước khi ghi đè một note, app kéo chỗ người học vừa sửa về trước.
   - Note mệnh đề được ghi lại khi mức hiểu đổi (luyện tập, ôn thẻ).
   - App, orchestrator và phần đồng bộ dùng chung một `GraphStore` và một `CardStore`.
+
+## Engine API key qua pi-ai (Gemini)
+
+- Mỗi vai chọn engine trong Cài đặt: `claude` (gói thuê bao qua Claude Code, mặc định) hoặc `gemini` (API key Google, qua `@mariozechner/pi-ai`, MIT). Không dùng OpenAI/Codex.
+- `PiAiEngine` (`server/engines/pi.ts`) gửi system prompt và prompt của vai, kèm một tool duy nhất `tra_loi`. Tham số của tool là JSON Schema của vai; pi-ai gửi nguyên cho Gemini (`parametersJsonSchema`). Model không gọi tool thì app thử đọc JSON trong chữ; vẫn sai thì `runStructured` thử lại như với Claude.
+- Stream: `toolcall_delta` của pi-ai cho tham số đang viết dở; app chuyển lại thành JSON để dùng chung `draftText`. Gemini thường gửi tham số tool một lần, nên bản nháp có thể chỉ hiện lúc cuối.
+- Effort ánh xạ sang `reasoning` của pi-ai (`max` → `xhigh`). Ảnh gửi kèm được; PDF scan và vai cần tìm web (researcher) thì báo lỗi rõ, bảo chọn Claude.
+- Key lưu ở `<dataDir>/keys.json`, quyền 600 ngay từ file tạm. API chỉ trả "đã có key" và 4 ký tự cuối. Thiếu key trong kho thì đọc biến `GEMINI_API_KEY`.
+- Lỗi: key sai (401/403, `API_KEY_INVALID`) và hết hạn mức (429, `RESOURCE_EXHAUSTED`) không thử lại; lỗi khác thì thử lại được. Đã thử với Google thật bằng key giả: báo đúng lỗi key sau khoảng 0,25 giây. Chưa thử một lượt dạy thật với key thật.
+

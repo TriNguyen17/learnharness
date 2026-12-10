@@ -118,6 +118,21 @@ test("Obsidian sync routes answer 'not enabled' without a sync object and valida
   expect((await t.json("POST", "/api/obsidian/deletions", { ids: ["x"], action: "wipe" })).status).toBe(400);
 });
 
+test("API keys: PUT stores a key, GET only reports set/last4; settings accept the gemini engine; models list both engines", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/keys")).json()).toEqual({ gemini: { set: false, last4: null } });
+  const put = await (await t.json("PUT", "/api/keys", { engine: "gemini", key: "AIza-very-secret-1234" })).json();
+  expect(put).toEqual({ gemini: { set: true, last4: "1234" } });
+  expect(JSON.stringify(await (await t.app.request("/api/keys")).json())).not.toContain("secret");
+  expect((await t.json("PUT", "/api/keys", { engine: "openai", key: "x" })).status).toBe(400);
+  const s = await (await t.app.request("/api/settings")).json();
+  const next = { ...s, roles: { ...s.roles, teacher: { engine: "gemini", model: "gemini-2.5-flash", effort: "high" } } };
+  expect((await t.json("PUT", "/api/settings", next)).status).toBe(200);
+  const models = await (await t.app.request("/api/models")).json();
+  expect(models.claude).toContain("opus");
+  expect(models.gemini).toContain("gemini-2.5-flash");
+});
+
 test("GET/PUT /api/settings round-trip; PUT rejects an unknown method id", async () => {
   const t = await setup();
   const s = await (await t.app.request("/api/settings")).json();

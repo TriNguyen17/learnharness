@@ -1,5 +1,5 @@
 import type { ReviewItem } from "../../shared/review";
-import type { Calibration, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
+import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
@@ -16,6 +16,8 @@ export type CardDraft = { front: string; back: string; kind: "basic" | "reinvent
 export type DueCard = Card & { preview: Record<"1" | "2" | "3" | "4", string>; claim: string | null; premises: string[] };
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
+
+export type KeySummary = Record<"gemini", { set: boolean; last4: string | null }>;
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -49,6 +51,9 @@ export const api = {
   status: () => call<Status>("GET", "/status"),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (s: Settings) => call<Settings>("PUT", "/settings", s),
+  models: () => call<Record<EngineId, string[]>>("GET", "/models"),
+  keys: () => call<KeySummary>("GET", "/keys"),
+  saveKey: (engine: "gemini", key: string | null) => call<KeySummary>("PUT", "/keys", { engine, key }),
   methods: () => call<MethodCard[]>("GET", "/methods"),
   profile: () => call<{ profile: LearnerProfile | null; calibration: Calibration }>("GET", "/profile"),
   saveProfile: (p: { summary: string; traits: Trait[]; teachingAdjustments: string[] }) => call<LearnerProfile>("PUT", "/profile", p),

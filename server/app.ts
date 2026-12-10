@@ -17,6 +17,10 @@ import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
+import { piModels } from "./engines/pi";
+import { KeyProvider, KeyStore } from "./store/keys";
+
+const CLAUDE_MODELS = ["opus", "sonnet", "haiku", "fable"];
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
@@ -36,6 +40,8 @@ export type AppDeps = {
   sync?: ObsidianSync | null;
   /** Dùng chung CardStore với phần đồng bộ (bỏ liên kết thẻ khi xóa mệnh đề). */
   cards?: CardStore;
+  /** API key của engine qua pi-ai; thiếu thì dùng kho trong dir. */
+  keys?: KeyStore;
 };
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -78,6 +84,7 @@ export function createApp(d: AppDeps): Hono {
   const voice = new VoiceRelay();
   const graphStore = d.orch.graph;
   const cards = d.cards ?? new CardStore(d.dir);
+  const keys = d.keys ?? new KeyStore(d.dir);
   const focus = new FocusStore(d.dir);
 
   app.onError((e, c) => {
@@ -137,6 +144,15 @@ export function createApp(d: AppDeps): Hono {
     const s = await body(c, Settings);
     await saveSettings(d.dir, s);
     return c.json(s);
+  });
+
+  // Model chọn được cho từng engine; key chỉ trả "đã có hay chưa" và 4 ký tự cuối.
+  app.get("/api/models", (c) => c.json({ claude: CLAUDE_MODELS, gemini: piModels("gemini") }));
+  app.get("/api/keys", async (c) => c.json(await keys.summary()));
+  app.put("/api/keys", async (c) => {
+    const i = await body(c, z.strictObject({ engine: KeyProvider, key: z.string().max(500).nullable() }));
+    await keys.set(i.engine, i.key);
+    return c.json(await keys.summary());
   });
 
   app.get("/api/methods", (c) => c.json(Object.entries(METHODS).map(([id, m]) => ({ ...m, id }))));

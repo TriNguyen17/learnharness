@@ -11,6 +11,7 @@ import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { CardStore } from "./store/cards";
 import { GraphStore } from "./store/graph";
+import { KeyStore } from "./store/keys";
 import { loadSettings } from "./store/settings";
 
 const dir = dataDir();
@@ -20,6 +21,7 @@ const hub = new SessionHub();
 const graph = new GraphStore(dir);
 const cards = new CardStore(dir);
 const sessions = new SessionStore(dir);
+const keys = new KeyStore(dir);
 const sync = new ObsidianSync({
   dir, graph, cards,
   vaultPath: async () => (await loadSettings(dir)).vaultPath,
@@ -32,7 +34,7 @@ const orch = new Orchestrator({
   loadSettings: () => loadSettings(dir),
   loadProfile: () => loadProfile(dir),
   saveProfile: (p) => saveProfile(dir, p),
-  engineFor: createEngineResolver(process.env),
+  engineFor: createEngineResolver(process.env, keys),
   hub,
   exporter: sync,
 });
@@ -42,7 +44,7 @@ if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đ
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
-  orch, dir, hub, staticDir, sync, cards, status: () => getStatus(execRunner),
+  orch, dir, hub, staticDir, sync, cards, keys, status: () => getStatus(execRunner),
   onShutdown: () => {
     console.log("Đã nhận lệnh tắt từ giao diện.");
     process.exit(0);
