@@ -128,6 +128,9 @@ test("planner.check returns validatePlan errors and rejects empty bigPicture or 
   expect(planner.check(c, plan({ nodes: [nodes[0], { ...nodes[1], dependsOn: ["zz"] }] })).join(" ")).toContain("zz");
   expect(planner.check(c, plan({ bigPicture: " " })).length).toBeGreaterThan(0);
   expect(planner.check(c, plan({ metalearning: { ...plan().metalearning, why: "" } })).length).toBeGreaterThan(0);
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i}`, title: `B${i}`, summary: "s", dependsOn: [] }));
+  expect(planner.check(c, plan({ nodes: many(12) }))).toEqual([]);
+  expect(planner.check(c, plan({ nodes: many(13) })).join(" ")).toContain("tối đa 12 nút");
 });
 
 test("planner.apply stores plan with bigPicture and metalearning, planAccepted false, adds plan event, next null", () => {

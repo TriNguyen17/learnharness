@@ -106,17 +106,19 @@ export const teacher: Role<TeachTurn> = {
     const s = ctx.session;
     const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
     const query = node ? `${node.title} ${node.summary}` : s.goal;
+    // Phần ít đổi đứng trước, phần đổi theo từng lượt đứng sau: Gemini tự dùng lại cache theo tiền tố của prompt, nên tài
+    // liệu (dài nhất, giữ nguyên suốt một bước) không bị tính lại chỉ vì độ lệch tự tin hay mô hình người học vừa đổi.
     return join([
       goalSection(s),
-      ctx.profile ? formatProfile(ctx.profile, ctx.calibration) : formatCalibration(ctx.calibration),
-      s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
-      formatPlanStatus(s),
+      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
+      formatSources(ctx.sources),
       node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
       ctx.priorClaims?.length
         ? `# Kiến thức cũ liên quan tới bước này\nMệnh đề người học đã học ở buổi khác, kèm mức hiểu. Nối bài giảng vào đây khi hợp; mệnh đề "chưa chắc" có thể là chỗ cần sửa trước.\n${ctx.priorClaims.map((c) => claimLine(c)).join("\n")}`
         : "",
-      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
-      formatSources(ctx.sources),
+      ctx.profile ? formatProfile(ctx.profile, ctx.calibration) : formatCalibration(ctx.calibration),
+      s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
+      formatPlanStatus(s),
       earlierSteps(s),
       currentNodeLog(s),
       formatOpenQuestions(s),

@@ -4,6 +4,9 @@ import { selectExcerpts } from "../materials";
 import { formatAnswer, formatAssessment, formatMaterials, formatProfile, formatSourceSession, formatSources } from "./context";
 import { goalSection, join, questionAnswers, withEvents, type Role } from "./role";
 
+/** Prompt xin 4–8 nút; trần này chừa chỗ cho người học tự xin thêm bước khi sửa lộ trình. */
+export const MAX_PLAN_NODES = 12;
+
 function probeSection(s: Parameters<typeof questionAnswers>[0]): string {
   if (s.probeSummary) return `# Kết quả dò hiểu biết\n${s.probeSummary}`;
   const qa = questionAnswers(s, ["probe"]).filter((x) => x.a);
@@ -37,7 +40,7 @@ export const planner: Role<PlanTurn> = {
   },
 
   check(_ctx, out) {
-    const errs = validatePlan(out.nodes);
+    const errs = validatePlan(out.nodes, { min: 2, max: MAX_PLAN_NODES });
     if (!out.bigPicture.trim()) errs.push("bigPicture không được rỗng.");
     if (!out.metalearning.why.trim()) errs.push("metalearning.why không được rỗng.");
     return errs;

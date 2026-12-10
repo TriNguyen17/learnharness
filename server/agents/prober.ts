@@ -19,12 +19,13 @@ export const prober: Role<ProbeTurn> = {
     const assessmentNote = s.goalType === "check"
       ? "Đây là buổi \"Kiểm tra mức độ\": khi kết thúc phải kèm assessment đầy đủ."
       : "Khi kết thúc, assessment là null.";
+    // Phần giữ nguyên suốt buổi đứng trước (Gemini dùng lại cache theo tiền tố), phần đổi theo lượt đứng sau.
     return join([
       goalSection(s),
-      formatProfile(ctx.profile, ctx.calibration),
       ctx.source ? formatSourceSession(ctx.source) : "",
       ctx.subjectMemory ?? "",
       formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.context}`, 24_000)),
+      formatProfile(ctx.profile, ctx.calibration),
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       qa.length ? `# Các câu đã hỏi và trả lời\n${qa.map((x, i) => `## Câu ${i + 1}\n${formatAnswer(x.q.question, x.a!.answer, x.a!.correct)}`).join("\n\n")}` : "# Các câu đã hỏi và trả lời\n(chưa có)",
       `# Việc cần làm lượt này\n${task}\n${assessmentNote}`,

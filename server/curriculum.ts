@@ -31,8 +31,7 @@ export async function buildRoadmap(
     model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, Out, (o) => {
-    const errs = validatePlan(o.items.map((x) => ({ id: x.id, title: x.title, summary: x.goal, dependsOn: x.dependsOn })));
-    if (o.items.length > 12) errs.push(`Tối đa 12 buổi (đang có ${o.items.length}).`);
+    const errs = validatePlan(o.items.map((x) => ({ id: x.id, title: x.title, summary: x.goal, dependsOn: x.dependsOn })), { min: 2, max: 12 });
     for (const x of o.items) if (!x.goal.trim()) errs.push(`Buổi ${x.id} thiếu mục tiêu.`);
     return errs;
   });
