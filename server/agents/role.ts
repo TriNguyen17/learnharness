@@ -1,0 +1,80 @@
+import type { z } from "zod";
+import type {
+  Calibration, Expect, LearnerProfile, MaterialMeta, NewEvent, ProfileSynthesis, Question, QuestionRole, RoleName, Session, Settings,
+} from "../../shared/schemas";
+
+export type RoleContext = {
+  session: Session;
+  profile: LearnerProfile | null;
+  calibration: Calibration;
+  settings: Settings;
+  expect: Expect;
+  now: string;
+  newId: () => string;
+  materials: { meta: MaterialMeta; text: string }[];
+};
+
+export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis };
+
+export interface Role<T> {
+  name: RoleName;
+  schema: z.ZodType<T>;
+  prompt(ctx: RoleContext): string;
+  check(ctx: RoleContext, out: T): string[];
+  apply(ctx: RoleContext, out: T): ApplyResult;
+}
+
+/** Trả session mới với các event được gắn id và thời điểm. */
+export function withEvents(ctx: RoleContext, s: Session, events: NewEvent[], patch: Partial<Session> = {}): Session {
+  return {
+    ...s,
+    ...patch,
+    events: [...s.events, ...events.map((e) => ({ ...e, id: ctx.newId(), at: ctx.now }) as Session["events"][number])],
+    updatedAt: ctx.now,
+  };
+}
+
+export function questionCount(s: Session, role: QuestionRole): number {
+  return s.events.filter((e) => e.type === "question" && e.role === role).length;
+}
+
+/** Cặp câu hỏi và câu trả lời (nếu có) theo thứ tự, lọc theo vai trò câu hỏi. */
+export function questionAnswers(s: Session, roles: QuestionRole[]) {
+  const answers = new Map<string, Extract<Session["events"][number], { type: "answer" }>>();
+  for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
+  return s.events
+    .filter((e): e is Extract<Session["events"][number], { type: "question" }> => e.type === "question" && roles.includes(e.role))
+    .map((q) => ({ q, a: answers.get(q.question.id) ?? null }));
+}
+
+/** Kiểm câu trắc nghiệm có đáp án (dùng cho probe, predict, check). */
+export function checkGradedChoice(q: Question, label: string, min = 3, max = 5): string[] {
+  const errs: string[] = [];
+  if (q.kind !== "choice") return [`${label}: phải là câu trắc nghiệm (kind 'choice').`];
+  const n = q.options?.length ?? 0;
+  if (n < min || n > max) errs.push(`${label}: cần ${min}–${max} lựa chọn (đang có ${n}).`);
+  if (q.correctIndex === null || q.correctIndex < 0 || q.correctIndex >= n) errs.push(`${label}: correctIndex phải trỏ tới một lựa chọn có thật.`);
+  if (!q.explanation?.trim()) errs.push(`${label}: cần explanation ngắn.`);
+  if (!q.prompt.trim()) errs.push(`${label}: prompt rỗng.`);
+  return errs;
+}
+
+export function checkOpen(q: Question, label: string): string[] {
+  const errs: string[] = [];
+  if (!q.prompt.trim()) errs.push(`${label}: prompt rỗng.`);
+  if (q.options !== null || q.correctIndex !== null) errs.push(`${label}: câu mở phải có options và correctIndex là null.`);
+  return errs;
+}
+
+export const GOAL_LABEL = { deep: "Hiểu sâu", task: "Đủ để làm việc", review: "Ôn lại", check: "Kiểm tra mức độ" } as const;
+
+export function goalSection(s: Session): string {
+  return [
+    "# Mục tiêu của người học",
+    s.goal,
+    s.context.trim() ? `Bối cảnh: ${s.context.trim()}` : "",
+    `Kiểu mục tiêu: ${GOAL_LABEL[s.goalType]} (goalType: ${s.goalType})`,
+  ].filter(Boolean).join("\n");
+}
+
+export const join = (parts: string[]) => parts.filter((p) => p && p.trim()).join("\n\n");
