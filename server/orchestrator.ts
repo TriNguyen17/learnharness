@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { topoOrder } from "../shared/plan";
 import type {
-  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, UsageEntry,
+  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, Source, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
@@ -77,6 +77,8 @@ export type OrchestratorDeps = {
   engineFor: (ref: ModelRef) => Engine;
   hub: SessionHub;
   exporter: Exporter | null;
+  /** Kiểm link nguồn tìm được; mặc định checkLinks (chặn địa chỉ nội bộ). Test thay để kiểm với server cục bộ. */
+  checkLinks?: (urls: string[]) => Promise<Source["link"][]>;
   /** Xáo thứ tự phương án trắc nghiệm do AI viết (bật khi chạy thật; test để tắt cho dễ đoán). */
   shuffleChoices?: boolean;
   /** Truyền vào để dùng chung một hàng đợi ghi đồ thị với phần đồng bộ Obsidian. */
@@ -323,7 +325,7 @@ export class Orchestrator {
     if (s0.kind === "profile") throw new InputError("Buổi phỏng vấn không cần tìm nguồn.");
     const [settings, file, subjectOf] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.subjects.resolver()]);
     const sub = file.subjects.find((x) => x.id === subjectOf(s0));
-    const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor, signal });
+    const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor, signal, checkLinks: this.d.checkLinks });
     // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
     const release = await this.lockWhenFree(id);
     try {
@@ -416,7 +418,7 @@ export class Orchestrator {
     const sub = file.subjects.find((x) => x.id === subjectId);
     if (!sub) throw new SubjectNotFound();
     const steps = g.claims.filter((c) => c.subjectId === subjectId).slice(0, 12).map((c) => c.text);
-    const { sources, usage } = await research({ goal: `Học môn ${sub.name}`, context: sub.field, steps, subject: sub.name }, { settings, engineFor: this.d.engineFor, signal });
+    const { sources, usage } = await research({ goal: `Học môn ${sub.name}`, context: sub.field, steps, subject: sub.name }, { settings, engineFor: this.d.engineFor, signal, checkLinks: this.d.checkLinks });
     console.log(`Tìm nguồn cho môn ${sub.name}: ${usage.input + usage.output} token.`);
     return this.subjects.setSources(subjectId, sources);
   }

@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { checkLinks } from "../server/researcher";
+import { checkLinks, isPrivateAddress } from "../server/researcher";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -25,8 +25,21 @@ beforeAll(async () => { await new Promise<void>((r) => srv.listen(0, "127.0.0.1"
 afterAll(() => srv.close());
 
 test("checkLinks follows redirects: 2xx ok, 404 dead, 403/unreachable unknown", async () => {
-  const r = await checkLinks([`${base}/ok`, `${base}/moved`, `${base}/gone`, `${base}/blocked`, "http://127.0.0.1:1/x"], 3000);
+  const r = await checkLinks([`${base}/ok`, `${base}/moved`, `${base}/gone`, `${base}/blocked`, "http://127.0.0.1:1/x"], 3000, { allowPrivate: true });
   expect(r).toEqual(["ok", "ok", "dead", "unknown", "unknown"]);
+});
+
+test("checkLinks never calls this machine or the local network (each redirect hop goes through the same check)", async () => {
+  let hits = 0;
+  const local = createServer((_, res) => { hits++; res.writeHead(200); res.end("ok"); });
+  await new Promise<void>((r) => local.listen(0, "127.0.0.1", r));
+  const port = (local.address() as AddressInfo).port;
+  const r = await checkLinks([`http://127.0.0.1:${port}/`, `http://localhost:${port}/`, `http://[::1]:${port}/`, "http://192.168.1.1/", "file:///etc/passwd"], 3000);
+  local.close();
+  expect(r).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown"]);
+  expect(hits).toBe(0);
+  for (const ip of ["10.1.2.3", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::ffff:127.0.0.1", "fd00::1", "fe80::1"]) expect(isPrivateAddress(ip)).toBe(true);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) expect(isPrivateAddress(ip)).toBe(false);
 });
 
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
@@ -47,7 +60,10 @@ async function setup(review: (req: EngineRequest) => unknown, on = true) {
   });
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null,
+    checkLinks: (urls) => checkLinks(urls, 3000, { allowPrivate: true }),
+  });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   return { dir, engine, sessions, orch, app };
 }
