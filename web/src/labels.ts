@@ -1,0 +1,51 @@
+import type { Assessment, GoalType, Phase, ProfileDimension } from "../../shared/schemas";
+
+export const PHASE: Record<Phase, string> = {
+  interview: "Khám phá bạn", probe: "Đo hiểu biết", report: "Kết quả kiểm tra", plan: "Lộ trình", teach: "Đang dạy", wrapup: "Tổng kết", done: "Hoàn thành",
+};
+
+export const GOAL_TYPE: Record<GoalType, { label: string; hint: string }> = {
+  deep: { label: "Hiểu sâu", hint: "Hiểu tận gốc, tự giải thích lại được" },
+  task: { label: "Đủ để làm việc", hint: "Học vừa đủ để làm được một việc cụ thể" },
+  review: { label: "Ôn lại", hint: "Đã học rồi, cần củng cố chỗ quên" },
+  check: { label: "Kiểm tra mức độ", hint: "Học dở rồi, muốn biết mình đang ở đâu" },
+};
+
+export const LEVEL: Record<Assessment["level"], string> = { beginner: "Mới bắt đầu", basic: "Nắm cơ bản", solid: "Khá vững", advanced: "Thành thạo" };
+
+export const TOPIC_STATUS: Record<Assessment["topics"][number]["status"], string> = {
+  solid: "Vững", shaky: "Lung lay", misconception: "Hiểu sai", unknown: "Chưa biết",
+};
+
+export const DIMENSION: Record<ProfileDimension, string> = {
+  goals: "Mục tiêu và ý nghĩa", background: "Nền tảng", approach: "Cách tiếp cận cái mới", difficulty: "Khi gặp khó",
+  metacognition: "Tự đánh giá", pace: "Nhịp độ và lịch học", representation: "Cách trình bày ưa thích",
+  personality: "Tính cách khi học", tone: "Giọng dạy mong muốn", ai_habits: "Thói quen dùng AI",
+};
+
+export const CONFIDENCE = { low: "thấp", medium: "vừa", high: "cao" } as const;
+
+export const ROLE: Record<string, { label: string; hint: string }> = {
+  profiler: { label: "Phỏng vấn hồ sơ", hint: "Hỏi để hiểu cách bạn học" },
+  prober: { label: "Đo hiểu biết", hint: "Dò xem bạn đã biết gì" },
+  planner: { label: "Lập lộ trình", hint: "Chia chủ đề thành các bước" },
+  teacher: { label: "Giảng dạy", hint: "Dạy từng bước, kiểm tra ngay" },
+};
+
+export function relTime(iso: string, now = Date.now()): string {
+  const d = (now - Date.parse(iso)) / 1000;
+  if (d < 60) return "vừa xong";
+  if (d < 3600) return `${Math.floor(d / 60)} phút trước`;
+  if (d < 86400) return `${Math.floor(d / 3600)} giờ trước`;
+  if (d < 86400 * 7) return `${Math.floor(d / 86400)} ngày trước`;
+  return new Date(iso).toLocaleDateString("vi-VN");
+}
+
+export function dueLabel(iso: string, now = Date.now()): string {
+  const days = Math.round((Date.parse(iso) - now) / 86_400_000);
+  if (days < -1) return `quá hạn ${-days} ngày`;
+  if (days === -1) return "quá hạn từ hôm qua";
+  if (days === 0) return "hôm nay";
+  if (days === 1) return "ngày mai";
+  return `sau ${days} ngày`;
+}

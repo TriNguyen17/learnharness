@@ -1,0 +1,62 @@
+import type { ReviewItem } from "../../shared/review";
+import type { Calibration, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
+import type { MethodCard } from "../../server/methods/catalog";
+import type { SessionSummary } from "../../server/store/sessions";
+import type { Status } from "../../server/status";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers = { "content-type": "application/json" };
+  }
+  let r: Response;
+  try {
+    r = await fetch(`/api${path}`, init);
+  } catch {
+    throw new ApiError("Không kết nối được máy chủ LearnHarness. Kiểm tra server còn chạy không.", 0);
+  }
+  if (r.status === 204) return undefined as T;
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new ApiError(data?.error ?? `Lỗi ${r.status}`, r.status);
+  return data as T;
+}
+
+export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[] };
+
+export const api = {
+  status: () => call<Status>("GET", "/status"),
+  settings: () => call<Settings>("GET", "/settings"),
+  saveSettings: (s: Settings) => call<Settings>("PUT", "/settings", s),
+  methods: () => call<MethodCard[]>("GET", "/methods"),
+  profile: () => call<{ profile: LearnerProfile | null; calibration: Calibration }>("GET", "/profile"),
+  saveProfile: (p: { summary: string; traits: Trait[]; teachingAdjustments: string[] }) => call<LearnerProfile>("PUT", "/profile", p),
+  startInterview: () => call<Session>("POST", "/profile/interview"),
+  sessions: () => call<SessionSummary[]>("GET", "/sessions"),
+  session: (id: string) => call<Session>("GET", `/sessions/${id}`),
+  createSession: (i: NewSessionInput) => {
+    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType });
+    const f = new FormData();
+    f.append("goal", i.goal);
+    f.append("context", i.context);
+    f.append("goalType", i.goalType);
+    for (const file of i.files) f.append("files", file);
+    return call<Session>("POST", "/sessions", f);
+  },
+  addMaterial: (id: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<Session>("POST", `/sessions/${id}/materials`, f);
+  },
+  input: (id: string, input: LearnerInput) => call<Session>("POST", `/sessions/${id}/input`, input),
+  abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
+  review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),
+  reviews: () => call<ReviewItem[]>("GET", "/reviews"),
+};
