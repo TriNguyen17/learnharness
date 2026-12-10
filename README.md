@@ -31,6 +31,8 @@ Lệnh cuối build giao diện, tải Electron cho Windows (khoảng 110 MB, ch
 
 Tài liệu: kéo thả file hoặc cả thư mục vào bất cứ đâu trong cửa sổ app. App đọc .txt .md .pdf .docx .pptx .epub .html .csv .json .ipynb và file code ngay trên máy. Ảnh (.png .jpg .webp .gif, tối đa 5 MB) và PDF dạng scan (20 trang đầu) được gửi tới Claude để chép lại thành chữ một lần, tốn hạn mức theo số ảnh/trang.
 
+Đồ thị tri thức: học xong mỗi buổi, AI rút các mệnh đề và chuỗi suy luận rồi nối với những gì bạn đã học trước (kể cả môn khác). Xem ở mục **Đồ thị tri thức**; bấm một mệnh đề để mở đúng đoạn đã học. Nếu có vault Obsidian, mỗi mệnh đề là một note có [[wikilink]], nên graph view của Obsidian cũng là bản đồ kiến thức.
+
 Nút mic: app mở một cửa sổ Chrome nhỏ để nghe (Chrome nhận giọng nói bằng máy chủ của Google), chữ nhận được tự điền vào app. Lần đầu Chrome sẽ hỏi quyền dùng micro.
 
 Cập nhật app sau khi sửa code: đóng app rồi chạy lại `npm run install-app`.

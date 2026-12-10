@@ -443,3 +443,19 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - `npm run install-app` tải bản Electron dựng sẵn cho Windows (`@electron/get`, có cache), giải nén vào `%LOCALAPPDATA%\LearnHarness\app`, đổi tên thành `LearnHarness.exe`, gắn icon bằng rcedit, chép `desktop/*.cjs` và `config.json` (distro, repo, node, cổng) vào `resources/app`, tạo shortcut. Server và Claude Code vẫn chạy trong WSL.
 - Mở app: một cửa sổ (khóa một phiên bản), màn hình chờ, bật `scripts/serve.sh` qua `wsl.exe` nếu server chưa chạy, nhớ kích thước cửa sổ. Đóng cửa sổ là tắt hẳn (gọi `/api/shutdown`). Link ra ngoài mở bằng trình duyệt mặc định.
 - Nút mic: Electron không dùng được dịch vụ nhận giọng nói của Chrome/Edge, nên app tạo vé `/api/voice`, mở Chrome `--app` nhỏ với hồ sơ riêng `LearnHarness\voice` tới `#/voice/<vé>`; trang này nghe tiếng Việt, gửi chữ vào vé rồi tự đóng; app chờ lấy chữ (long-poll 25 giây/lần, tối đa 3 phút). Không có Chrome thì báo cần cài Chrome. Đọc to dùng giọng Windows có sẵn.
+
+## Thả tài liệu, đọc ảnh, kho tài liệu theo môn, đồ thị tri thức (chặng 2)
+
+- **Thả file ở bất cứ đâu** trong cửa sổ, kể cả cả thư mục. Lớp phủ ghi rõ file sẽ vào đâu: buổi học đang mở, kho tài liệu của môn đang mở, hoặc khung "Buổi học mới". File được tải lần lượt, mỗi file có tiến độ và lỗi riêng.
+- **Loại file:**
+  - đọc ngay trên máy: .txt .md .csv .tsv .json .yaml .xml .tex .pdf .docx .pptx .epub .html .ipynb và file code;
+  - Claude chép lại một lần (vai `reader`, sonnet/medium): ảnh tối đa 5 MB, và PDF không có lớp chữ (20 trang đầu, cắt bằng pdf-lib). Lượt dùng token được ghi vào buổi học.
+- **Giới hạn:** mỗi buổi 30 tài liệu, có thể bỏ từng tài liệu. Mỗi môn có kho riêng tối đa 200 file, dùng chung cho mọi buổi trong môn; prompt lấy đoạn liên quan từ cả tài liệu của buổi và kho của môn.
+- **Đồ thị tri thức:**
+  - Khi buổi học xong, vai `extractor` (sonnet/medium) rút 4–25 mệnh đề nguyên tử (khái niệm, điều cần nhớ, cách làm), gắn với bước và đoạn bài giảng sinh ra chúng, đánh dấu trùng nghĩa với mệnh đề cũ, và nối cạnh tiền đề → kết luận (kể cả khác môn).
+  - Code gộp trùng theo chữ không dấu, bỏ cạnh gây vòng và id lạ, tính mức hiểu từ câu kiểm tra (≥ 70% đúng là vững).
+  - Lỗi khi ghi đồ thị không làm hỏng buổi học: buổi vẫn ở trạng thái xong, có ghi chú và nút "Ghi vào đồ thị" để thử lại; nút này cũng dùng cho các buổi cũ.
+  - Vai đo hiểu biết và lập lộ trình nhận 15 mệnh đề liên quan nhất kèm mức hiểu.
+  - Obsidian: mỗi mệnh đề là một note trong `LearnHarness/Kiến thức/`, có [[wikilink]] tới tiền đề, kết luận và buổi học gốc.
+  - Màn "Đồ thị tri thức": bố cục lực hút hoặc theo độ sâu suy luận, lọc theo môn, tìm không dấu, bấm một mệnh đề để xem tiền đề, kết luận và mở đúng đoạn đã học. Ctrl+F tìm được cả mệnh đề.
+- **Còn để sau:** luyện tập (chặng 3), researcher có trích nguồn và AI soát bài giảng (chặng 4), flashcard FSRS và lộ trình dài hạn (chặng 5), nhập ghi chú Obsidian vào đồ thị.
