@@ -1,0 +1,180 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { createApp } from "../server/app";
+import { FakeEngine } from "../server/engines/fake";
+import type { EngineRequest } from "../server/engines/types";
+import { SessionHub } from "../server/hub";
+import { Orchestrator } from "../server/orchestrator";
+import { getStatus } from "../server/status";
+import { loadProfile, saveProfile } from "../server/store/profile";
+import { SessionStore } from "../server/store/sessions";
+import { loadSettings } from "../server/store/settings";
+import type { Session } from "../shared/schemas";
+import { choiceQ } from "./helpers";
+
+async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })) {
+  const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
+  const sessions = new SessionStore(dir);
+  const hub = new SessionHub();
+  const engine = new FakeEngine(responder);
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    engineFor: () => engine, hub, exporter: null,
+  });
+  const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "2.1.337", error: null } }) });
+  const json = (method: string, path: string, body?: unknown) =>
+    app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { dir, app, orch, json, sessions };
+}
+const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
+
+test("POST /api/sessions rejects empty or >2000-char goal (400) and returns 201 with the session", async () => {
+  const t = await setup();
+  expect((await t.json("POST", "/api/sessions", { ...goal, goal: " " })).status).toBe(400);
+  expect((await t.json("POST", "/api/sessions", { ...goal, goal: "x".repeat(2001) })).status).toBe(400);
+  const bad = await t.json("POST", "/api/sessions", { ...goal, goalType: "nope" });
+  expect(bad.status).toBe(400);
+  expect((await bad.json()).error).toBeTypeOf("string");
+  const r = await t.json("POST", "/api/sessions", goal);
+  expect(r.status).toBe(201);
+  const s = (await r.json()) as Session;
+  expect(s.goal).toBe("Hiểu đạo hàm");
+  await t.orch.idle(s.id);
+  const list = await (await t.app.request("/api/sessions")).json();
+  expect(list).toHaveLength(1);
+});
+
+test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatched answers; 404 for unknown id", async () => {
+  let release!: () => void;
+  let calls = 0;
+  const t = await setup(() => {
+    calls++;
+    if (calls === 1) return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
+    if (calls > 2) throw new Error("planner không có trong test này");
+    return new Promise((r) => { release = () => r({ learnerModel: "m", action: { kind: "done", summary: "x", assessment: null } }); });
+  });
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  const loaded = (await (await t.app.request(`/api/sessions/${s.id}`)).json()) as Session;
+  const qid = loaded.pending!.questions[0].id;
+  expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "answers", answers: [] })).status).toBe(400);
+  expect((await t.json("POST", "/api/sessions/nope/input", { type: "stop_probe" })).status).toBe(404);
+  expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "bogus" })).status).toBe(400);
+  const ans = { questionId: qid, choiceIndex: 1, dontKnow: false, text: null, confidence: 50, thinking: "", readingNotes: null, myQuestions: [] };
+  expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "answers", answers: [ans] })).status).toBe(202);
+  expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "stop_probe" })).status).toBe(409);
+  await new Promise((r) => setTimeout(r, 5));
+  release();
+  await t.orch.idle(s.id);
+});
+
+test("POST /api/sessions/:id/abort → 204", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  expect((await t.app.request(`/api/sessions/${s.id}/abort`, { method: "POST" })).status).toBe(204);
+  await t.orch.idle(s.id);
+});
+
+test("GET /api/sessions/:id/events sends an initial 'session' event", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  const ac = new AbortController();
+  const r = await t.app.request(`/api/sessions/${s.id}/events`, { signal: ac.signal });
+  expect(r.headers.get("content-type")).toContain("text/event-stream");
+  const reader = r.body!.getReader();
+  const { value } = await reader.read();
+  const text = new TextDecoder().decode(value);
+  expect(text).toContain("event: session");
+  expect(text).toContain(`"id":"${s.id}"`);
+  ac.abort();
+  await reader.cancel().catch(() => {});
+});
+
+test("GET/PUT /api/settings round-trip; PUT rejects an unknown method id", async () => {
+  const t = await setup();
+  const s = await (await t.app.request("/api/settings")).json();
+  expect(s.roles.planner.effort).toBe("xhigh");
+  const next = { ...s, vaultPath: "/tmp/vault", enabledMethods: ["feynman"] };
+  expect((await t.json("PUT", "/api/settings", next)).status).toBe(200);
+  expect((await (await t.app.request("/api/settings")).json()).vaultPath).toBe("/tmp/vault");
+  expect((await t.json("PUT", "/api/settings", { ...s, enabledMethods: ["magic"] })).status).toBe(400);
+});
+
+test("GET /api/profile → { profile: null, calibration } initially; PUT edits summary, traits, teachingAdjustments", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/profile")).json()).toEqual({ profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } });
+  const edit = { summary: "Tôi thích ví dụ", traits: [{ dimension: "pace", label: "Nhịp", value: "25 phút", evidence: "tự ghi", confidence: "high" }], teachingAdjustments: ["Ví dụ trước"] };
+  expect((await t.json("PUT", "/api/profile", edit)).status).toBe(200);
+  const got = await (await t.app.request("/api/profile")).json();
+  expect(got.profile).toMatchObject({ version: 1, ...edit });
+  expect((await t.json("PUT", "/api/profile", { summary: 3 })).status).toBe(400);
+});
+
+test("POST /api/profile/interview creates a profile session; GET /api/methods returns 14 cards", async () => {
+  const t = await setup(() => ({ notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } }));
+  const r = await t.app.request("/api/profile/interview", { method: "POST" });
+  expect(r.status).toBe(201);
+  const s = (await r.json()) as Session;
+  expect(s.kind).toBe("profile");
+  await t.orch.idle(s.id);
+  const methods = await (await t.app.request("/api/methods")).json();
+  expect(methods).toHaveLength(14);
+  expect(methods[0]).toHaveProperty("name");
+});
+
+test("getStatus parses '2.1.337 (Claude Code)'; a missing binary → ok false with a Vietnamese hint", async () => {
+  expect(await getStatus(async () => ({ code: 0, stdout: "2.1.337 (Claude Code)\n" }))).toEqual({ claude: { ok: true, version: "2.1.337", error: null } });
+  const bad = await getStatus(async () => { throw new Error("ENOENT"); });
+  expect(bad.claude.ok).toBe(false);
+  expect(bad.claude.error).toContain("Claude Code");
+});
+
+const form = (fields: Record<string, string>, files: { name: string; data: Uint8Array | string }[], field = "files") => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) f.append(k, v);
+  for (const x of files) f.append(field, new File([x.data as BlobPart], x.name));
+  return f;
+};
+
+test("POST /api/sessions multipart with a .md file creates a session with one material; an unsupported file → 400 and no session", async () => {
+  const t = await setup();
+  const r = await t.app.request("/api/sessions", { method: "POST", body: form(goal, [{ name: "chuong1.md", data: "# Giới hạn\nNội dung" }]) });
+  expect(r.status).toBe(201);
+  const s = (await r.json()) as Session;
+  expect(s.materials.map((m) => m.name)).toEqual(["chuong1.md"]);
+  await t.orch.idle(s.id);
+  const bad = await t.app.request("/api/sessions", { method: "POST", body: form(goal, [{ name: "anh.png", data: "x" }]) });
+  expect(bad.status).toBe(400);
+  expect((await bad.json()).error).toContain(".png");
+  expect(await t.sessions.list()).toHaveLength(1);
+});
+
+test("POST /api/sessions/:id/materials → 201 adds a material; > 20 MB → 413", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  const r = await t.app.request(`/api/sessions/${s.id}/materials`, { method: "POST", body: form({}, [{ name: "ghi-chu.txt", data: "đạo hàm" }], "file") });
+  expect(r.status).toBe(201);
+  expect(((await r.json()) as Session).materials).toHaveLength(1);
+  const big = new Uint8Array(20 * 1024 * 1024 + 1).fill(97);
+  const r2 = await t.app.request(`/api/sessions/${s.id}/materials`, { method: "POST", body: form({}, [{ name: "to.txt", data: big }], "file") });
+  expect(r2.status).toBe(413);
+});
+
+test("POST /api/sessions/:id/review → 201 for a done session; GET /api/reviews lists it", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  expect((await t.app.request(`/api/sessions/${s.id}/review`, { method: "POST" })).status).toBe(400);
+  await t.sessions.save({ ...(await t.sessions.load(s.id))!, phase: "done" });
+  const items = await (await t.app.request("/api/reviews")).json();
+  expect(items).toMatchObject([{ sessionId: s.id, step: 0 }]);
+  const r = await t.app.request(`/api/sessions/${s.id}/review`, { method: "POST" });
+  expect(r.status).toBe(201);
+  const rs = (await r.json()) as Session;
+  expect(rs.reviewOf).toBe(s.id);
+  await t.orch.idle(rs.id);
+});

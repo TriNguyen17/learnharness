@@ -1,0 +1,143 @@
+import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { z } from "zod";
+import { computeCalibration } from "../shared/grading";
+import { reviewSchedule } from "../shared/review";
+import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
+import type { SessionHub } from "./hub";
+import { ACCEPTED_EXTENSIONS, MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, extractText } from "./materials";
+import { METHODS } from "./methods/catalog";
+import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orchestrator } from "./orchestrator";
+import type { Status } from "./status";
+import { loadProfile, saveProfile } from "./store/profile";
+import { SessionStore } from "./store/sessions";
+import { loadSettings, saveSettings } from "./store/settings";
+
+export type AppDeps = { orch: Orchestrator; dir: string; hub: SessionHub; status: () => Promise<Status>; staticDir: string | null };
+
+const NewSession = z.strictObject({
+  goal: z.string().trim().min(1, "Hãy nhập điều bạn muốn học.").max(2000, "Mục tiêu tối đa 2000 ký tự."),
+  context: z.string().max(4000, "Bối cảnh tối đa 4000 ký tự.").default(""),
+  goalType: GoalType,
+});
+const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
+
+class TooLarge extends Error {}
+
+const zodMessage = (e: z.ZodError) => e.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
+
+async function readFiles(files: File[]): Promise<MaterialInput[]> {
+  if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+  const out: MaterialInput[] = [];
+  for (const f of files) {
+    if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
+    const r = await extractText(f.name, new Uint8Array(await f.arrayBuffer()));
+    out.push({ name: f.name, kind: r.kind, text: r.text, truncated: r.truncated });
+  }
+  return out;
+}
+
+const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is File => x instanceof File);
+
+export function createApp(d: AppDeps): Hono {
+  const app = new Hono();
+  const store = new SessionStore(d.dir);
+
+  app.onError((e, c) => {
+    if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
+    if (e instanceof NotFoundError) return c.json({ error: e.message }, 404);
+    if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
+    if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
+    if (e instanceof z.ZodError) return c.json({ error: zodMessage(e) }, 400);
+    if (e instanceof SyntaxError) return c.json({ error: "Dữ liệu gửi lên không phải JSON hợp lệ." }, 400);
+    console.error(e);
+    return c.json({ error: `Lỗi máy chủ: ${e.message}` }, 500);
+  });
+
+  const body = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json());
+  const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
+
+  app.get("/api/health", (c) => c.json({ ok: true }));
+  app.get("/api/status", async (c) => c.json(await d.status()));
+
+  app.get("/api/settings", async (c) => c.json(await loadSettings(d.dir)));
+  app.put("/api/settings", async (c) => {
+    const s = await body(c, Settings);
+    await saveSettings(d.dir, s);
+    return c.json(s);
+  });
+
+  app.get("/api/methods", (c) => c.json(Object.entries(METHODS).map(([id, m]) => ({ ...m, id }))));
+
+  app.get("/api/profile", async (c) => c.json({ profile: await loadProfile(d.dir), calibration: computeCalibration(await store.all()) }));
+  app.put("/api/profile", async (c) => {
+    const edit = await body(c, ProfileEdit);
+    const old = await loadProfile(d.dir);
+    const p = LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, ...edit, updatedAt: new Date().toISOString() });
+    await saveProfile(d.dir, p);
+    return c.json(p);
+  });
+  app.post("/api/profile/interview", async (c) => c.json(await d.orch.createProfileSession(), 201));
+
+  app.get("/api/sessions", async (c) => c.json(await store.list()));
+  app.post("/api/sessions", async (c) => {
+    if (tooBig(c, MAX_MATERIALS_PER_SESSION * MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("Tổng dung lượng file quá lớn.");
+    const type = c.req.header("content-type") ?? "";
+    if (type.startsWith("multipart/form-data")) {
+      const form = await c.req.parseBody({ all: true });
+      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType });
+      const materials = await readFiles(asFiles(form.files));
+      return c.json(await d.orch.createLearnSession({ ...info, materials }), 201);
+    }
+    return c.json(await d.orch.createLearnSession(await body(c, NewSession)), 201);
+  });
+  app.get("/api/sessions/:id", async (c) => {
+    const s = await store.load(c.req.param("id"));
+    if (!s) throw new NotFoundError();
+    return c.json(s);
+  });
+  app.post("/api/sessions/:id/materials", async (c) => {
+    if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
+    const form = await c.req.parseBody({ all: true });
+    const files = asFiles(form.file);
+    if (files.length !== 1) throw new InputError(`Gửi đúng một file (${ACCEPTED_EXTENSIONS.join(", ")}).`);
+    const [m] = await readFiles(files);
+    return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
+  });
+  app.post("/api/sessions/:id/input", async (c) => c.json(await d.orch.submit(c.req.param("id"), await body(c, LearnerInput)), 202));
+  app.post("/api/sessions/:id/abort", async (c) => {
+    await d.orch.abort(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.post("/api/sessions/:id/review", async (c) => c.json(await d.orch.createReviewSession(c.req.param("id")), 201));
+  app.get("/api/reviews", async (c) => c.json(reviewSchedule(await store.all(), new Date().toISOString())));
+
+  app.get("/api/sessions/:id/events", async (c) => {
+    const id = c.req.param("id");
+    const first = await store.load(id);
+    if (!first) throw new NotFoundError();
+    return streamSSE(c, async (stream) => {
+      const send = (s: Session) => stream.writeSSE({ event: "session", data: JSON.stringify(s) }).catch(() => {});
+      const off = d.hub.subscribe(id, send);
+      const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
+      const closed = new Promise<void>((resolve) => {
+        stream.onAbort(resolve);
+        c.req.raw.signal.addEventListener("abort", () => resolve());
+      });
+      await send(first);
+      await closed;
+      clearInterval(ping);
+      off();
+    });
+  });
+
+  app.all("/api/*", (c) => c.json({ error: "Không có đường dẫn API này." }, 404));
+
+  if (d.staticDir) {
+    const root = d.staticDir;
+    app.use("/*", serveStatic({ root }));
+    app.get("/*", serveStatic({ root, path: "index.html" }));
+  }
+  return app;
+}
