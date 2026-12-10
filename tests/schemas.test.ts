@@ -5,13 +5,13 @@ import { answer, choiceQ, openQ } from "./helpers";
 test("TeachTurn parses each of the 5 action kinds and rejects kind 'lecture'", () => {
   const actions = [
     { kind: "predict", nodeId: "a", question: choiceQ() },
-    { kind: "explain", nodeId: "a", markdown: "Giảng", isRepair: false, stepSummary: "a xong", method: "intuition", check: openQ(), questionUpdates: [] },
-    { kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: null, nextPredict: null, questionUpdates: [{ id: "oq1", status: "answered" }] },
+    { kind: "explain", nodeId: "a", markdown: "Giảng", isRepair: false, stepSummary: "a xong", method: "intuition", check: openQ() },
+    { kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: null, nextPredict: null },
     { kind: "explain_back", question: openQ() },
     { kind: "finish", feedback: "Xong", gaps: [], nextSteps: ["Làm bài tập"] },
   ];
-  for (const action of actions) expect(TeachTurn.safeParse({ learnerModel: "m", action }).success).toBe(true);
-  expect(TeachTurn.safeParse({ learnerModel: "m", action: { kind: "lecture", markdown: "x" } }).success).toBe(false);
+  for (const action of actions) expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [{ id: "oq1", status: "answered" }], action }).success).toBe(true);
+  expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [], action: { kind: "lecture", markdown: "x" } }).success).toBe(false);
 });
 
 test("Answer requires myQuestions array and allows confidence null", () => {

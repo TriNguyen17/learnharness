@@ -50,11 +50,11 @@ const probeAsk = (n = 2) => ({ learnerModel: "lm-probe", action: { kind: "ask", 
 const probeDone = (assessment: Assessment | null = null) => ({ learnerModel: "lm-done", action: { kind: "done", summary: "Biết chắc A", assessment } });
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
 const planOut = (ns = nodes) => ({ learnerModel: "lm-plan", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: ns });
-const predict = (nodeId: string) => ({ learnerModel: "lm", action: { kind: "predict", nodeId, question: choiceQ() } });
-const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null, check: choiceQ(), questionUpdates: [] } });
-const advance = (from: string, to: string | null) => ({ learnerModel: "lm", action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null, questionUpdates: [] } });
-const explainBack = { learnerModel: "lm", action: { kind: "explain_back", question: openQ({ method: "feynman" }) } };
-const finish = { learnerModel: "lm", action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] } };
+const predict = (nodeId: string) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "predict", nodeId, question: choiceQ() } });
+const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null, check: choiceQ() } });
+const advance = (from: string, to: string | null) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null } });
+const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) } };
+const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] } };
 const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
 
 function answersFor(s: Session, extra: Partial<Answer> = {}): Answer[] {

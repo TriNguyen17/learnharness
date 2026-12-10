@@ -17,12 +17,12 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
   session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
   expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
 });
-const turn = (action: TeachAction): TeachTurn => ({ learnerModel: "lm mới", action });
+const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = []): TeachTurn => ({ learnerModel: "lm mới", questionUpdates, action });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
-  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", check: choiceQ(), questionUpdates: [], ...over,
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", check: choiceQ(), ...over,
 });
 const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
-  kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), questionUpdates: [], ...over,
+  kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), ...over,
 });
 
 test("expect predict: only kind predict on currentNodeId; choice needs 3–5 options and valid correctIndex; open (invention) allowed", () => {
@@ -60,9 +60,9 @@ test("expect explain_or_advance: advance must complete the current node and name
 test("questionUpdates with unknown or non-open ids are rejected", () => {
   const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }, { id: "oq2", text: "Cũ", status: "answered", askedAt: at }] });
   const c = ctx(s, "explain");
-  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "oq1", status: "answered" }] })))).toEqual([]);
-  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "zz", status: "answered" }] }))).length).toBeGreaterThan(0);
-  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "oq2", status: "parked" }] }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "answered" }]))).toEqual([]);
+  expect(teacher.check(c, turn(explain(), [{ id: "zz", status: "answered" }])).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [{ id: "oq2", status: "parked" }])).length).toBeGreaterThan(0);
 });
 
 test("apply predict: question event role 'predict', pending role 'predict'", () => {
@@ -75,7 +75,7 @@ test("apply predict: question event role 'predict', pending role 'predict'", () 
 
 test("apply explain: explanation event, check question event, pending role 'check'; questionUpdates change openQuestions status", () => {
   const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }] });
-  const r = teacher.apply(ctx(s, "explain"), turn(explain({ questionUpdates: [{ id: "oq1", status: "answered" }] })));
+  const r = teacher.apply(ctx(s, "explain"), turn(explain(), [{ id: "oq1", status: "answered" }]));
   const [e1, e2] = r.session.events.slice(-2);
   expect(e1).toMatchObject({ type: "explanation", nodeId: "a", markdown: "Giảng **a**", stepSummary: "Đã học a", method: "intuition", isRepair: false });
   expect(e2).toMatchObject({ type: "question", role: "check", nodeId: "a" });

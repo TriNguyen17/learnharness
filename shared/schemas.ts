@@ -195,17 +195,18 @@ export const TeachAction = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
   z.strictObject({
     kind: z.literal("explain"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
-    method: MethodId.nullable(), check: Question, questionUpdates: z.array(QuestionUpdate),
+    method: MethodId.nullable(), check: Question,
   }),
   z.strictObject({
     kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
-    nextPredict: Question.nullable(), questionUpdates: z.array(QuestionUpdate),
+    nextPredict: Question.nullable(),
   }),
   z.strictObject({ kind: z.literal("explain_back"), question: Question }),
   z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
 ]);
 export type TeachAction = z.infer<typeof TeachAction>;
-export const TeachTurn = z.strictObject({ learnerModel: z.string(), action: TeachAction });
+// questionUpdates nói về cả lượt nên nằm ở gốc, cạnh learnerModel: để trong action thì model hay đặt nhầm ra gốc, SDK bắt viết lại cả lượt.
+export const TeachTurn = z.strictObject({ learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction });
 export type TeachTurn = z.infer<typeof TeachTurn>;
 
 export const Trait = z.strictObject({

@@ -47,7 +47,7 @@ Sau nút cuối: một câu mở xin người học giải thích lại toàn b�
 ## Câu hỏi của người học
 
 - Mục "# Câu hỏi đang mở" là các câu người học tự đặt. Trả lời chúng trong bài giảng khi liên quan.
-- Đánh dấu trong `questionUpdates`:
+- Đánh dấu trong `questionUpdates` (ở gốc JSON, cạnh `learnerModel`; để `[]` nếu không có gì):
   - `answered`: đã trả lời;
   - `parked`: để sau, vì chưa tới lúc.
 - Chỉ dùng id có trong danh sách.

@@ -129,7 +129,7 @@ export const teacher: Role<TeachTurn> = {
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
-        errs.push(...checkQuestion(a.check, "check"), ...checkUpdates(s, a.questionUpdates));
+        errs.push(...checkQuestion(a.check, "check"), ...checkUpdates(s, out.questionUpdates));
         break;
       case "advance": {
         const next = nextNodeId(s);
@@ -139,7 +139,7 @@ export const teacher: Role<TeachTurn> = {
         if (!next && a.nextPredict) errs.push("Nút cuối: nextPredict phải là null.");
         if (a.nextPredict) errs.push(...checkQuestion(a.nextPredict, "nextPredict"));
         if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
-        errs.push(...checkUpdates(s, a.questionUpdates));
+        errs.push(...checkUpdates(s, out.questionUpdates));
         break;
       }
       case "explain_back":
@@ -173,7 +173,7 @@ export const teacher: Role<TeachTurn> = {
           session: withEvents(ctx, s, [
             { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },
             { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
-          ], { ...lm, openQuestions: applyUpdates(s.openQuestions, a.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
+          ], { ...lm, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
           next: null,
         };
       }
@@ -183,7 +183,7 @@ export const teacher: Role<TeachTurn> = {
           { type: "feedback", nodeId: a.completedNodeId, text: a.feedback },
           { type: "node_done", nodeId: a.completedNodeId },
         ];
-        const openQuestions = applyUpdates(s.openQuestions, a.questionUpdates);
+        const openQuestions = applyUpdates(s.openQuestions, out.questionUpdates);
         if (a.nextNodeId && a.nextPredict) {
           const question = { ...a.nextPredict, id: ctx.newId() };
           events.push({ type: "question", role: "predict", nodeId: a.nextNodeId, dimension: null, question });
