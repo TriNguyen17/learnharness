@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -28,7 +28,11 @@ export const Settings = z.strictObject({
     extractor: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
     coach: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
     carder: ModelRef.default({ engine: "claude", model: "sonnet", effort: "low" }),
+    reviewer: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
+    researcher: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
   }),
+  /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
+  reviewLectures: z.boolean().default(true),
   enabledMethods: z.array(MethodId),
   vaultPath: z.string().nullable(),
 });
@@ -73,6 +77,25 @@ export const Assessment = z.strictObject({
   suggestions: z.array(z.string()),
 });
 export type Assessment = z.infer<typeof Assessment>;
+
+export const LectureReview = z.strictObject({
+  status: z.enum(["ok", "fixed", "failed"]),
+  issues: z.array(z.strictObject({ quote: z.string(), problem: z.string() })),
+});
+export type LectureReview = z.infer<typeof LectureReview>;
+/** Nguồn đọc thêm do vai researcher tìm trên web; link được server kiểm lại. */
+export const Source = z.strictObject({
+  title: z.string(),
+  url: z.string(),
+  type: z.enum(["book", "paper", "article", "video", "course", "docs"]),
+  why: z.string(),
+  level: z.enum(["beginner", "intermediate", "advanced"]),
+  /** 1: phải đọc (20% cho 80% giá trị), 2: nên đọc, 3: đọc thêm. */
+  priority: z.number().int().min(1).max(3),
+  link: z.enum(["ok", "dead", "unknown"]),
+  checkedAt: z.string(),
+});
+export type Source = z.infer<typeof Source>;
 
 export const ExerciseKind = z.enum(["apply", "find_bug", "counterexample", "reinvent"]);
 export type ExerciseKind = z.infer<typeof ExerciseKind>;
@@ -193,7 +216,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -213,6 +236,8 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({
     type: z.literal("explanation"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
     method: MethodId.nullable(),
+    /** Kết quả AI soát bài giảng; null nếu không soát (tắt trong Cài đặt, hoặc bài cũ). */
+    review: LectureReview.nullable().optional(),
   }),
   ev({ type: z.literal("feedback"), nodeId: z.string().nullable(), text: z.string() }),
   ev({ type: z.literal("plan"), message: z.string(), bigPicture: z.string(), metalearning: Metalearning, nodes: z.array(PlanNode) }),
@@ -275,6 +300,8 @@ export const Session = z.strictObject({
   graphedAt: z.string().nullable().default(null),
   /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
   practice: PracticeState.nullable().default(null),
+  /** Nguồn đọc thêm đã tìm cho buổi này. */
+  sources: z.array(Source).default([]),
   phase: Phase,
   learnerModel: z.string(),
   probeSummary: z.string().nullable(),

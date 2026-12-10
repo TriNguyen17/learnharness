@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Claim } from "../../shared/graph";
+import type { Source } from "../../shared/schemas";
 import type { Extraction } from "../graph";
 import type {
   Calibration, Expect, LearnerProfile, MaterialMeta, NewEvent, ProfileSynthesis, Question, QuestionRole, RoleName, Session, Settings,
@@ -20,6 +21,8 @@ export type RoleContext = {
   source?: Session | null;
   /** Mệnh đề cũ trong đồ thị liên quan tới buổi này (cho vai extractor). */
   related?: Claim[];
+  /** Nguồn đọc thêm đã kiểm link (buổi + môn). */
+  sources?: Source[];
   /** Buổi luyện tập: mệnh đề đang luyện và tiền đề của chúng. */
   practice?: { claims: Claim[]; premises: Claim[] };
 };

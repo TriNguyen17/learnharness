@@ -70,7 +70,9 @@ export class ClaudeEngine implements Engine {
         options: {
           model,
           ...(req.effort ? { effort: req.effort } : {}),
-          tools: [],
+          tools: req.tools ?? [],
+          // Chỉ các công cụ được liệt kê; mọi thứ khác (Bash, đọc file…) bị từ chối mà không hỏi.
+          ...(req.tools?.length ? { allowedTools: req.tools, permissionMode: "dontAsk" as const, maxTurns: req.maxTurns ?? 16 } : {}),
           settingSources: [],
           persistSession: false,
           strictMcpConfig: true,

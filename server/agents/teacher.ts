@@ -1,7 +1,7 @@
 import { topoOrder } from "../../shared/plan";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion } from "./context";
+import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
 import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
 
 export const MAX_MARKDOWN = 4000;
@@ -95,6 +95,7 @@ export const teacher: Role<TeachTurn> = {
       formatPlanStatus(s),
       node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
       formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
+      formatSources(ctx.sources),
       earlierSteps(s),
       currentNodeLog(s),
       formatOpenQuestions(s),
@@ -165,7 +166,7 @@ export const teacher: Role<TeachTurn> = {
         const check = { ...a.check, id: ctx.newId() };
         return {
           session: withEvents(ctx, s, [
-            { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method },
+            { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },
             { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
           ], { ...lm, openQuestions: applyUpdates(s.openQuestions, a.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
           next: null,

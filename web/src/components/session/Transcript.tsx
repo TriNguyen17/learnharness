@@ -5,7 +5,9 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
-import { Dumbbell, Eye, Lightbulb } from "lucide-react";
+import { Dumbbell, Eye, Lightbulb, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
 
@@ -63,6 +65,24 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
   );
 }
 
+/** Nhãn kết quả AI soát bài giảng; bấm để xem các chỗ đã sửa. */
+function ReviewBadge({ review }: { review: LectureReview | null }) {
+  const [open, setOpen] = useState(false);
+  if (!review) return null;
+  if (review.status === "failed") return <span className="text-[11px] text-faint" title="Model soát gặp lỗi; bài giảng giữ nguyên bản gốc.">chưa soát được</span>;
+  if (review.status === "ok") return <span className="flex items-center gap-1 text-[11px] text-good/80" title="Một model khác đã đọc soát, không thấy lỗi kiến thức."><ShieldCheck className="size-3" />đã soát</span>;
+  return (
+    <span className="relative">
+      <button type="button" onClick={() => setOpen(!open)} className="flex cursor-pointer items-center gap-1 text-[11px] text-star hover:underline"><ShieldCheck className="size-3" />đã sửa {review.issues.length} chỗ</button>
+      {open && (
+        <span className="absolute top-6 left-0 z-10 block w-[420px] rounded-lg border border-line-strong bg-surface p-3 text-xs shadow-[0_20px_40px_-20px_#000]">
+          {review.issues.map((x, i) => <span key={i} className="mb-2 block last:mb-0"><span className="text-muted line-through">{x.quote}</span><span className="mt-0.5 block text-text"><InlineMarkdown>{x.problem}</InlineMarkdown></span></span>)}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function Transcript({ s, methods, highlight }: { s: Session; methods: Methods; highlight?: string | null }) {
   const answers = new Map<string, AnswerEv>();
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
@@ -85,6 +105,7 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
             <div className="mb-1 flex items-center gap-2">
               <span className="text-xs font-medium text-nebula">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
               <MethodBadge id={e.method} methods={methods} />
+              <ReviewBadge review={e.review ?? null} />
               <span className="ml-auto"><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>

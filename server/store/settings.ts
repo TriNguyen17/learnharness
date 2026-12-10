@@ -13,7 +13,10 @@ export const DEFAULT_SETTINGS: Settings = {
     extractor: { engine: "claude", model: "sonnet", effort: "medium" },
     coach: { engine: "claude", model: "opus", effort: "medium" },
     carder: { engine: "claude", model: "sonnet", effort: "low" },
+    reviewer: { engine: "claude", model: "sonnet", effort: "medium" },
+    researcher: { engine: "claude", model: "opus", effort: "medium" },
   },
+  reviewLectures: true,
   enabledMethods: [...METHOD_IDS],
   vaultPath: null,
 };

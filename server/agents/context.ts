@@ -1,5 +1,6 @@
 // Dựng các khối văn bản đưa vào prompt người dùng (user prompt) của từng lượt.
 import { topoOrder } from "../../shared/plan";
+import type { Source } from "../../shared/schemas";
 import type { Answer, Assessment, Calibration, LearnerProfile, Question, Session } from "../../shared/schemas";
 
 const DIM_LABEL: Record<string, string> = {
@@ -157,4 +158,10 @@ export function formatSubjectMemory(subject: { name: string; field: string }, se
     out += `\n\n${b}`;
   }
   return out === head ? `${head}\n\n${blocks[0].slice(0, MAX_SUBJECT_MEMORY - head.length - 3)}…` : out;
+}
+
+/** Nguồn đọc thêm đã kiểm link, để AI có thể trích dẫn khi giảng hoặc lập lộ trình. */
+export function formatSources(sources: Source[] | undefined): string {
+  if (!sources?.length) return "";
+  return `# Nguồn đã kiểm (có thể trích dẫn, ghi rõ tên nguồn khi dùng)\n${sources.map((x) => `- [${x.title}](${x.url}): ${x.why}`).join("\n")}`;
 }

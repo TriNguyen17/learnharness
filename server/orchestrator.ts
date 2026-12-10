@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { topoOrder } from "../shared/plan";
 import type {
-  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, UsageEntry,
+  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, Source, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
@@ -23,6 +23,8 @@ import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
+import { reviewLecture } from "./reviewer";
+import { research } from "./researcher";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -200,6 +202,36 @@ export class Orchestrator {
     } finally {
       release();
     }
+  }
+
+  /** Tìm nguồn đáng đọc cho buổi (chạy ngoài khóa vì mất khoảng một phút), rồi lưu khi buổi đang rảnh. */
+  async research(id: string): Promise<Session> {
+    const s0 = await this.get(id);
+    if (s0.kind === "profile") throw new InputError("Buổi phỏng vấn không cần tìm nguồn.");
+    const [settings, file, subjectOf] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.subjects.resolver()]);
+    const sub = file.subjects.find((x) => x.id === subjectOf(s0));
+    const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor });
+    await this.idle(id);
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      const next = this.patch(s, { sources, usage: [...s.usage, usage] });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
+    }
+  }
+
+  /** Tìm nguồn đáng đọc cho cả một môn. */
+  async researchSubject(subjectId: string) {
+    const [settings, file, g] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.graph.load()]);
+    const sub = file.subjects.find((x) => x.id === subjectId);
+    if (!sub) throw new SubjectNotFound();
+    const steps = g.claims.filter((c) => c.subjectId === subjectId).slice(0, 12).map((c) => c.text);
+    const { sources, usage } = await research({ goal: `Học môn ${sub.name}`, context: sub.field, steps, subject: sub.name }, { settings, engineFor: this.d.engineFor });
+    console.log(`Tìm nguồn cho môn ${sub.name}: ${usage.input + usage.output} token.`);
+    return this.subjects.setSources(subjectId, sources);
   }
 
   /** Bỏ một tài liệu khỏi buổi (không được khi AI đang chạy lượt). */
@@ -404,6 +436,38 @@ export class Orchestrator {
     return parts.length ? parts.join("\n\n") : null;
   }
 
+  /** Soát các bài giảng mới của lượt này trước khi lưu; reviewer lỗi thì giữ bài gốc và ghi là chưa soát được. */
+  private async reviewNew(before: Session, after: Session, settings: Settings, signal: AbortSignal): Promise<Session> {
+    const old = new Set(before.events.map((e) => e.id));
+    let s = after;
+    for (const e of after.events) {
+      if (e.type !== "explanation" || old.has(e.id)) continue;
+      const node = after.plan?.nodes.find((n) => n.id === e.nodeId);
+      let patch: Partial<typeof e>;
+      let usage: UsageEntry | null = null;
+      try {
+        const r = await reviewLecture({ markdown: e.markdown, goal: after.goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId }, {
+          settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now,
+        });
+        patch = { markdown: r.markdown, review: r.review };
+        usage = r.usage;
+      } catch (err) {
+        if (signal.aborted) throw err;
+        console.error("Soát bài giảng lỗi:", (err as Error).message);
+        patch = { review: { status: "failed", issues: [] } };
+      }
+      s = { ...s, events: s.events.map((x) => (x.id === e.id ? ({ ...x, ...patch } as typeof x) : x)), usage: usage ? [...s.usage, usage] : s.usage };
+    }
+    return s;
+  }
+
+  /** Nguồn đã kiểm của buổi và của môn (bỏ link chết), để AI trích dẫn. */
+  private async sourcesFor(s: Session): Promise<Source[]> {
+    const [file, subjectOf] = await Promise.all([this.subjects.load(), this.subjects.resolver()]);
+    const sub = file.subjects.find((x) => x.id === subjectOf(s));
+    return [...s.sources, ...(sub?.sources ?? [])].filter((x) => x.link !== "dead").slice(0, 8);
+  }
+
   /** Mệnh đề đang luyện và tiền đề trực tiếp của chúng. */
   private async practiceFor(s: Session): Promise<{ claims: GraphData["claims"]; premises: GraphData["claims"] }> {
     const g = await this.graph.load();
@@ -462,6 +526,7 @@ export class Orchestrator {
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
         related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
         practice: roleName === "coach" ? await this.practiceFor(s) : undefined,
+        sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.sourcesFor(s) : undefined,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
@@ -475,12 +540,13 @@ export class Orchestrator {
       const usage: UsageEntry = {
         at: this.now(), role: roleName, engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage,
       };
-      const result = role.apply(ctx, res.output);
+      const result = role.apply(ctx, res.output) as ReturnType<typeof role.apply>;
       if (result.profile) {
         const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, ...result.profile };
         await this.d.saveProfile(p);
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
+      if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);
       if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
       if (result.practiceResult) await this.recordPractice(result.practiceResult);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
@@ -547,7 +613,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, sources: [], phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

@@ -32,6 +32,14 @@ export function demoResponder(req: EngineRequest): unknown {
       if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
       return { action: { kind: "respond", verdict: req.prompt.includes("8") ? "solved" : "off_track", hint: "", feedback: req.prompt.includes("8") ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
     }
+    case "reviewer":
+      return { ok: true, issues: [], corrected: null };
+    case "researcher":
+      return { sources: [
+        { title: "(Demo) Calculus, Gilbert Strang (MIT OpenCourseWare)", url: "https://ocw.mit.edu/courses/res-18-001-calculus-fall-2023/", type: "book", why: "Chương 2 giải thích đạo hàm từ độ dốc, rất trực quan.", level: "beginner", priority: 1 },
+        { title: "(Demo) Essence of Calculus, 3Blue1Brown", url: "https://www.3blue1brown.com/topics/calculus", type: "video", why: "Video trực quan về đạo hàm và giới hạn (tiếng Anh).", level: "beginner", priority: 1 },
+        { title: "(Demo) Khan Academy: Derivatives", url: "https://www.khanacademy.org/math/calculus-1", type: "course", why: "Bài tập luyện có chấm tự động.", level: "beginner", priority: 2 },
+      ] };
     case "carder":
       return { ok: false, issues: ["(Demo) Mặt trước nên hỏi \"vì sao\" thay vì hỏi định nghĩa."], front: "Vì sao độ dốc tại một điểm phải lấy giới hạn?", back: "Vì một điểm không cho được tỉ số thay đổi; phải xét hai điểm sát dần." };
     case "extractor":

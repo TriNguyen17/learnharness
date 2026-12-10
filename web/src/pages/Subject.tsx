@@ -1,4 +1,4 @@
-import { CalendarClock, CircleDashed, Dumbbell, Loader2, Pencil, Plus, RotateCcw, Signpost, Trash2 } from "lucide-react";
+import { BookMarked, CalendarClock, CircleDashed, Dumbbell, Loader2, Pencil, Plus, RotateCcw, Signpost, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { subjectStats } from "../../../shared/subjects";
 import { api } from "../api";
@@ -8,6 +8,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Progress, SessionTable } from "../components/SessionTable";
 import { SubjectDialog } from "../components/SubjectDialog";
 import { SubjectLibrary } from "../components/SubjectLibrary";
+import { SourceList } from "../components/Sources";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { dueLabel, relTime } from "../labels";
@@ -85,6 +86,12 @@ export function SubjectPage({ id }: { id: string }) {
           <SessionTable sessions={mine} subjects={subjects} showSubject={false} title="Buổi học trong môn" empty="Môn này chưa có buổi học nào. Bấm 'Buổi học mới' để bắt đầu." />
           <div className="flex flex-col gap-5">
             {subject && <SubjectLibrary subject={subject} />}
+            {subject && (
+              <Card>
+                <CardHeader icon={<BookMarked />}><CardTitle>Nguồn đáng đọc</CardTitle></CardHeader>
+                <CardContent><SourceList sources={subject.sources} onSearch={async () => { await api.researchSubject(subject.id); libraryChanged(); }} /></CardContent>
+              </Card>
+            )}
             <Card>
               <CardHeader icon={<CalendarClock />}><CardTitle>Lịch ôn</CardTitle></CardHeader>
               <CardContent className="py-3">

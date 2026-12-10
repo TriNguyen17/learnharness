@@ -13,6 +13,9 @@ export type EngineRequest = {
   signal: AbortSignal;
   /** Ảnh hoặc PDF gửi kèm (base64), đặt trước phần chữ của prompt. */
   attachments?: { mediaType: string; data: string }[];
+  /** Công cụ được phép (chỉ vai researcher: WebSearch, WebFetch). Mặc định không có công cụ nào. */
+  tools?: string[];
+  maxTurns?: number;
   meta: { sessionId: string; goalType: GoalType; currentNodeId: string | null; nextNodeId: string | null };
 };
 

@@ -19,7 +19,7 @@ const EFFORTS: { id: Effort; label: string }[] = [
   { id: "low", label: "low" }, { id: "medium", label: "medium" }, { id: "high", label: "high" },
   { id: "xhigh", label: "xhigh" }, { id: "max", label: "max (chậm, tốn hạn mức)" },
 ];
-const ROLES: RoleName[] = ["profiler", "prober", "planner", "teacher", "coach", "reader", "extractor", "carder"];
+const ROLES: RoleName[] = ["profiler", "prober", "planner", "teacher", "reviewer", "coach", "researcher", "reader", "extractor", "carder"];
 
 function StatusCard({ status }: { status: Status | null }) {
   if (!status) return <p className="text-sm text-muted">Đang kiểm tra Claude Code…</p>;
@@ -119,6 +119,9 @@ export function Settings() {
           <Card id="models" className="scroll-mt-8">
             <CardHeader icon={<Bot />} meta="Mức suy nghĩ cao hơn thì chậm hơn và tốn hạn mức hơn"><CardTitle>Model AI cho từng vai</CardTitle></CardHeader>
             <div className="divide-y divide-line">
+              <Row title="Soát bài giảng" hint="Một model khác đọc lại từng bài giảng trước khi bạn thấy, sửa lỗi sai kiến thức. Tốn thêm một lượt AI mỗi bài.">
+                <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
+              </Row>
               {ROLES.map((r) => (
                 <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
                   <div className="grid grid-cols-2 gap-3">

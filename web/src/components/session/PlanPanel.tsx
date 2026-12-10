@@ -6,6 +6,7 @@ import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from 
 import { api } from "../../api";
 import { useDropTarget, useUploader } from "../../drop";
 import { UploadQueue } from "../UploadQueue";
+import { SourceList } from "../Sources";
 import { cn } from "../../lib/cn";
 import { InlineMarkdown } from "../Markdown";
 
@@ -162,6 +163,7 @@ export function PlanPanel({ s }: { s: Session }) {
         ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}
       </Section>
       {s.kind === "learn" && <MaterialsPanel s={s} />}
+      {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact /></Section>}
     </aside>
   );
 }
