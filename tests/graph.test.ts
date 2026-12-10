@@ -1,0 +1,115 @@
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { depths, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { mergeExtraction, type Extraction } from "../server/graph";
+import { extractor } from "../server/agents/extractor";
+import { renderClaimNote, claimFileName } from "../server/obsidian";
+import { DEFAULT_SETTINGS } from "../server/store/settings";
+import { parseHash } from "../web/src/router";
+import { answer, choiceQ, makeSession } from "./helpers";
+import type { Session } from "../shared/schemas";
+
+const claim = (id: string, text: string, subjectId: string | null = null, o: Partial<Claim> = {}): Claim => ({
+  id, text, kind: "concept", subjectId, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", ...o,
+});
+
+test("depths gives the longest premise chain; wouldCycle detects a cycle through existing edges", () => {
+  const edges = [{ from: "a", to: "b" }, { from: "b", to: "c" }, { from: "a", to: "c" }];
+  const d = depths(["a", "b", "c", "z"], edges);
+  expect([d.get("a"), d.get("b"), d.get("c"), d.get("z")]).toEqual([0, 1, 2, 0]);
+  expect(wouldCycle(edges, "c", "a")).toBe(true);
+  expect(wouldCycle(edges, "a", "c")).toBe(false);
+});
+
+test("relatedClaims ranks by shared words without diacritics and prefers the same subject", () => {
+  const g: GraphData = { version: 1, claims: [claim("1", "Đạo hàm là độ dốc tức thời", "m"), claim("2", "Đạo hàm của hằng số bằng 0", "x"), claim("3", "Nguyên hàm ngược với đạo hàm", "m"), claim("4", "Python có list comprehension", "p")], edges: [] };
+  const r = relatedClaims(g, "dao ham va do doc", "m", 2);
+  expect(r.map((c) => c.id)).toEqual(["1", "3"]);
+  expect(relatedClaims(g, "lịch sử La Mã", null, 5)).toEqual([]);
+});
+
+const ex = (o: Partial<Extraction> = {}): Extraction => ({
+  sessionId: "s1",
+  claims: [
+    { key: "k1", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept", nodeId: "a", eventId: "e1", evidence: { correct: 1, total: 1 } },
+    { key: "k2", text: "đạo hàm là độ dốc tức thời", kind: "fact", nodeId: "b", eventId: "e2", evidence: { correct: 0, total: 1 } },
+    { key: "k3", text: "Quy tắc lũy thừa", kind: "procedure", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+  ],
+  same: [{ key: "k1", id: "old1" }],
+  edges: [{ from: "k1", to: "k3" }, { from: "k3", to: "k1" }, { from: "k3", to: "k3" }, { from: "k1", to: "ghost" }, { from: "k1", to: "k3" }, { from: "old2", to: "k3" }],
+  ...o,
+});
+
+test("mergeExtraction: same-as links and duplicate text merge into existing claims; edges resolved without cycles, duplicates or unknown ids", () => {
+  const g: GraphData = { version: 1, claims: [claim("old1", "Định nghĩa đạo hàm", "m", { evidence: { correct: 2, total: 3 } }), claim("old2", "Đạo hàm là độ dốc tức thời", "m")], edges: [] };
+  let n = 0;
+  const { graph, added, touched } = mergeExtraction(g, ex(), "m", "2026-12-10T00:00:00.000Z", () => `new${++n}`);
+  expect(added).toBe(1);
+  expect(touched.sort()).toEqual(["new1", "old1", "old2"]);
+  const old1 = graph.claims.find((c) => c.id === "old1")!;
+  expect(old1.sources).toEqual([{ sessionId: "s1", nodeId: "a", eventId: "e1" }]);
+  expect(old1.evidence).toEqual({ correct: 3, total: 4 });
+  expect(graph.claims.find((c) => c.id === "old2")!.sources[0].nodeId).toBe("b");
+  expect(graph.claims.find((c) => c.id === "new1")).toMatchObject({ text: "Quy tắc lũy thừa", kind: "procedure", subjectId: "m" });
+  expect(graph.edges).toEqual([{ from: "old1", to: "new1" }, { from: "old2", to: "new1" }]);
+});
+
+function learned(): Session {
+  return makeSession({
+    id: "s1", title: "Đạo hàm", goal: "Hiểu đạo hàm", phase: "done", currentNodeId: null, completedNodeIds: ["a"],
+    plan: { message: "", bigPicture: "", metalearning: { why: "", concepts: [], facts: [], procedures: [], how: "" }, nodes: [{ id: "a", title: "Độ dốc", summary: "", dependsOn: [] }] },
+    events: [
+      { id: "ex1", at: "t", type: "explanation", nodeId: "a", markdown: "…", isRepair: false, stepSummary: "Độ dốc là tỉ số thay đổi", method: null },
+      { id: "q1", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "c1", prompt: "Độ dốc của y=2x?" }) },
+      { id: "a1", at: "t", type: "answer", answer: answer({ questionId: "c1", choiceIndex: 0, confidence: 80 }), correct: true },
+      { id: "f1", at: "t", type: "finish", feedback: "ok", gaps: ["giới hạn"], nextSteps: [] },
+    ],
+  });
+}
+
+const ctx = (session: Session, related: Claim[] = []) => ({
+  session, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: DEFAULT_SETTINGS,
+  expect: "extract" as const, now: "2026-12-10T00:00:00.000Z", newId: () => "n", materials: [], related,
+});
+
+test("extractor prompt lists learned steps and existing claim ids; check rejects unknown node, unknown same-as id and dangling edges", () => {
+  const c = ctx(learned(), [claim("old1", "Định nghĩa đạo hàm")]);
+  const p = extractor.prompt(c);
+  expect(p).toContain("Độ dốc là tỉ số thay đổi");
+  expect(p).toContain("[old1] Định nghĩa đạo hàm");
+  expect(p).toContain("Độ dốc của y=2x? → đúng");
+  const ok = { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [{ key: "k1", id: "old1" }], edges: [] };
+  expect(extractor.check(c, ok as never)).toEqual([]);
+  expect(extractor.check(c, { ...ok, claims: [{ ...ok.claims[0], nodeId: "zz" }] } as never).join()).toContain("zz");
+  expect(extractor.check(c, { ...ok, same: [{ key: "k1", id: "nope" }] } as never).join()).toContain("nope");
+  expect(extractor.check(c, { ...ok, edges: [{ from: "k1", to: "k9" }] } as never).join()).toContain("k9");
+});
+
+test("extractor apply stamps graphedAt and returns an extraction with the step's explanation event and check evidence", () => {
+  const r = extractor.apply(ctx(learned()), { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  expect(r.session.graphedAt).toBe("2026-12-10T00:00:00.000Z");
+  expect(r.next).toBeNull();
+  expect(r.extraction?.claims[0]).toMatchObject({ eventId: "ex1", evidence: { correct: 1, total: 1 } });
+});
+
+test("claim notes link premises, conclusions and the source session note, and keep the learner's notes", () => {
+  const g: GraphData = { version: 1, claims: [claim("aaaaaa1", "Giới hạn"), claim("bbbbbb2", "Đạo hàm", null, { sources: [{ sessionId: "s1", nodeId: "a", eventId: "e" }] }), claim("cccccc3", "Quy tắc lũy thừa")], edges: [{ from: "aaaaaa1", to: "bbbbbb2" }, { from: "bbbbbb2", to: "cccccc3" }] };
+  const note = renderClaimNote(g.claims[1], g, new Map([["s1", { title: "Buổi đạo hàm", createdAt: "2026-12-10T00:00:00.000Z" }]]), "x\n## Ghi chú của tôi\nnhớ kỹ");
+  expect(note).toContain("lh_managed: true");
+  expect(note).toContain(`[[${claimFileName(g.claims[0]).slice(0, -3)}]]`);
+  expect(note).toContain(`[[${claimFileName(g.claims[2]).slice(0, -3)}]]`);
+  expect(note).toContain("[[2026-12-10 - Buổi đạo hàm (s1)]]");
+  expect(note).toContain("## Ghi chú của tôi\nnhớ kỹ");
+  expect(claimFileName(claim("abcdef99", 'Câu "khó"?'))).toBe("Câu -khó-- (abcdef).md");
+});
+
+test("parseHash reads the event anchor for sessions and the graph route with a selected claim", () => {
+  expect(parseHash("#/s/abc?e=ev1")).toEqual({ name: "session", id: "abc", eventId: "ev1" });
+  expect(parseHash("#/s/abc")).toEqual({ name: "session", id: "abc", eventId: null });
+  expect(parseHash("#/graph")).toEqual({ name: "graph", claimId: null });
+  expect(parseHash("#/graph?c=k1")).toEqual({ name: "graph", claimId: "k1" });
+});
+
+void mkdtemp; void readdir; void readFile; void tmpdir; void join;

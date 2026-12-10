@@ -16,6 +16,7 @@ import type { Status } from "./status";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
+import { GraphStore } from "./store/graph";
 import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
@@ -65,6 +66,7 @@ export function createApp(d: AppDeps): Hono {
   const store = new SessionStore(d.dir);
   const subjects = new SubjectStore(d.dir);
   const voice = new VoiceRelay();
+  const graphStore = new GraphStore(d.dir);
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
@@ -172,6 +174,8 @@ export function createApp(d: AppDeps): Hono {
     await subjects.assign(c.req.param("id"), subjectId);
     return c.json({ ok: true });
   });
+  app.get("/api/graph", async (c) => c.json(await graphStore.load()));
+  app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));
   app.post("/api/subjects", async (c) => c.json(await subjects.create(await body(c, SubjectInput)), 201));
   app.put("/api/subjects/:id", async (c) => c.json(await subjects.update(c.req.param("id"), await body(c, SubjectInput))));

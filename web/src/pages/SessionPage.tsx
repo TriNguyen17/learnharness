@@ -1,4 +1,4 @@
-import { CalendarClock, CheckCircle2, ChevronDown, Hand, Library, Loader2, Map as MapIcon, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, Hand, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -110,12 +110,19 @@ function DonePanel({ s }: { s: Session }) {
           try { go(`/s/${(await api.review(s.id)).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
         }}>{busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}Ôn lại buổi này</Button>
       </div>
+      <div className="flex items-center gap-4 border-t border-line pt-3">
+        <Network className="size-5 text-nebula" />
+        <p className="flex-1 text-[13.5px] text-muted">{s.graphedAt ? "Đã ghi các mệnh đề của buổi này vào đồ thị tri thức." : "Buổi này chưa có trong đồ thị tri thức."}</p>
+        {s.graphedAt
+          ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
+          : <Button size="sm" disabled={busy} onClick={async () => { try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } }}><Network />Ghi vào đồ thị</Button>}
+      </div>
       <ErrorNote message={error} />
     </div>
   );
 }
 
-export function SessionPage({ id }: { id: string }) {
+export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
   const { session: s, connected } = useSession(id);
   const [methods, setMethods] = useState(new Map<string, MethodCard>());
   const [calibration, setCalibration] = useState<Calibration | null>(null);
@@ -126,7 +133,17 @@ export function SessionPage({ id }: { id: string }) {
 
   useEffect(() => { api.methods().then((ms) => setMethods(new Map(ms.map((m) => [m.id, m])))).catch(() => {}); }, []);
   useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [s?.events.length, s?.turn.status]);
+  // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
+  const anchored = useRef(false);
+  useEffect(() => {
+    if (!s) return;
+    if (eventId && !anchored.current) {
+      anchored.current = true;
+      setTimeout(() => document.getElementById(`ev-${eventId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+      return;
+    }
+    if (!eventId) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [s?.events.length, s?.turn.status, eventId]);
 
   if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
 
@@ -176,7 +193,7 @@ export function SessionPage({ id }: { id: string }) {
         <Header s={s} calibration={calibration} connected={connected} />
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-10 py-8">
-            <Transcript s={s} methods={methods} />
+            <Transcript s={s} methods={methods} highlight={eventId} />
             {error && <ErrorNote message={error} />}
             {dock && <div className={running ? "" : "animate-rise"}>{dock}</div>}
             <div ref={bottom} className="h-4" />

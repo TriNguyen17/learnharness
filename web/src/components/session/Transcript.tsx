@@ -61,7 +61,7 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
   );
 }
 
-export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
+export function Transcript({ s, methods, highlight }: { s: Session; methods: Methods; highlight?: string | null }) {
   const answers = new Map<string, AnswerEv>();
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
@@ -120,5 +120,14 @@ export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
     }
   });
 
-  return <div className="flex flex-col gap-5">{items}</div>;
+  // Mỗi đoạn có mốc #ev-<id> để đồ thị tri thức mở đúng chỗ đã học.
+  return (
+    <div className="flex flex-col gap-5">
+      {items.map((el, i) => el && (
+        <div key={s.events[i].id} id={`ev-${s.events[i].id}`} className={cn("scroll-mt-24 rounded-xl transition-shadow duration-700", highlight === s.events[i].id && "shadow-[0_0_0_2px_var(--color-star),0_0_40px_-10px_var(--color-star)]")}>
+          {el}
+        </div>
+      ))}
+    </div>
+  );
 }

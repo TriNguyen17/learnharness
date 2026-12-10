@@ -9,6 +9,7 @@ import { SessionHub } from "../server/hub";
 import { ConflictError, InputError, Orchestrator, type Exporter } from "../server/orchestrator";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
+import { GraphStore } from "../server/store/graph";
 import { loadSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
 import { choiceQ, openQ } from "./helpers";
@@ -74,6 +75,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   t.queues.prober.push(probeAsk(), probeDone());
   t.queues.planner.push(planOut());
   t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], edges: [{ from: "k1", to: "k2" }] });
   let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
   expect(s.turn.status).toBe("running");
   await t.orch.idle(s.id);
@@ -96,6 +98,13 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
   expect(s.phase).toBe("done");
   expect(s.turn.status).toBe("idle");
+  // Xong buổi thì tự ghi vào đồ thị tri thức.
+  expect(s.graphedAt).not.toBeNull();
+  const g = await new GraphStore(t.dir).load();
+  expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A", "Mệnh đề B"]);
+  expect(g.claims[0].sources[0]).toMatchObject({ sessionId: s.id, nodeId: "a" });
+  expect(g.edges).toHaveLength(1);
+  expect(s.usage.at(-1)?.role).toBe("extractor");
   const types = s.events.map((e) => e.type);
   expect(types.slice(0, 2)).toEqual(["goal", "question"]);
   expect(types).toContain("probe_done");
@@ -326,4 +335,33 @@ test("usage appended per engine call; exportSession called after each save; expo
   expect(t.exported.sessions.length).toBeGreaterThanOrEqual(2);
   expect(t.published.length).toBe(t.exported.sessions.length);
   expect(t.published.at(-1)?.turn.status).toBe("idle");
+});
+
+
+test("a failed graph extraction leaves the session done and idle with a note; extract() retries it; prober then sees related claims", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push(() => { throw new EngineError("Hết hạn mức", true); });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm và độ dốc", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 5; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.turn.status).toBe("idle");
+  expect(s.graphedAt).toBeNull();
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
+  await expect(t.orch.extract(s.id)).rejects.toBeInstanceOf(InputError);
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  const s2 = await t.orch.createLearnSession({ goal: "Đạo hàm của hàm hợp, độ dốc", context: "", goalType: "deep" });
+  await t.orch.idle(s2.id);
+  const probePrompt = t.engine.calls.filter((c) => c.role === "prober").at(-1)!.prompt;
+  expect(probePrompt).toContain("# Đồ thị tri thức liên quan");
+  expect(probePrompt).toContain("Đạo hàm là độ dốc tức thời");
 });

@@ -1,4 +1,6 @@
-import { BookOpen, CornerDownLeft, FolderOpen, LayoutDashboard, Library, Plus, RotateCcw, Search, Settings2, UserRound } from "lucide-react";
+import { BookOpen, CornerDownLeft, FolderOpen, LayoutDashboard, Library, Network, Plus, RotateCcw, Search, Settings2, UserRound } from "lucide-react";
+import type { Claim } from "../../../shared/graph";
+import { api } from "../api";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fold } from "../../../shared/subjects";
 import { PHASE } from "../labels";
@@ -19,6 +21,8 @@ export function CommandPalette() {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const { sessions, subjects } = useLibrary(open);
+  const [claims, setClaims] = useState<Claim[]>([]);
+  useEffect(() => { if (open) api.graph().then((g) => setClaims(g.claims)).catch(() => {}); }, [open]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -42,6 +46,7 @@ export function CommandPalette() {
       { id: "p-new", group: "Đi tới", label: "Buổi học mới", icon: <Plus />, to: "/", keys: "buoi hoc moi tao" },
       { id: "p-home", group: "Đi tới", label: "Tổng quan", icon: <LayoutDashboard />, to: "/", keys: "tong quan trang chu" },
       { id: "p-subjects", group: "Đi tới", label: "Môn học", icon: <Library />, to: "/subjects", keys: "mon hoc" },
+      { id: "p-graph", group: "Đi tới", label: "Đồ thị tri thức", icon: <Network />, to: "/graph", keys: "do thi tri thuc menh de" },
       { id: "p-profile", group: "Đi tới", label: "Hồ sơ học", icon: <UserRound />, to: "/profile", keys: "ho so" },
       { id: "p-settings", group: "Đi tới", label: "Cài đặt", icon: <Settings2 />, to: "/settings", keys: "cai dat model" },
     ];
@@ -55,11 +60,15 @@ export function CommandPalette() {
         icon: s.reviewOf ? <RotateCcw /> : s.kind === "profile" ? <UserRound /> : <BookOpen />, to: `/s/${s.id}`, keys: fold(`${s.title} ${sub?.name ?? ""} ${sub?.field ?? ""}`),
       };
     });
+    const know: Item[] = claims.map((c) => ({
+      id: `c-${c.id}`, group: "Mệnh đề trong đồ thị", label: c.text.replace(/\$/g, ""), hint: c.subjectId ? byId.get(c.subjectId)?.name : undefined,
+      icon: <Network />, to: `/graph?c=${c.id}`, keys: fold(c.text),
+    }));
     const words = fold(q).split(/\s+/).filter(Boolean);
     const hit = (i: Item) => words.every((w) => i.keys.includes(w) || fold(i.label).includes(w));
     if (!words.length) return [...pages.slice(0, 3), ...subs.slice(0, 6), ...sess.slice(0, 6)];
-    return [...pages.filter(hit), ...subs.filter(hit), ...sess.filter(hit).slice(0, 12)];
-  }, [q, sessions, subjects]);
+    return [...pages.filter(hit), ...subs.filter(hit), ...sess.filter(hit).slice(0, 12), ...know.filter(hit).slice(0, 8)];
+  }, [q, sessions, subjects, claims]);
 
   const pick = (i: Item | undefined) => {
     if (!i) return;

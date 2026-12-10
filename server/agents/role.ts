@@ -1,4 +1,6 @@
 import type { z } from "zod";
+import type { Claim } from "../../shared/graph";
+import type { Extraction } from "../graph";
 import type {
   Calibration, Expect, LearnerProfile, MaterialMeta, NewEvent, ProfileSynthesis, Question, QuestionRole, RoleName, Session, Settings,
 } from "../../shared/schemas";
@@ -16,9 +18,11 @@ export type RoleContext = {
   subjectMemory?: string | null;
   /** Buổi học gốc khi session.reviewOf khác null. */
   source?: Session | null;
+  /** Mệnh đề cũ trong đồ thị liên quan tới buổi này (cho vai extractor). */
+  related?: Claim[];
 };
 
-export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis };
+export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis; extraction?: Extraction };
 
 export interface Role<T> {
   name: RoleName;

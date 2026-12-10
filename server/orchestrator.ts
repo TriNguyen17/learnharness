@@ -18,6 +18,10 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
+import { MASTERY_LABEL, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { extractor } from "./agents/extractor";
+import { mergeExtraction } from "./graph";
+import { GraphStore } from "./store/graph";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -41,6 +45,7 @@ export class NotFoundError extends Error {
 
 export interface Exporter {
   exportSession(s: Session): Promise<void>;
+  exportClaims?(g: GraphData, ids: string[], sessions: Map<string, { title: string; createdAt: string }>): Promise<void>;
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
 }
 
@@ -60,7 +65,7 @@ export type OrchestratorDeps = {
 export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean; usage?: UsageEntry | null };
 
 /** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
-const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher };
+const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher, extractor };
 const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
 export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
 
@@ -80,6 +85,12 @@ export class Orchestrator {
 
   private get subjects(): SubjectStore {
     return new SubjectStore(this.d.dir);
+  }
+
+  /** Một GraphStore dùng chung để các lần ghi đồ thị nối đuôi nhau. */
+  private graphStore?: GraphStore;
+  private get graph(): GraphStore {
+    return (this.graphStore ??= new GraphStore(this.d.dir));
   }
 
   async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null }): Promise<Session> {
@@ -141,6 +152,20 @@ export class Orchestrator {
   /** Lấy chữ từ một file; ảnh và PDF scan nhờ vai reader (Claude) chép lại. */
   readMaterial(name: string, bytes: Uint8Array): Promise<MaterialInput> {
     return readMaterial(name, bytes, { loadSettings: this.d.loadSettings, engineFor: this.d.engineFor });
+  }
+
+  /** Ghi một buổi đã xong vào đồ thị tri thức (buổi cũ, hoặc khi lượt ghi tự động bị lỗi). */
+  async extract(id: string): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.kind !== "learn" || s.phase !== "done") throw new InputError("Chỉ ghi vào đồ thị buổi học đã hoàn thành.");
+      if (s.graphedAt) throw new InputError("Buổi này đã được ghi vào đồ thị.");
+      if (s.turn.status === "running") throw new ConflictError();
+      return await this.start(s, "extractor", "extract");
+    } finally {
+      release();
+    }
   }
 
   /** Bỏ một tài liệu khỏi buổi (không được khi AI đang chạy lượt). */
@@ -312,12 +337,36 @@ export class Orchestrator {
   private async memoryFor(s: Session, all: Session[]): Promise<string | null> {
     if (s.kind !== "learn") return null;
     const subjects = this.subjects;
-    const [file, subjectOf] = await Promise.all([subjects.load(), subjects.resolver()]);
+    const [file, subjectOf, graph] = await Promise.all([subjects.load(), subjects.resolver(), this.graph.load()]);
     const id = subjectOf(s);
     const sub = id ? file.subjects.find((x) => x.id === id) : undefined;
-    if (!sub) return null;
-    const peers = all.filter((x) => x.kind === "learn" && x.id !== s.id && x.id !== s.reviewOf && subjectOf(x) === id);
-    return formatSubjectMemory(sub, peers);
+    const peers = sub ? all.filter((x) => x.kind === "learn" && x.id !== s.id && x.id !== s.reviewOf && subjectOf(x) === id) : [];
+    // Mệnh đề liên quan trong đồ thị, kể cả của môn khác: buổi mới nối được với kiến thức cũ.
+    const related = relatedClaims(graph, `${s.goal} ${s.context}`, id, 15).filter((c) => !c.sources.some((x) => x.sessionId === s.id));
+    const graphPart = related.length
+      ? `# Đồ thị tri thức liên quan\nMệnh đề người học đã học ở các buổi trước, kèm mức hiểu theo câu kiểm tra.\n${related.map((c) => `- ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}`
+      : "";
+    const parts = [sub ? formatSubjectMemory(sub, peers) : null, graphPart].filter(Boolean);
+    return parts.length ? parts.join("\n\n") : null;
+  }
+
+  /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
+  private async relatedFor(s: Session): Promise<GraphData["claims"]> {
+    const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
+    const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
+    const query = `${s.goal} ${(s.plan?.nodes ?? []).map((n) => n.title).join(" ")} ${steps}`;
+    return relatedClaims(graph, query, subjectOf(s), 60);
+  }
+
+  /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
+  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[]): Promise<void> {
+    const subjectId = (await this.subjects.resolver())(s);
+    const { graph, touched } = await this.graph.change((g) => {
+      const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
+      return { graph: r.graph, out: r };
+    });
+    const sessions = new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]));
+    await this.d.exporter?.exportClaims?.(graph, touched, sessions).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
@@ -335,6 +384,7 @@ export class Orchestrator {
         materials: await this.materialsFor(s),
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
+        related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
@@ -354,7 +404,10 @@ export class Orchestrator {
         await this.d.saveProfile(p);
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
-      const nxt = result.next;
+      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
+      // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
+      const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt;
+      const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
       s = {
         ...result.session,
         usage: [...result.session.usage, usage],
@@ -367,6 +420,15 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
+      if (roleName === "extractor" && !controller.signal.aborted) {
+        // Ghi đồ thị lỗi không làm hỏng buổi học đã xong: để buổi ở trạng thái rảnh, kèm ghi chú để thử lại.
+        try {
+          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: `Chưa ghi được buổi này vào đồ thị tri thức (${message}). Bấm "Ghi vào đồ thị" để thử lại.` }]));
+        } catch (saveErr) {
+          console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
+        }
+        return null;
+      }
       try {
         await this.save({ ...s, updatedAt: this.now(), turn: { status: "error", role: roleName, expect, error: message, startedAt: s.turn.startedAt } });
       } catch (saveErr) {
@@ -407,7 +469,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

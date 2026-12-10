@@ -72,6 +72,19 @@ export const Assessment = z.strictObject({
 });
 export type Assessment = z.infer<typeof Assessment>;
 
+/** Vai extractor: rút mệnh đề nguyên tử và chuỗi suy luận từ một buổi đã học xong. */
+export const ExtractTurn = z.strictObject({
+  claims: z.array(z.strictObject({
+    key: z.string(),
+    text: z.string(),
+    kind: z.enum(["concept", "fact", "procedure"]),
+    nodeId: z.string().nullable(),
+  })),
+  same: z.array(z.strictObject({ key: z.string(), id: z.string() })),
+  edges: z.array(z.strictObject({ from: z.string(), to: z.string() })),
+});
+export type ExtractTurn = z.infer<typeof ExtractTurn>;
+
 export const ProbeTurn = z.strictObject({
   learnerModel: z.string(),
   action: z.discriminatedUnion("kind", [
@@ -226,6 +239,8 @@ export const Session = z.strictObject({
   goalType: GoalType,
   /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
   reviewOf: z.string().nullable().default(null),
+  /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */
+  graphedAt: z.string().nullable().default(null),
   phase: Phase,
   learnerModel: z.string(),
   probeSummary: z.string().nullable(),

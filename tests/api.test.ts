@@ -249,3 +249,12 @@ test("subject library: add and remove files; a new session in that subject sees 
   expect((await t.json("DELETE", `/api/subjects/${sub.id}/materials/nope`)).status).toBe(404);
   expect((await t.app.request(`/api/subjects/khong-co/materials`, { method: "POST", body: f })).status).toBe(404);
 });
+
+
+test("GET /api/graph returns claims and edges; POST /api/sessions/:id/graph refuses unfinished sessions", async () => {
+  const t = await setup();
+  expect(await (await t.json("GET", "/api/graph")).json()).toEqual({ version: 1, claims: [], edges: [] });
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  expect((await t.json("POST", `/api/sessions/${s.id}/graph`)).status).toBe(400);
+});

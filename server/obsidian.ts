@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import type { Exporter } from "./orchestrator";
+import { MASTERY_LABEL, mastery, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
 const NOTES = "## Ghi chú của tôi";
@@ -128,6 +129,38 @@ export function renderProfileNote(p: LearnerProfile, c: Calibration, existing: s
   return withNotes(parts.join("\n\n") + "\n", existing);
 }
 
+const KNOWLEDGE = "Kiến thức";
+const KIND_VI = { concept: "khái niệm", fact: "điều cần nhớ", procedure: "cách làm" } as const;
+
+/** Tên note mệnh đề: "<rút gọn> (<6 ký tự id>).md". */
+export function claimFileName(c: Pick<Claim, "id" | "text">): string {
+  const clean = c.text.replace(/\$[^$]*\$/g, (m) => m.slice(1, -1)).replace(/[\\/:*?"<>|#^[\]$]/g, "-").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "Mệnh đề";
+  return `${clean} (${c.id.slice(0, 6)}).md`;
+}
+const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
+
+/** Note của một mệnh đề: tiền đề, kết luận và buổi học gốc đều là [[wikilink]], để graph view của Obsidian là mind graph. */
+export function renderClaimNote(c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string }>, existing: string | null): string {
+  const byId = new Map(g.claims.map((x) => [x.id, x]));
+  const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
+  const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
+  const srcs = [...new Set(c.sources.map((s) => s.sessionId))].map((id) => {
+    const s = sessions.get(id);
+    return s ? link(noteFileName(s.title, s.createdAt, id)) : null;
+  }).filter(Boolean);
+  const m = mastery(c);
+  const body = [
+    frontmatter({ lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]" }),
+    c.text,
+    "",
+    pre.length ? `## Tiền đề\n${pre.map((x) => `- ${link(claimFileName(x))}`).join("\n")}\n` : "",
+    post.length ? `## Dẫn tới\n${post.map((x) => `- ${link(claimFileName(x))}`).join("\n")}\n` : "",
+    srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
+    c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",
+  ].filter((x) => x !== "").join("\n");
+  return withNotes(body, existing);
+}
+
 async function readOrNull(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch(() => null);
 }
@@ -149,6 +182,17 @@ export class ObsidianExporter implements Exporter {
     const dir = join(vault, DIR, SESSIONS);
     await mkdir(dir, { recursive: true });
     await writeManaged(join(dir, noteFileName(s.title, s.createdAt, s.id)), (ex) => renderSessionNote(s, ex));
+  }
+
+  /** Ghi note cho các mệnh đề vừa thêm hoặc đổi, và các mệnh đề nối với chúng (để link hai chiều đúng). */
+  async exportClaims(g: GraphData, ids: string[], sessions: Map<string, { title: string; createdAt: string }>): Promise<void> {
+    const vault = await this.vaultPath();
+    if (!vault || !ids.length) return;
+    const dir = join(vault, DIR, KNOWLEDGE);
+    await mkdir(dir, { recursive: true });
+    const want = new Set(ids);
+    for (const e of g.edges) if (want.has(e.from) || want.has(e.to)) { want.add(e.from); want.add(e.to); }
+    for (const c of g.claims) if (want.has(c.id)) await writeManaged(join(dir, claimFileName(c)), (ex) => renderClaimNote(c, g, sessions, ex));
   }
 
   async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {

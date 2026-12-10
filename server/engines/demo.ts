@@ -22,6 +22,17 @@ export function demoResponder(req: EngineRequest): unknown {
   const { sessionId, goalType, currentNodeId, nextNodeId } = req.meta;
   const node = currentNodeId ?? "n1";
   switch (req.role) {
+    case "extractor":
+      return {
+        claims: [
+          { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x.", kind: "concept", nodeId: "n1" },
+          { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại.", kind: "concept", nodeId: "n2" },
+          { key: "k3", text: "Đạo hàm của $x^2$ là $2x$.", kind: "fact", nodeId: "n3" },
+          { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0.", kind: "procedure", nodeId: "n3" },
+        ],
+        same: [],
+        edges: [{ from: "k1", to: "k2" }, { from: "k2", to: "k4" }, { from: "k4", to: "k3" }],
+      };
     case "reader":
       return { text: "(Demo) Nội dung chép từ ảnh: đạo hàm của $x^2$ là $2x$.\n\n[Hình: đồ thị parabol và tiếp tuyến tại x = 1]" };
     case "profiler": {

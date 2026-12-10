@@ -1,4 +1,4 @@
-import { LayoutDashboard, Library, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
+import { LayoutDashboard, Library, Network, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
@@ -14,6 +14,7 @@ import { cn } from "./lib/cn";
 import { Home } from "./pages/Home";
 import { Profile } from "./pages/Profile";
 import { SessionPage } from "./pages/SessionPage";
+import { GraphPage } from "./pages/Graph";
 import { Settings } from "./pages/Settings";
 import { VoicePage } from "./pages/Voice";
 import { SubjectPage } from "./pages/Subject";
@@ -87,6 +88,7 @@ function Sidebar({ route }: { route: Route }) {
         <nav className="flex flex-col gap-0.5 pl-3" aria-label="Chính">
           <NavItem href="#/" icon={<LayoutDashboard />} label="Tổng quan" active={route.name === "home"} count={due} />
           <NavItem href="#/subjects" icon={<Library />} label="Môn học" active={route.name === "subjects"} />
+          <NavItem href="#/graph" icon={<Network />} label="Đồ thị tri thức" active={route.name === "graph"} />
           <NavItem href="#/profile" icon={<UserRound />} label="Hồ sơ học" active={route.name === "profile"} />
           <NavItem href="#/settings" icon={<Settings2 />} label="Cài đặt" active={route.name === "settings"} />
         </nav>
@@ -171,7 +173,8 @@ export function App() {
         {route.name === "home" && <Home subjectId={route.subjectId} />}
         {route.name === "subjects" && <Subjects />}
         {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
-        {route.name === "session" && <SessionPage key={route.id} id={route.id} />}
+        {route.name === "session" && <SessionPage key={route.id} id={route.id} eventId={route.eventId} />}
+        {route.name === "graph" && <GraphPage claimId={route.claimId} />}
         {route.name === "settings" && <Settings />}
         {route.name === "profile" && <Profile />}
       </main>

@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 export type Route =
   | { name: "home"; subjectId: string | null }
-  | { name: "session"; id: string }
+  | { name: "session"; id: string; eventId: string | null }
+  | { name: "graph"; claimId: string | null }
   | { name: "subjects" }
   | { name: "subject"; id: string }
   | { name: "voice"; id: string }
@@ -11,8 +12,10 @@ export type Route =
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#/, "") || "/";
-  const m = h.match(/^\/s\/([A-Za-z0-9_-]+)$/);
-  if (m) return { name: "session", id: m[1] };
+  const m = h.match(/^\/s\/([A-Za-z0-9_-]+)(?:\?e=([A-Za-z0-9_-]+))?$/);
+  if (m) return { name: "session", id: m[1], eventId: m[2] ?? null };
+  const g = h.match(/^\/graph(?:\?c=([A-Za-z0-9_-]+))?$/);
+  if (g) return { name: "graph", claimId: g[1] ?? null };
   const sub = h.match(/^\/m\/([A-Za-z0-9_-]+)$/);
   if (sub) return { name: "subject", id: sub[1] };
   if (h === "/subjects") return { name: "subjects" };

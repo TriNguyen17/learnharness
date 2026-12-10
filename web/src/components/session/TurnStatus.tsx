@@ -5,7 +5,7 @@ import { Button } from "../ui/button";
 
 const DOING: Record<string, string> = {
   ask_or_done: "AI đang soạn câu hỏi", done: "AI đang tổng hợp", plan: "AI đang vẽ lộ trình", predict: "AI đang chuẩn bị câu đoán",
-  explain: "AI đang soạn bài giảng", explain_or_advance: "AI đang xem câu trả lời của bạn", explain_back: "AI đang chuẩn bị phần tổng kết", finish: "AI đang nhận xét phần tổng kết",
+  explain: "AI đang soạn bài giảng", explain_or_advance: "AI đang xem câu trả lời của bạn", explain_back: "AI đang chuẩn bị phần tổng kết", finish: "AI đang nhận xét phần tổng kết", extract: "AI đang ghi buổi học vào đồ thị tri thức", read: "Claude đang đọc ảnh",
 };
 
 export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; onAbort: () => void; onRetry: () => void; busy: boolean }) {

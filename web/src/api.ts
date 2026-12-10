@@ -2,6 +2,7 @@ import type { ReviewItem } from "../../shared/review";
 import type { Calibration, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
+import type { GraphData } from "../../shared/graph";
 import type { SessionSummary } from "../../server/store/sessions";
 import type { Status } from "../../server/status";
 
@@ -74,5 +75,7 @@ export const api = {
   removeSubjectMaterial: (id: string, mid: string) => call<Subject>("DELETE", `/subjects/${id}/materials/${mid}`),
   deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
   setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
+  graph: () => call<GraphData>("GET", "/graph"),
+  extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };
