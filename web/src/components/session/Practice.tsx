@@ -18,14 +18,14 @@ export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", co
 export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<boolean>; busy: boolean }) {
   const exerciseId = s.events.findLast((e) => e.type === "exercise")?.id ?? "none";
   // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
-  const [text, setText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
+  const [text, setText, clearText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
   const submit = async (wantHint: boolean) => {
     // Chỉ xóa ô khi đã gửi được: lỗi 409/mất mạng thì bài viết vẫn còn nguyên.
-    if (await send({ type: "practice_attempt", text, wantHint })) setText("");
+    if (await send({ type: "practice_attempt", text, wantHint })) clearText();
   };
   // Thả ảnh bài làm viết tay: AI chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
