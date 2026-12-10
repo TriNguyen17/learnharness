@@ -121,7 +121,7 @@ Mỗi chặng kết thúc bằng một app dùng được. Trước khi code, m�
 - **Gói thuê bao:** Anthropic không cho bên thứ ba đưa đăng nhập claude.ai vào sản phẩm của họ. App này chỉ chạy trên máy bạn, gọi qua Claude Code chính thức, cho riêng bạn dùng (giống tùy chọn Claude Code của bản gốc). Không chia sẻ hay host app để người khác dùng chung gói của bạn. Nên tự đọc lại điều khoản hiện hành của Anthropic và OpenAI.
 - **Hạn mức:** dùng Opus cho mọi lượt sẽ hết hạn mức nhanh. Có thể chọn `sonnet`. App hiện số token, không hiện giá tiền vì bạn dùng gói thuê bao.
 - **Độ trễ:** mỗi lượt phải khởi động tiến trình CLI (vài giây), cộng thời gian model suy nghĩ. Bản MVP chấp nhận điều này. Nếu spike cho thấy quá chậm thì tối ưu bằng cách giữ hoặc resume phiên.
-- **Chưa stream chữ ở MVP:** JSON trả về một lần, trong lúc chờ app hiện "đang soạn…". Stream từng phần làm sau.
+- **Stream chữ:** ban đầu JSON trả về một lần. Nay bài giảng và phản hồi hiện dần (xem mục "Stream chữ và đồng bộ hai chiều Obsidian").
 - **An toàn:** server chỉ nghe localhost. Model không có tool hệ thống, trừ Researcher (chỉ có web).
 
 ## Kiểm chứng
@@ -504,4 +504,27 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - App tự tính số liệu hành vi.
   - AI đề xuất chỉnh cách dạy và một thử nghiệm 2–6 buổi có cách đo; người học Áp dụng hoặc Bỏ qua.
   - Thử nghiệm đang chạy được báo cho mọi vai dạy học qua phần hồ sơ trong prompt, và được đánh giá ở lần đề xuất sau.
-- **Còn để sau:** đồng bộ hai chiều với Obsidian; API key qua pi-ai.
+- **Còn để sau:** API key qua pi-ai.
+
+## Stream chữ và đồng bộ hai chiều Obsidian
+
+- **Stream chữ:**
+  - Claude trả JSON qua tool `StructuredOutput`. Với `includePartialMessages`, các `input_json_delta` của tool đó được cộng dồn. `shared/draft.ts` đọc trường `markdown` hoặc `feedback` từ JSON viết dở.
+  - Chỉ vai teacher và coach stream. Server gửi tối đa 120 ms một lần, qua sự kiện SSE `draft`. Bản nháp không lưu xuống đĩa.
+  - Thẻ "AI đang viết…" hiện cuối buổi học. Khi lượt xong, bản đã lưu (có thể đã được reviewer sửa) thay vào.
+  - Spike với haiku: chữ đầu tiên tới ở giây 7, kết quả ở giây 8,5.
+- **Đồng bộ hai chiều Obsidian** (`server/obsidian-sync.ts`, trạng thái ở `obsidian-sync.json`):
+  - App nhớ tên file, mã băm và mtime của mỗi note đã ghi.
+  - Note mệnh đề có mã băm khác bản đã ghi là do người học sửa. App đọc lại ba thứ:
+    - câu mệnh đề: không trống, tối đa 500 ký tự; tên file đổi theo, file cũ bị xóa;
+    - link trong mục Tiền đề và Dẫn tới: thêm/bớt cạnh, bỏ link tạo vòng hoặc link lạ; note sửa sau cùng thắng;
+    - phần "Ghi chú của tôi".
+  - Ghi chú của mệnh đề và của buổi học được đưa vào prompt prober, planner, coach và lộ trình, đánh dấu là dữ liệu chứ không phải chỉ dẫn.
+  - Note mệnh đề bị xóa: mệnh đề chỉ được đánh dấu chờ. Trang Đồ thị hỏi lại:
+    - "Xóa khỏi đồ thị" xóa mệnh đề và cạnh; thẻ ôn vẫn giữ nhưng bỏ liên kết;
+    - "Khôi phục note" ghi lại note.
+  - Thiếu cả thư mục thì không coi là xóa. File không có `lh_managed: true` không bao giờ bị đụng.
+  - Vault trên `/mnt/c` không có inotify, nên app quét khi khởi động, mỗi phút, và khi bấm "Đồng bộ ngay" trong Cài đặt. Chỉ file có mtime đổi mới được đọc.
+  - Trước khi ghi đè một note, app kéo chỗ người học vừa sửa về trước.
+  - Note mệnh đề được ghi lại khi mức hiểu đổi (luyện tập, ôn thẻ).
+  - App, orchestrator và phần đồng bộ dùng chung một `GraphStore` và một `CardStore`.
