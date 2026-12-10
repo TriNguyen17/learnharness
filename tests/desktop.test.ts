@@ -72,3 +72,11 @@ test("isAppUrl: only the app's own origin may load inside the window; userinfo t
   expect(lib.isAppUrl("not a url", base)).toBe(false);
   expect(lib.isExternal("http://127.0.0.1:4321@evil.example/", base)).toBe(true);
 });
+
+test("isExternal lets obsidian://open links through to Obsidian, but no other custom protocol", () => {
+  const base = "http://127.0.0.1:4321";
+  expect(lib.isExternal("obsidian://open?vault=Hoc&file=LearnHarness%2FKi%E1%BA%BFn%20th%E1%BB%A9c%2FX", base)).toBe(true);
+  expect(lib.isExternal("obsidian://delete?file=X", base)).toBe(false);
+  expect(lib.isExternal("file:///C:/Windows/System32/calc.exe", base)).toBe(false);
+  expect(lib.isExternal("ms-settings:privacy", base)).toBe(false);
+});

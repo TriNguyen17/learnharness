@@ -21,10 +21,14 @@ function chromeArgs(url, profile) {
   return [`--app=${url}`, `--user-data-dir=${profile}`, "--window-size=460,360", "--no-first-run", "--no-default-browser-check"];
 }
 
-/** Link http(s) ra ngoài app thì mở bằng trình duyệt mặc định. */
+/**
+ * Link mở bằng ứng dụng ngoài: http(s) ra ngoài app (trình duyệt mặc định), và obsidian://open?… (mở note trong Obsidian).
+ * Không cho các giao thức khác (file:, ms-…:), vì shell.openExternal chạy được cả chương trình trên máy.
+ */
 function isExternal(url, base) {
   try {
     const u = new URL(url);
+    if (u.protocol === "obsidian:") return u.host === "open" && u.searchParams.has("file");
     return (u.protocol === "http:" || u.protocol === "https:") && u.origin !== new URL(base).origin;
   } catch {
     return false;
