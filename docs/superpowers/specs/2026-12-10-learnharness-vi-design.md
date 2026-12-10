@@ -423,7 +423,7 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - **Tạo buổi mới:** chọn môn trong khung tạo buổi; app gợi ý môn có từ khóa trùng với chủ đề (so khớp không dấu trên tên môn và tên các buổi của môn). Có thể tạo môn mới ngay tại đó.
 - **Trang Môn học (`#/subjects`):** các môn nhóm theo lĩnh vực; mỗi thẻ có màu, tiến độ bước đã học/tổng bước, số buổi, số buổi đến hạn ôn, lần học cuối, nút "Học tiếp" mở buổi đang học gần nhất. Có ô lọc và sắp xếp (gần đây, tiến độ, tên).
 - **Trang một môn (`#/m/<id>`):** chỉ số (buổi, bước đã học, tỉ lệ đúng, đến hạn ôn, học lần cuối), bảng các buổi, "Chỗ còn hổng" và "Bước tiếp theo" gom từ phần tổng kết các buổi đã xong, nút "Buổi học mới trong môn này", sửa/xóa môn.
-- **Tìm nhanh (Ctrl+K):** tìm môn, buổi học và các trang; gõ không dấu vẫn ra.
+- **Tìm nhanh (Ctrl+F):** tìm môn, buổi học và các trang; gõ không dấu vẫn ra.
 - **Thanh bên:** mục "Môn học" liệt kê các môn học gần nhất kèm tiến độ thay cho "Gần đây". **Trang buổi học:** đầu trang có ô chọn môn để chuyển buổi sang môn khác.
 
 **Không làm lần này:** môn lồng nhau, ghi môn vào note Obsidian, AI tự xếp môn.

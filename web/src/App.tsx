@@ -89,7 +89,7 @@ function Sidebar({ route }: { route: Route }) {
         >
           <Search className="size-4" />
           <span className="flex-1 text-left">Tìm nhanh</span>
-          <kbd className="tabular rounded border border-line-strong px-1 text-[10.5px] text-faint">Ctrl K</kbd>
+          <kbd className="tabular rounded border border-line-strong px-1 text-[10.5px] text-faint">Ctrl F</kbd>
         </button>
         <nav className="flex flex-col gap-0.5 pl-3" aria-label="Chính">
           <NavItem href="#/" icon={<LayoutDashboard />} label="Tổng quan" active={route.name === "home"} count={due} />

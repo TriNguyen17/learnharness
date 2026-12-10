@@ -12,7 +12,7 @@ type Item = { id: string; group: string; label: string; hint?: string; icon: Rea
 /** Mở ô tìm nhanh từ nơi khác (nút ở thanh bên). */
 export const openSearch = () => window.dispatchEvent(new Event("lh:search"));
 
-/** Ô tìm nhanh (Ctrl+K): trang, môn học, buổi học; gõ không dấu vẫn tìm được. */
+/** Ô tìm nhanh (Ctrl+F): trang, môn học, buổi học; gõ không dấu vẫn tìm được. */
 export function CommandPalette() {
   const ref = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -22,7 +22,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setOpen((o) => !o); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); setOpen((o) => !o); }
     };
     const show = () => setOpen(true);
     window.addEventListener("keydown", key);
@@ -113,7 +113,7 @@ export function CommandPalette() {
         })}
       </ul>
       <div className="flex items-center gap-4 border-t border-line px-4 py-2 text-[11px] text-faint">
-        <span><FolderOpen className="mr-1 inline size-3" />Enter để mở</span><span>↑ ↓ để chọn</span><span className="ml-auto">Ctrl K để mở lại</span>
+        <span><FolderOpen className="mr-1 inline size-3" />Enter để mở</span><span>↑ ↓ để chọn</span><span className="ml-auto">Ctrl F để mở lại</span>
       </div>
     </dialog>
   );
