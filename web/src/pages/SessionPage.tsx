@@ -56,15 +56,16 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
   const gap = calibration?.gap ?? 0;
   return (
     <header className="flex min-h-14 items-center gap-4 border-b border-line bg-void/85 px-10 py-3 backdrop-blur">
+      {/* Tên buổi một hàng riêng để không bị nhãn và ô chọn môn ép còn vài chữ. */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2.5">
-          <h1 className="truncate text-[17px] font-semibold tracking-tight">{s.title}</h1>
+        <h1 className="truncate text-[17px] font-semibold tracking-tight" title={s.title}>{s.title}</h1>
+        <div className="mt-1 flex min-w-0 items-center gap-2.5">
           <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
           {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
           {s.kind !== "profile" && <SubjectSelect s={s} />}
           {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
+          {s.kind === "learn" && s.goal !== s.title && <p className="min-w-0 truncate text-sm text-muted" title={s.goal}>{s.goal}</p>}
         </div>
-        {s.kind === "learn" && s.goal !== s.title && <p className="mt-0.5 truncate text-sm text-muted">{s.goal}</p>}
       </div>
       {calibration?.answered ? (
         <div className="text-right text-xs text-muted">

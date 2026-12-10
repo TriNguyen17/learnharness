@@ -119,12 +119,16 @@ function ReviewBadge({ review }: { review: LectureReview | null }) {
 }
 
 /** Bài giảng hoặc phản hồi AI đang viết dở; bản đã lưu (có thể đã được soát) sẽ thay vào khi lượt xong. */
-function DraftCard({ text, coach }: { text: string; coach: boolean }) {
+const DRAFT_LABEL: Partial<Record<string, string>> = {
+  predict: "AI đang soạn câu đoán", explain: "AI đang viết bài giảng", explain_or_advance: "AI đang viết", finish: "AI đang viết phần tổng kết",
+};
+
+function DraftCard({ text, coach, label }: { text: string; coach: boolean; label: string }) {
   return (
     <article id="draft" aria-live="off" aria-busy="true" className={cn("relative rounded-xl border p-6 pl-7", coach ? "border-star/25" : "border-nebula/25 bg-[linear-gradient(180deg,#8b9be80d,transparent_120px)]")}>
       <span className={cn("absolute top-6 bottom-6 left-0 w-[3px] rounded-full", coach ? "bg-star/60" : "bg-nebula/60")} />
       <p className={cn("mb-1 flex items-center gap-2 text-xs font-medium", coach ? "text-star" : "text-nebula")}>
-        <Loader2 className="size-3.5 animate-spin" />{coach ? "AI đang viết" : "AI đang viết bài giảng"}
+        <Loader2 className="size-3.5 animate-spin" />{label}
       </p>
       <Markdown className="draft-caret">{text}</Markdown>
     </article>
@@ -170,7 +174,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
       case "feedback":
         return <p key={e.id} className="border-l-2 border-good/60 pl-4 font-serif text-[15px] leading-relaxed text-text/90">{e.text}</p>;
       case "plan":
-        return <Divider key={e.id} icon={<Sparkles />} tone="star">Lộ trình {e.nodes.length} bước đã sẵn sàng: {e.message}</Divider>;
+        return <Divider key={e.id} icon={<Sparkles />} tone="star">Lộ trình {e.nodes.length} bước đã sẵn sàng: <InlineMarkdown>{e.message}</InlineMarkdown></Divider>;
       case "plan_feedback":
         return <div key={e.id} className="ml-auto max-w-[70%] rounded-xl rounded-br-md bg-raised px-4 py-2.5 text-sm">{e.text}</div>;
       case "plan_accepted":
@@ -239,7 +243,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
           {el}
         </div>
       ))}
-      {draft && <DraftCard text={draft} coach={s.turn.role === "coach"} />}
+      {draft && <DraftCard text={draft} coach={s.turn.role === "coach"} label={(s.turn.expect && DRAFT_LABEL[s.turn.expect]) ?? "AI đang viết"} />}
     </div>
   );
 }

@@ -24,12 +24,15 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
   for (const n of nodes) (rows[depth.get(n.id) ?? 0] ??= []).push(n.id);
   const W = 312, rowH = 58, pad = 22;
   const H = rows.length * rowH + pad;
-  const pos = new Map<string, { x: number; y: number }>();
+  // label: số ký tự tối đa và nhãn nằm dưới hay trên chấm, để nhãn các nút cùng hàng không đè lên nhau.
+  const pos = new Map<string, { x: number; y: number; chars: number; above: boolean }>();
   rows.forEach((row, r) => row.forEach((id, i) => {
     const jitter = ((id.charCodeAt(0) * 37 + id.length * 11) % 17) - 8;
     // Hàng một nút thì so le trái/phải để chuỗi tuần tự trông như chòm sao, không phải một cột thẳng.
     const zig = row.length === 1 ? (r % 2 === 0 ? -1 : 1) * Math.min(70, 18 + r * 14) : 0;
-    pos.set(id, { x: ((i + 1) * W) / (row.length + 1) + jitter + zig, y: pad + r * rowH });
+    // Nhãn so le trên/dưới thì mỗi nhãn có chỗ rộng gấp đôi khoảng cách giữa hai nút (khoảng 5,6px mỗi ký tự).
+    const room = row.length === 1 ? W : ((row.length > 2 ? 2 : 1) * W) / (row.length + 1);
+    pos.set(id, { x: ((i + 1) * W) / (row.length + 1) + jitter + zig, y: pad + r * rowH, chars: Math.max(8, Math.min(24, Math.floor((room - 10) / 5.6))), above: row.length > 2 && i % 2 === 1 });
   }));
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Sơ đồ lộ trình">
@@ -49,8 +52,8 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
             <title>{`${n.title}\n${n.summary}`}</title>
             {st === "current" && <circle cx={p.x} cy={p.y} r={18} fill="url(#glow)"><animate attributeName="r" values="14;20;14" dur="3s" repeatCount="indefinite" /></circle>}
             <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
-            <text x={p.x} y={p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
-              {n.title.length > 24 ? `${n.title.slice(0, 23)}…` : n.title}
+            <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
+              {n.title.length > p.chars ? `${n.title.slice(0, p.chars - 1)}…` : n.title}
             </text>
           </g>
         );
