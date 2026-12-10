@@ -7,10 +7,16 @@ param(
   [string]$Node = "node"
 )
 $ErrorActionPreference = "Stop"
-$url = "http://localhost:$Port"
+# Dùng 127.0.0.1, không dùng localhost: Windows thử IPv6 (::1) trước, mà WSL chỉ chuyển tiếp IPv4,
+# nên mỗi request qua "localhost" mất thêm ~2 giây.
+$url = "http://127.0.0.1:$Port"
+
+# Bấm shortcut nhiều lần liên tiếp: chỉ một launcher chạy, các lần sau thoát ngay.
+$mutex = New-Object System.Threading.Mutex($false, "Local\LearnHarnessLauncher")
+if (-not $mutex.WaitOne(0)) { exit 0 }
 
 function Test-Up {
-  try { return (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$url/api/health").StatusCode -eq 200 } catch { return $false }
+  try { return (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "$url/api/health").StatusCode -eq 200 } catch { return $false }
 }
 
 if (-not (Test-Up)) {
