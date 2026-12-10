@@ -331,3 +331,13 @@ Bạn đang học dở một môn, một cuốn sách hay một khóa học ở 
 
    Nếu bạn bấm "Đủ rồi" trong lúc probe, AI vẫn tổng hợp bảng đánh giá từ các câu đã trả lời.
 4. **Note Obsidian** của buổi học có thêm mục "Kết quả kiểm tra" và danh sách tài liệu.
+
+### Giọng nói (đưa từ chặng 5 lên chặng 1)
+
+App chỉ chạy trên laptop hoặc desktop, không làm giao diện cho điện thoại. Giọng nói dùng Web Speech API có sẵn trong Chrome và Edge:
+
+- **Đọc chính tả:** nút mic cạnh mỗi ô chữ (ô suy nghĩ, câu trả lời mở, câu hỏi của tôi, các ô tổng kết). Nhận dạng tiếng Việt (`vi-VN`). Chữ nhận được nối vào cuối ô. Bấm lần nữa thì dừng.
+- **Trả lời trắc nghiệm bằng giọng:** câu như "B", "đáp án hai", "câu ba" hoặc "không biết" được hiểu thành lựa chọn tương ứng. Nghe không rõ thì app không chọn gì và hiện lại câu đã nghe.
+- **Đọc to:** nút loa trên bài giảng và câu hỏi, dùng `speechSynthesis` với giọng `vi-VN` nếu máy có. Công thức và khối code được bỏ qua khi đọc.
+- Trình duyệt không hỗ trợ thì ẩn nút.
+- **Riêng tư:** khi bấm mic, âm thanh được gửi tới máy chủ nhận dạng của trình duyệt (Google với Chrome, Microsoft với Edge). Tooltip của nút mic ghi rõ điều này.
