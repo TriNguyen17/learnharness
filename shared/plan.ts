@@ -50,12 +50,24 @@ export function topoOrder(nodes: PlanNode[]): string[] {
 export type NodeStatus = "done" | "current" | "todo";
 
 /** Sơ đồ Mermaid do app tự sinh từ JSON, không để model tự viết. */
+const MATH_SYMBOLS: Record<string, string> = { cdot: "·", times: "×", to: "→", infty: "∞", neq: "≠", le: "≤", ge: "≥", approx: "≈", pi: "π", sqrt: "√", lim: "lim" };
+
+/** Bỏ dấu $ và lệnh LaTeX đơn giản, để tên bước có công thức đọc được ở chỗ không vẽ được KaTeX (nhãn SVG, Mermaid). */
+export function plainMath(s: string): string {
+  return s
+    .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
+    .replace(/\\([a-zA-Z]+)/g, (_, cmd: string) => MATH_SYMBOLS[cmd] ?? "")
+    .replace(/[{}$]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function planToMermaid(nodes: PlanNode[], status: Record<string, NodeStatus>): string {
   // Id trong sơ đồ là n<chỉ số>: id như "end" hay chứa "--" không phá cú pháp Mermaid, và không thể trùng nhau.
   const index = new Map(nodes.map((n, i) => [n.id, i]));
   const id = (x: string) => `n${index.get(x) ?? x}`;
   const lines = ["graph TD"];
-  for (const n of nodes) lines.push(`  ${id(n.id)}["${n.title.replace(/"/g, "'")}"]`);
+  for (const n of nodes) lines.push(`  ${id(n.id)}["${plainMath(n.title).replace(/"/g, "'")}"]`);
   for (const n of nodes) for (const d of new Set(n.dependsOn)) lines.push(`  ${id(d)} --> ${id(n.id)}`);
   lines.push("  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d");
   lines.push("  classDef current fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#1e3a8a");

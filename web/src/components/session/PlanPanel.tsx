@@ -1,6 +1,6 @@
 import { Check, FileText, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { topoOrder } from "../../../../shared/plan";
+import { plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
 import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
 import { api } from "../../api";
@@ -49,11 +49,11 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
         const p = pos.get(n.id)!, st = status(n.id);
         return (
           <g key={n.id}>
-            <title>{`${n.title}\n${n.summary}`}</title>
+            <title>{`${plainMath(n.title)}\n${plainMath(n.summary)}`}</title>
             {st === "current" && <circle cx={p.x} cy={p.y} r={18} fill="url(#glow)"><animate attributeName="r" values="14;20;14" dur="3s" repeatCount="indefinite" /></circle>}
             <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
             <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
-              {n.title.length > p.chars ? `${n.title.slice(0, p.chars - 1)}…` : n.title}
+              {(() => { const t = plainMath(n.title); return t.length > p.chars ? `${t.slice(0, p.chars - 1)}…` : t; })()}
             </text>
           </g>
         );
@@ -141,7 +141,7 @@ export function PlanPanel({ s }: { s: Session }) {
                     <span className={cn("tabular mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-[10.5px]", st === "done" ? "bg-good/15 text-good" : st === "current" ? "bg-star text-void" : "border border-line-strong text-faint")}>
                       {st === "done" ? <Check className="size-3" /> : i + 1}
                     </span>
-                    <span className={cn(st === "todo" && "text-muted", st === "done" && "text-muted line-through decoration-faint")} title={n.summary}>{n.title}</span>
+                    <span className={cn(st === "todo" && "text-muted", st === "done" && "text-muted line-through decoration-faint")} title={plainMath(n.summary)}><InlineMarkdown>{n.title}</InlineMarkdown></span>
                   </li>
                 );
               })}

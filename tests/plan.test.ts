@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { planToMermaid, topoOrder, validatePlan } from "../shared/plan";
+import { plainMath, planToMermaid, topoOrder, validatePlan } from "../shared/plan";
 import type { PlanNode } from "../shared/schemas";
 
 const n = (id: string, dependsOn: string[] = [], title = id.toUpperCase()): PlanNode => ({ id, title, summary: `về ${id}`, dependsOn });
@@ -40,4 +40,11 @@ test("planToMermaid emits 'graph TD', one 'x --> y' per dependency, 'class y cur
   expect(out).toContain("class n0 done");
   expect(out).toContain(`n0["Câu 'khó'"]`);
   expect(out).toContain("classDef current");
+});
+
+test("plainMath turns simple LaTeX in step titles into readable text", () => {
+  expect(plainMath("$\\frac{a^h-1}{h}$ là độ dốc gì?")).toBe("(a^h-1)/(h) là độ dốc gì?");
+  expect(plainMath("Vì sao $(e^x)'=e^x$")).toBe("Vì sao (e^x)'=e^x");
+  expect(plainMath("Đạo hàm của $a^x$ là $L\\cdot a^x$")).toBe("Đạo hàm của a^x là L· a^x");
+  expect(plainMath("Không có công thức")).toBe("Không có công thức");
 });
