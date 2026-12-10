@@ -363,3 +363,19 @@ App chỉ chạy trên laptop hoặc desktop, không làm giao diện cho điệ
   - Buổi học đã xong hiện ngày ôn kế tiếp và nút [Ôn lại buổi này].
 - **Obsidian:** frontmatter có thêm `review_of` và `next_review`.
 - **Chặng 5:** flashcard FSRS (người học tự viết thẻ, AI góp ý) vẫn ở chặng 5.
+
+### Mở như một app trên laptop
+
+Người học mở LearnHarness như một app, không phải mở file HTML hay gõ địa chỉ vào trình duyệt.
+
+- **Cách làm (chọn: shortcut Windows + cửa sổ app của Edge):**
+  - `npm run install-app` tạo shortcut "LearnHarness" (có icon) trên Desktop và trong Start Menu của Windows.
+  - Bấm shortcut thì chạy launcher ẩn (không hiện cửa sổ đen). Launcher làm ba việc:
+    1. kiểm tra server đã chạy chưa (`GET http://localhost:4321/api/health`);
+    2. nếu chưa thì bật server trong WSL bằng `wsl.exe -d <distro> --cd <repo> npm start`, rồi chờ tối đa 30 giây;
+    3. mở `msedge --app=http://localhost:4321`. Đây là cửa sổ riêng: không có thanh địa chỉ, có icon trên taskbar. Không có Edge thì dùng Chrome `--app`.
+  - Web có `manifest.webmanifest` và icon, nên cũng cài được thành PWA từ menu trình duyệt.
+  - Ở chế độ production, server phục vụ luôn bản build của web trên cổng 4321. Chỉ nghe trên `127.0.0.1`.
+  - `npm run uninstall-app` xóa các shortcut.
+- **Không chọn Electron hay Tauri.** Claude Code và dữ liệu nằm trong WSL. Nếu đóng gói app Windows thì vẫn phải gọi sang WSL, lại thêm khoảng 150 MB và một bước build Windows. Cách này không đem lại gì thêm cho người học.
+- **Hạn chế:** đóng cửa sổ app thì server vẫn chạy nền trong WSL, bấm shortcut lần nữa thì mở lại ngay. Tắt hẳn bằng nút "Tắt LearnHarness" trong Cài đặt (`POST /api/shutdown`, chỉ nhận từ 127.0.0.1).
