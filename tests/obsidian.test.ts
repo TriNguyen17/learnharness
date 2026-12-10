@@ -1,0 +1,89 @@
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { ObsidianExporter, noteFileName, renderProfileNote, renderSessionNote } from "../server/obsidian";
+import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
+import { answer, choiceQ, makeSession, openQ } from "./helpers";
+
+const at = "2026-12-10T08:00:00.000Z";
+const full = (): Session => makeSession({
+  title: "Đạo hàm", phase: "done", reviewOf: "root1",
+  plan: { message: "m", bigPicture: "Hộp đen: hàm vào, độ dốc ra", metalearning: { why: "Đọc paper ML", concepts: ["Độ dốc"], facts: ["d/dx x² = 2x"], procedures: ["Quy tắc lũy thừa"], how: "đoán rồi giảng" },
+    nodes: [{ id: "a", title: "Độ dốc", summary: "s", dependsOn: [] }, { id: "b", title: "Giới hạn", summary: "s", dependsOn: ["a"] }] },
+  planAccepted: true, completedNodeIds: ["a", "b"],
+  events: [
+    { id: "1", at, type: "question", role: "predict", nodeId: "a", dimension: null, question: choiceQ({ id: "p1", prompt: "Đoán độ dốc?" }) },
+    { id: "2", at, type: "answer", answer: answer({ questionId: "p1", choiceIndex: 1, confidence: 75, thinking: "nhẩm" }), correct: true },
+    { id: "3", at, type: "explanation", nodeId: "a", markdown: "Độ dốc là **tăng y / tăng x**.", isRepair: false, stepSummary: "s", method: "intuition" },
+    { id: "4", at, type: "question", role: "explain_back", nodeId: null, dimension: null, question: openQ({ id: "e1" }) },
+    { id: "5", at, type: "answer", answer: answer({ questionId: "e1", text: "Đạo hàm là độ dốc tức thời" }), correct: null },
+    { id: "6", at, type: "finish", feedback: "Tốt", gaps: ["Thiếu giới hạn"], nextSteps: ["Làm x³"] },
+  ],
+});
+
+test("noteFileName replaces forbidden characters and caps the title part at 80 chars", () => {
+  expect(noteFileName('a/b:c*d?"e<f>g|h#i^j[k]l\\m   n', at)).toBe("2026-12-10 - a-b-c-d--e-f-g-h-i-j-k-l-m n.md");
+  const long = noteFileName("x".repeat(200), at);
+  expect(long).toBe(`2026-12-10 - ${"x".repeat(80)}.md`);
+});
+
+test("renderSessionNote has lh_managed frontmatter, big picture, metalearning, a ```mermaid block, Q&A with confidence, explanations and the finish section", () => {
+  const n = renderSessionNote(full(), null);
+  expect(n.startsWith("---\nlh_managed: true\n")).toBe(true);
+  for (const x of ["lh_id: s1", "kind: learn", "goal_type: deep", "phase: done", "review_of: root1", "tags: [learnharness]",
+    "Hộp đen: hàm vào, độ dốc ra", "Đọc paper ML", "```mermaid", "graph TD", "Đoán độ dốc?", "75%", "nhẩm",
+    "Độ dốc là **tăng y / tăng x**.", "Đạo hàm là độ dốc tức thời", "Thiếu giới hạn", "Làm x³", "## Ghi chú của tôi"]) expect(n).toContain(x);
+});
+
+test("renderSessionNote of a check session has '## Kết quả kiểm tra' with level, topics and continueFrom, and lists materials", () => {
+  const assessment: Assessment = { level: "basic", summary: "Nắm cơ bản", topics: [{ name: "Độ dốc", status: "solid", evidence: "đúng" }, { name: "Giới hạn", status: "misconception", evidence: "sai" }], continueFrom: "Giới hạn", suggestions: ["Ôn giới hạn"] };
+  const n = renderSessionNote(makeSession({ goalType: "check", phase: "report", assessment, materials: [{ id: "m", name: "chuong2.pdf", kind: "pdf", chars: 1000, truncated: true, addedAt: at }] }), null);
+  for (const x of ["## Kết quả kiểm tra", "Cơ bản", "Độ dốc", "Giới hạn", "Học tiếp từ: Giới hạn", "Ôn giới hạn", "chuong2.pdf", "đã cắt bớt"]) expect(n).toContain(x);
+  expect(n).not.toContain("review_of");
+});
+
+test("re-render keeps everything from '## Ghi chú của tôi' down; appends an empty one when missing", () => {
+  const old = `${renderSessionNote(full(), null).split("## Ghi chú của tôi")[0]}## Ghi chú của tôi\n\nGhi chú tay [[Link]]\n`;
+  const again = renderSessionNote({ ...full(), title: "Mới" }, old);
+  expect(again.endsWith("## Ghi chú của tôi\n\nGhi chú tay [[Link]]\n")).toBe(true);
+  expect(renderSessionNote(full(), "---\nlh_managed: true\n---\nkhông có mục ghi chú").trimEnd().endsWith("## Ghi chú của tôi")).toBe(true);
+});
+
+test("exportSession writes under LearnHarness/Buổi học/ and refuses a file without lh_managed: true", async () => {
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-"));
+  const ex = new ObsidianExporter(async () => vault);
+  await ex.exportSession(full());
+  const dir = join(vault, "LearnHarness", "Buổi học");
+  expect(await readdir(dir)).toEqual(["2026-12-10 - Đạo hàm.md"]);
+  await ex.exportSession(makeSession({ kind: "profile", title: "Khám phá cách bạn học" }));
+  expect(await readdir(dir)).toHaveLength(1);
+  const other = makeSession({ id: "s2", title: "Của tôi" });
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "2026-12-10 - Của tôi.md"), "note tự viết");
+  await expect(ex.exportSession(other)).rejects.toThrow(/lh_managed/);
+  expect(await readFile(join(dir, "2026-12-10 - Của tôi.md"), "utf8")).toBe("note tự viết");
+});
+
+test("exporter does nothing when vaultPath is null", async () => {
+  const ex = new ObsidianExporter(async () => null);
+  await ex.exportSession(full());
+  await ex.exportProfile({ version: 1, updatedAt: at, interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [] }, { answered: 0, avgConfidence: null, accuracy: null, gap: null });
+});
+
+test("renderProfileNote groups traits by dimension and shows adjustments and calibration", () => {
+  const p: LearnerProfile = {
+    version: 1, updatedAt: at, interviewSessionId: "i1", summary: "Bạn thích ví dụ",
+    traits: [
+      { dimension: "approach", label: "Ví dụ trước", value: "v1", evidence: "e1", confidence: "high" },
+      { dimension: "pace", label: "Nhịp ngắn", value: "v2", evidence: "e2", confidence: "low" },
+      { dimension: "approach", label: "Thích hình", value: "v3", evidence: "e3", confidence: "medium" },
+    ],
+    teachingAdjustments: ["Mở đầu bằng ví dụ"],
+  };
+  const n = renderProfileNote(p, { answered: 10, avgConfidence: 80, accuracy: 60, gap: 20 }, null);
+  expect(n).toContain("lh_managed: true");
+  expect(n.indexOf("Ví dụ trước")).toBeLessThan(n.indexOf("Thích hình"));
+  expect(n.indexOf("Thích hình")).toBeLessThan(n.indexOf("Nhịp ngắn"));
+  for (const x of ["Bạn thích ví dụ", "Mở đầu bằng ví dụ", "80%", "60%", "## Ghi chú của tôi"]) expect(n).toContain(x);
+});

@@ -1,0 +1,159 @@
+// Xuất buổi học và hồ sơ ra note Markdown trong vault Obsidian.
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { planToMermaid, type NodeStatus } from "../shared/plan";
+import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
+import type { Exporter } from "./orchestrator";
+import { writeTextAtomic } from "./store/files";
+
+const NOTES = "## Ghi chú của tôi";
+const DIR = "LearnHarness";
+const SESSIONS = "Buổi học";
+const PROFILE_FILE = "Hồ sơ của tôi.md";
+
+const LEVEL = { beginner: "Mới bắt đầu", basic: "Cơ bản", solid: "Vững", advanced: "Nâng cao" } as const;
+const TOPIC = { solid: "vững", shaky: "lung lay", misconception: "hiểu sai", unknown: "chưa biết" } as const;
+const GOAL = { deep: "Hiểu sâu", task: "Đủ để làm việc", review: "Ôn lại", check: "Kiểm tra mức độ" } as const;
+const ROLE = { profile: "Hồ sơ", probe: "Dò", predict: "Đoán trước", check: "Kiểm tra", explain_back: "Giải thích lại" } as const;
+const DIM: Record<string, string> = {
+  goals: "Mục tiêu và ý nghĩa", background: "Nền tảng", approach: "Cách tiếp cận cái mới", difficulty: "Khi gặp khó",
+  metacognition: "Tự đánh giá", pace: "Nhịp độ và lịch học", representation: "Cách trình bày ưa thích",
+  personality: "Tính cách khi học", tone: "Giọng dạy mong muốn", ai_habits: "Thói quen dùng AI",
+};
+
+export function noteFileName(title: string, createdAt: string): string {
+  const clean = title.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").trim().slice(0, 80).trim() || "Không tên";
+  return `${createdAt.slice(0, 10)} - ${clean}.md`;
+}
+
+const yamlStr = (v: string) => (/^[\w.:-]+$/.test(v) ? v : JSON.stringify(v));
+
+function frontmatter(fields: Record<string, string | null>): string {
+  const lines = Object.entries(fields).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${k === "tags" ? v : yamlStr(v!)}`);
+  return `---\nlh_managed: true\n${lines.join("\n")}\n---\n`;
+}
+
+/** Giữ phần người học tự ghi (từ "## Ghi chú của tôi" trở xuống); thiếu thì thêm mục rỗng. */
+function withNotes(body: string, existing: string | null): string {
+  const i = existing?.indexOf(NOTES) ?? -1;
+  return i >= 0 ? `${body}\n${existing!.slice(i)}` : `${body}\n${NOTES}\n`;
+}
+
+function answerLine(q: Question, s: Session): string {
+  const e = s.events.find((x) => x.type === "answer" && x.answer.questionId === q.id);
+  if (!e || e.type !== "answer") return "_(chưa trả lời)_";
+  const a = e.answer;
+  const what = a.dontKnow ? "Không biết" : q.kind === "choice" ? (q.options?.[a.choiceIndex ?? -1] ?? "?") : (a.text ?? "");
+  const mark = e.correct === true ? " ✓" : e.correct === false ? " ✗" : "";
+  const bits = [`**Trả lời:** ${what}${mark}`];
+  if (a.confidence !== null) bits.push(`tự tin ${a.confidence}%`);
+  const out = [`- ${bits.join(" · ")}`];
+  if (a.thinking.trim()) out.push(`- _Suy nghĩ:_ ${a.thinking.trim()}`);
+  if (e.correct === false && q.correctIndex !== null) out.push(`- _Đáp án đúng:_ ${q.options?.[q.correctIndex]}${q.explanation ? ` (${q.explanation})` : ""}`);
+  return out.join("\n");
+}
+
+export function renderSessionNote(s: Session, existing: string | null): string {
+  const parts: string[] = [
+    frontmatter({
+      lh_id: s.id, kind: s.kind, goal_type: s.goalType, phase: s.phase, created: s.createdAt, updated: s.updatedAt,
+      review_of: s.reviewOf, tags: "[learnharness]",
+    }),
+    `# ${s.title}`,
+    `**Mục tiêu:** ${s.goal}  \n**Kiểu:** ${GOAL[s.goalType]}${s.context ? `  \n**Bối cảnh:** ${s.context}` : ""}`,
+  ];
+  if (s.materials.length) {
+    parts.push(`## Tài liệu\n${s.materials.map((m) => `- ${m.name} (${m.chars.toLocaleString("vi-VN")} ký tự${m.truncated ? ", đã cắt bớt" : ""})`).join("\n")}`);
+  }
+  if (s.assessment) {
+    const a = s.assessment;
+    parts.push([
+      "## Kết quả kiểm tra",
+      `**Mức độ:** ${LEVEL[a.level]}`,
+      a.summary,
+      a.topics.map((t) => `- ${t.name}: ${TOPIC[t.status]} (${t.evidence})`).join("\n"),
+      `Học tiếp từ: ${a.continueFrom}`,
+      a.suggestions.map((x) => `- ${x}`).join("\n"),
+    ].join("\n\n"));
+  }
+  if (s.probeSummary) parts.push(`## Hiểu biết ban đầu\n${s.probeSummary}`);
+  if (s.plan) {
+    const status: Record<string, NodeStatus> = {};
+    for (const n of s.plan.nodes) status[n.id] = s.completedNodeIds.includes(n.id) ? "done" : n.id === s.currentNodeId ? "current" : "todo";
+    const m = s.plan.metalearning;
+    const list = (label: string, xs: string[]) => (xs.length ? `- **${label}:** ${xs.join("; ")}` : "");
+    parts.push(`## Bức tranh lớn\n${s.plan.bigPicture}`);
+    parts.push(["## Học cách học chủ đề này", `- **Vì sao:** ${m.why}`, list("Khái niệm", m.concepts), list("Sự kiện cần nhớ", m.facts), list("Quy trình", m.procedures), `- **Cách học:** ${m.how}`].filter(Boolean).join("\n"));
+    parts.push(`## Lộ trình\n\`\`\`mermaid\n${planToMermaid(s.plan.nodes, status)}\n\`\`\``);
+  }
+  const log: string[] = [];
+  for (const e of s.events) {
+    if (e.type === "question" && e.role !== "profile") {
+      log.push(`### ${ROLE[e.role]}${e.nodeId ? ` · ${e.nodeId}` : ""}\n${e.question.prompt}\n\n${answerLine(e.question, s)}`);
+    } else if (e.type === "explanation") {
+      log.push(`### Bài giảng · ${e.nodeId}${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
+    } else if (e.type === "feedback") {
+      log.push(`> ${e.text}`);
+    }
+  }
+  if (log.length) parts.push(`## Diễn biến\n\n${log.join("\n\n")}`);
+  const open = s.openQuestions.filter((q) => q.status !== "answered");
+  if (open.length) parts.push(`## Câu hỏi còn mở\n${open.map((q) => `- ${q.text}${q.status === "parked" ? " (để sau)" : ""}`).join("\n")}`);
+  const fin = [...s.events].reverse().find((e) => e.type === "finish");
+  if (fin && fin.type === "finish") {
+    parts.push([
+      "## Tổng kết", fin.feedback,
+      fin.gaps.length ? `**Chỗ hổng:**\n${fin.gaps.map((g) => `- ${g}`).join("\n")}` : "",
+      fin.nextSteps.length ? `**Bước tiếp:**\n${fin.nextSteps.map((g) => `- ${g}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n\n"));
+  }
+  return withNotes(parts.join("\n\n") + "\n", existing);
+}
+
+export function renderProfileNote(p: LearnerProfile, c: Calibration, existing: string | null): string {
+  const groups = new Map<string, typeof p.traits>();
+  for (const t of p.traits) groups.set(t.dimension, [...(groups.get(t.dimension) ?? []), t]);
+  const conf = { low: "thấp", medium: "vừa", high: "cao" } as const;
+  const parts = [
+    frontmatter({ kind: "profile", updated: p.updatedAt, tags: "[learnharness]" }),
+    "# Hồ sơ của tôi",
+    p.summary,
+    `## Đặc điểm\n\n${[...groups].map(([d, ts]) => `### ${DIM[d] ?? d}\n${ts.map((t) => `- **${t.label}:** ${t.value} _(độ chắc ${conf[t.confidence]}; ${t.evidence})_`).join("\n")}`).join("\n\n")}`,
+    `## Cách AI sẽ dạy tôi\n${p.teachingAdjustments.map((a) => `- ${a}`).join("\n")}`,
+    c.answered
+      ? `## Độ tự tin so với thực tế\n- Đã trả lời ${c.answered} câu được chấm\n- Tự tin trung bình ${c.avgConfidence}%\n- Tỉ lệ đúng ${c.accuracy}%\n- Chênh lệch ${c.gap}`
+      : "## Độ tự tin so với thực tế\n_(chưa đủ dữ liệu)_",
+  ];
+  return withNotes(parts.join("\n\n") + "\n", existing);
+}
+
+async function readOrNull(path: string): Promise<string | null> {
+  return readFile(path, "utf8").catch(() => null);
+}
+
+async function writeManaged(path: string, render: (existing: string | null) => string): Promise<void> {
+  const existing = await readOrNull(path);
+  if (existing !== null && !/^---\n(?:[^\n]*\n)*?lh_managed: true\n/.test(existing)) {
+    throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
+  }
+  await writeTextAtomic(path, render(existing));
+}
+
+export class ObsidianExporter implements Exporter {
+  constructor(private readonly vaultPath: () => Promise<string | null>) {}
+
+  async exportSession(s: Session): Promise<void> {
+    const vault = await this.vaultPath();
+    if (!vault || s.kind === "profile") return;
+    const dir = join(vault, DIR, SESSIONS);
+    await mkdir(dir, { recursive: true });
+    await writeManaged(join(dir, noteFileName(s.title, s.createdAt)), (ex) => renderSessionNote(s, ex));
+  }
+
+  async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
+    const vault = await this.vaultPath();
+    if (!vault) return;
+    await mkdir(join(vault, DIR), { recursive: true });
+    await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
+  }
+}
