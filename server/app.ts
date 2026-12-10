@@ -227,7 +227,7 @@ export function createApp(d: AppDeps): Hono {
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
       const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null });
-      const materials = await readFiles(asFiles(form.files));
+      const materials = await readFiles(asFiles(form.files), c.req.raw.signal);
       return c.json(await createIn(info, materials), 201);
     }
     return c.json(await createIn(await body(c, NewSession)), 201);

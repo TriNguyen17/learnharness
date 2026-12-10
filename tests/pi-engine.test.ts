@@ -77,6 +77,33 @@ test("PiAiEngine maps provider errors: quota is not retryable, other errors are"
   expect(x.retryable).toBe(true);
 });
 
+test("PiAiEngine: a silent model times out with a clear message, Stop says 'Đã dừng.', and a stream that throws becomes an EngineError", async () => {
+  reg = registerFauxProvider({ models: [{ id: "faux-1", reasoning: true, input: ["text", "image"] }] });
+  // Stream không gửi gì cho tới khi bị hủy, rồi kết thúc như pi-ai: không ném lỗi, kết quả có stopReason "aborted".
+  const silent = ((_m: unknown, _c: unknown, opts: { signal: AbortSignal }) => ({
+    async *[Symbol.asyncIterator]() { if (!opts.signal.aborted) await new Promise<void>((r) => opts.signal.addEventListener("abort", () => r())); },
+    result: async () => fauxAssistantMessage([], { stopReason: "aborted" }),
+  })) as never;
+  const make = (stream: never, idleMs = 5000) =>
+    new PiAiEngine({ engine: "gemini", apiKey: async () => "k", resolveModel: (id) => reg!.getModel(id), stream, idleMs, totalMs: 5000 });
+
+  const timedOut = (await make(silent, 40).run(req()).catch((y) => y)) as EngineError;
+  expect(timedOut).toBeInstanceOf(EngineError);
+  expect(timedOut.message).toContain("không phản hồi");
+  expect(timedOut.retryable).toBe(true);
+
+  const ac = new AbortController();
+  const stopping = make(silent).run(req({ signal: ac.signal })).catch((y) => y);
+  ac.abort();
+  expect(((await stopping) as EngineError).message).toBe("Đã dừng.");
+
+  const boom = (() => { throw new Error("không tìm thấy provider"); }) as never;
+  const thrown = (await make(boom).run(req()).catch((y) => y)) as EngineError;
+  expect(thrown).toBeInstanceOf(EngineError);
+  expect(thrown.message).toContain("không tìm thấy provider");
+  expect(thrown.retryable).toBe(true);
+});
+
 test("registry picks Gemini for roles set to gemini, reading the key from the key store; KeyStore keeps keys private", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lh-keys-"));
   const keys = new KeyStore(dir);

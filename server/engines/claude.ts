@@ -68,6 +68,8 @@ export class ClaudeEngine implements Engine {
     const dog = watchdog(ac, this.idleMs, this.totalMs);
     const onAbort = () => ac.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
+    // Bấm Dừng trong lúc đang tạo thư mục tạm: sự kiện abort đã qua, listener vừa gắn không bao giờ chạy.
+    if (req.signal.aborted) ac.abort();
     const model = req.model ?? "sonnet";
     let sawAuth = false, sawLimit = false, resetsAt: number | undefined;
     try {
