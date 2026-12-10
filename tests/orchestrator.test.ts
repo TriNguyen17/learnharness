@@ -501,7 +501,7 @@ test("a review session's extractor sees the original session's claims first, so 
   });
   await new GraphStore(t.dir).change((g) => ({ graph: { ...g, claims: [claim("c1", "Một mệnh đề không trùng từ nào", "root1"), claim("c2", "Mệnh đề của buổi khác", "other")] }, out: null }));
   const review = makeSessionForTest({ id: "rv1", reviewOf: "root1", goal: "Ôn lại đạo hàm" });
-  const related = await (t.orch as unknown as { relatedFor(s: Session): Promise<{ id: string }[]> }).relatedFor(review);
+  const related = await (t.orch as unknown as { context: { relatedFor(s: Session): Promise<{ id: string }[]> } }).context.relatedFor(review);
   expect(related[0].id).toBe("c1");
   expect(related.map((c) => c.id)).not.toContain("c2");
 });

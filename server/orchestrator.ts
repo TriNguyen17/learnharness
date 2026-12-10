@@ -3,32 +3,34 @@ import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { topoOrder } from "../shared/plan";
 import type {
-  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, Source, UsageEntry,
+  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
 import { profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
 import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
+import { ContextBuilder } from "./context-builder";
+import { DRAFT_ROLES, draftSink } from "./draft-sink";
+
+export { draftSink };
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import type { SessionHub } from "./hub";
-import type { Draft } from "../shared/draft";
-import { draftText } from "../shared/draft";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { RECENT_KEEP, claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { RECENT_KEEP, claimLine, mastery, relatedClaims } from "../shared/graph";
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
 import { reviewLecture } from "./reviewer";
 import { research } from "./researcher";
-import { buildRoadmap, roadmapSection } from "./curriculum";
+import { buildRoadmap } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
 import { MAX_IMPORT, extractNotes, readVaultNote } from "./importer";
@@ -87,37 +89,6 @@ export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: st
 
 /** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
 const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher, extractor, coach };
-/** Vai có chữ dài đáng hiện dần: bài giảng, nhận xét của gia sư, bài tập và phản hồi của huấn luyện viên. */
-const DRAFT_ROLES = new Set<RoleName>(["teacher", "coach"]);
-const DRAFT_MS = 120;
-
-/** Gom JSON dở thành chữ nháp, gửi tối đa mỗi DRAFT_MS một lần và chỉ khi chữ đổi; stop() hủy lần gửi đang chờ. */
-export function draftSink(send: (d: Draft) => void, startedAt: string | null, ms = DRAFT_MS) {
-  let last: string | null = null, pendingJson = "", at = 0, timer: ReturnType<typeof setTimeout> | null = null;
-  const flush = () => {
-    timer = null;
-    const pending = draftText(pendingJson);
-    if (pending === null || pending === last) return;
-    last = pending;
-    at = Date.now();
-    send({ startedAt, text: pending });
-  };
-  return {
-    push(json: string) {
-      // Chỉ giữ JSON mới nhất; đọc chữ ra lúc gửi (tối đa mỗi ms một lần), không phải ở mỗi mẩu JSON tới.
-      pendingJson = json;
-      if (timer) return;
-      const wait = ms - (Date.now() - at);
-      if (wait <= 0) flush();
-      else timer = setTimeout(flush, wait);
-    },
-    stop() {
-      if (timer) clearTimeout(timer);
-      timer = null;
-    },
-  };
-}
-
 const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
 export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
 
@@ -139,10 +110,6 @@ export class Orchestrator {
   /** Một SubjectStore dùng chung với app, để các lần ghi subjects.json nối đuôi nhau. */
   get subjects(): SubjectStore {
     return (this.subjectStore ??= new SubjectStore(this.d.dir));
-  }
-
-  private async sessionNotes(): Promise<Record<string, string>> {
-    return (await this.d.exporter?.sessionNotes?.().catch(() => ({}))) ?? {};
   }
 
   /** Ghi lại note Obsidian của các mệnh đề (và hàng xóm) sau khi đồ thị đổi. Chạy nền, không chặn người học; lỗi chỉ ghi log. */
@@ -175,6 +142,12 @@ export class Orchestrator {
     if (!this.d.exporter) return;
     const calibration = computeCalibration(await this.d.sessions.all());
     await this.d.exporter.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
+  }
+
+  private contextBuilder?: ContextBuilder;
+  /** Dựng các mục ngữ cảnh cho prompt (tài liệu, trí nhớ theo môn, đồ thị liên quan…), tách ra server/context-builder.ts. */
+  private get context(): ContextBuilder {
+    return (this.contextBuilder ??= new ContextBuilder({ dir: this.d.dir, subjects: this.subjects, graph: this.graph, exporter: this.d.exporter }));
   }
 
   /** GraphStore dùng chung với app và phần đồng bộ Obsidian, để mọi lần ghi đồ thị nối đuôi nhau. */
@@ -370,7 +343,7 @@ export class Orchestrator {
     const lib = sub.materials.length ? await loadMaterialTexts(this.d.dir, subjectOwner(sub.id), sub.materials) : [];
     const context = [
       formatProfile(profile, computeCalibration(all)),
-      formatSubjectMemory(sub, peers, await this.sessionNotes()) ?? "",
+      formatSubjectMemory(sub, peers, await this.context.sessionNotes()) ?? "",
       claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => claimLine(c)).join("\n")}` : "",
       formatMaterials(selectExcerpts(lib, `${sub.name} ${goal}`, 16_000)),
     ].filter(Boolean);
@@ -657,33 +630,6 @@ export class Orchestrator {
     }
   }
 
-  /** Tài liệu của buổi cộng kho tài liệu của môn chứa buổi đó. */
-  private async materialsFor(s: Session): Promise<{ meta: MaterialMeta; text: string }[]> {
-    const own = await loadMaterialTexts(this.d.dir, s.id, s.materials);
-    if (s.kind === "profile") return own;
-    const subjects = this.subjects;
-    const [file, subjectOf] = await Promise.all([subjects.load(), subjects.resolver()]);
-    const sub = file.subjects.find((x) => x.id === subjectOf(s));
-    return sub?.materials.length ? [...own, ...(await loadMaterialTexts(this.d.dir, subjectOwner(sub.id), sub.materials))] : own;
-  }
-
-  /** Trí nhớ theo môn: các buổi khác cùng môn, bỏ buổi này và buổi gốc (buổi gốc đã có mục riêng). */
-  private async memoryFor(s: Session, all: Session[]): Promise<string | null> {
-    if (s.kind !== "learn") return null;
-    const subjects = this.subjects;
-    const [file, subjectOf, graph] = await Promise.all([subjects.load(), subjects.resolver(), this.graph.load()]);
-    const id = subjectOf(s);
-    const sub = id ? file.subjects.find((x) => x.id === id) : undefined;
-    const peers = sub ? all.filter((x) => x.kind === "learn" && x.id !== s.id && x.id !== s.reviewOf && subjectOf(x) === id) : [];
-    // Mệnh đề liên quan trong đồ thị, kể cả của môn khác: buổi mới nối được với kiến thức cũ.
-    const related = relatedClaims(graph, `${s.goal} ${s.context}`, id, 15).filter((c) => !c.sources.some((x) => x.sessionId === s.id));
-    const graphPart = related.length
-      ? `# Đồ thị tri thức liên quan\nMệnh đề người học đã học ở các buổi trước, kèm mức hiểu theo câu kiểm tra.\n${related.map((c) => claimLine(c)).join("\n")}`
-      : "";
-    const parts = [sub ? formatSubjectMemory(sub, peers, await this.sessionNotes()) : null, graphPart].filter(Boolean);
-    return parts.length ? parts.join("\n\n") : null;
-  }
-
   /** Soát các bài giảng mới của lượt này trước khi lưu; reviewer lỗi thì giữ bài gốc và ghi là chưa soát được. */
   private async reviewNew(before: Session, after: Session, settings: Settings, signal: AbortSignal): Promise<Session> {
     const old = new Set(before.events.map((e) => e.id));
@@ -709,48 +655,6 @@ export class Orchestrator {
     return s;
   }
 
-  /** Vị trí của buổi trong lộ trình dài hạn của môn (nếu buổi được mở từ lộ trình). */
-  private async roadmapFor(s: Session, all: Session[]): Promise<string | null> {
-    if (!s.roadmapItemId) return null;
-    const [file, subjectOf] = await Promise.all([this.subjects.load(), this.subjects.resolver()]);
-    const rm = file.subjects.find((x) => x.id === subjectOf(s))?.roadmap;
-    return rm ? roadmapSection(rm, s.roadmapItemId, new Map(all.map((x) => [x.id, x.phase]))) : null;
-  }
-
-  /** Nguồn đã kiểm của buổi và của môn (bỏ link chết), để AI trích dẫn. */
-  private async sourcesFor(s: Session): Promise<Source[]> {
-    const [file, subjectOf] = await Promise.all([this.subjects.load(), this.subjects.resolver()]);
-    const sub = file.subjects.find((x) => x.id === subjectOf(s));
-    return [...s.sources, ...(sub?.sources ?? [])].filter((x) => x.link !== "dead").slice(0, 8);
-  }
-
-  /** Mệnh đề đang luyện và tiền đề trực tiếp của chúng. */
-  private async practiceFor(s: Session): Promise<{ claims: GraphData["claims"]; premises: GraphData["claims"] }> {
-    const g = await this.graph.load();
-    const ids = new Set(s.practice?.claimIds ?? []);
-    const pre = new Set(g.edges.filter((e) => ids.has(e.to) && !ids.has(e.from)).map((e) => e.from));
-    return { claims: g.claims.filter((c) => ids.has(c.id)), premises: g.claims.filter((c) => pre.has(c.id)).slice(0, 15) };
-  }
-
-
-  /** Mệnh đề cũ gần với nút đang giảng (không tính mệnh đề của chính buổi này), để teacher nối bài với điều đã biết. */
-  private async priorFor(s: Session): Promise<GraphData["claims"]> {
-    const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
-    const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId);
-    const query = node ? `${node.title} ${node.summary}` : s.goal;
-    return relatedClaims(graph, query, subjectOf(s), 16).filter((c) => !c.sources.some((x) => x.sessionId === s.id)).slice(0, 8);
-  }
-
-  /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
-  private async relatedFor(s: Session): Promise<GraphData["claims"]> {
-    const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
-    const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
-    const query = `${s.goal} ${(s.plan?.nodes ?? []).map((n) => n.title).join(" ")} ${steps}`;
-    // Buổi ôn: mệnh đề của buổi gốc đứng đầu, để extractor gộp vào chúng thay vì tạo mệnh đề trùng.
-    const fromRoot = s.reviewOf ? graph.claims.filter((c) => c.sources.some((x) => x.sessionId === s.reviewOf)) : [];
-    const seen = new Set(fromRoot.map((c) => c.id));
-    return [...fromRoot, ...relatedClaims(graph, query, subjectOf(s), 60).filter((c) => !seen.has(c.id))].slice(0, 60);
-  }
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
   private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[]): Promise<void> {
@@ -774,14 +678,14 @@ export class Orchestrator {
       if (!role) throw new Error(`Vai ${roleName} không chạy trong buổi học.`);
       const ctx: RoleContext = {
         session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
-        materials: await this.materialsFor(s),
+        materials: await this.context.materialsFor(s),
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
-        subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
-        related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
-        priorClaims: roleName === "teacher" ? await this.priorFor(s) : undefined,
-        practice: roleName === "coach" ? await this.practiceFor(s) : undefined,
-        roadmap: roleName === "planner" ? await this.roadmapFor(s, all) : undefined,
-        sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.sourcesFor(s) : undefined,
+        subjectMemory: roleName === "prober" || roleName === "planner" ? await this.context.memoryFor(s, all) : null,
+        related: roleName === "extractor" ? await this.context.relatedFor(s) : undefined,
+        priorClaims: roleName === "teacher" ? await this.context.priorFor(s) : undefined,
+        practice: roleName === "coach" ? await this.context.practiceFor(s) : undefined,
+        roadmap: roleName === "planner" ? await this.context.roadmapFor(s, all) : undefined,
+        sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.context.sourcesFor(s) : undefined,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
