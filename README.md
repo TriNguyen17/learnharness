@@ -1,0 +1,60 @@
+# LearnHarness
+
+App học cá nhân chạy trên laptop. Bạn nói điều muốn học; AI (Claude) đo xem bạn đã biết gì, vẽ lộ trình nối các mảng kiến thức, rồi dạy từng bước: bạn đoán trước, nghe giảng ngắn, tự kiểm tra ngay, cuối buổi giải thích lại bằng lời của mình. Lấy ý tưởng từ "Agent Harness for Learning Things" và các phương pháp của Scott Young, Feynman, Colin Galen, Justin Sung…
+
+## Có gì
+
+- **Hồ sơ người học:** buổi phỏng vấn ~10 phút về mục tiêu, nhịp độ, cách bạn xử lý khi gặp khó. AI đọc hồ sơ trước mỗi buổi để chọn cách dạy. Sửa được ở trang Hồ sơ.
+- **4 kiểu mục tiêu:** Hiểu sâu, Đủ để làm việc, Ôn lại, Kiểm tra mức độ (đang học dở: tải tài liệu lên, AI hỏi rồi trả bảng "bạn đang ở đâu" và chỗ nên học tiếp).
+- **Vòng dạy:** đo hiểu biết → lộ trình dạng chòm sao (duyệt hoặc yêu cầu sửa) → đoán → giảng → kiểm tra → sửa hiểu sai hoặc sang bước sau → tổng kết kiểu Feynman.
+- **Độ tự tin so với thực tế:** mỗi câu bạn chọn mức tự tin; app so với tỉ lệ đúng và nhắc khi "cảm giác hiểu" vượt xa hiểu thật.
+- **Ôn tập giãn cách:** buổi học xong được hẹn ôn sau 1, 3, 7, 16, 35 ngày. Ôn tốt (≥ 70% đúng) thì giãn ra, ôn kém thì quay lại 1 ngày. Buổi ôn hỏi lại bằng câu mới, tập trung chỗ từng sai.
+- **Tài liệu:** đính kèm .txt, .md, .pdf, .docx (≤ 20 MB/file, ≤ 10 file/buổi). AI chọn đoạn liên quan để hỏi và dạy.
+- **Giọng nói:** bấm micro để nói thay vì gõ, nói "đáp án B" để chọn, bấm loa để nghe đọc bài giảng.
+- **Obsidian:** mỗi buổi học thành một note (lộ trình dạng Mermaid, hỏi đáp, bài giảng, tổng kết). Phần dưới `## Ghi chú của tôi` là của bạn, app không ghi đè.
+
+## Yêu cầu
+
+- Windows + WSL (Ubuntu), Node.js 24 trong WSL.
+- [Claude Code](https://claude.com/claude-code) đã đăng nhập bằng gói thuê bao Claude của bạn: trong WSL chạy `claude`, gõ `/login`.
+- Microsoft Edge hoặc Google Chrome trên Windows (để mở cửa sổ app).
+
+## Cài và mở như một app
+
+```bash
+cd ~/learnharness
+npm install
+npm run install-app
+```
+
+Lệnh cuối build giao diện và tạo shortcut **LearnHarness** trên Desktop và Start Menu. Bấm shortcut: server tự bật ngầm trong WSL, app mở trong cửa sổ riêng (không có thanh địa chỉ). Đóng cửa sổ thì server vẫn chạy nền để lần sau mở nhanh; tắt hẳn ở **Cài đặt → Tắt LearnHarness**.
+
+Gỡ shortcut: `npm run uninstall-app`.
+
+## Chạy khi phát triển
+
+```bash
+npm run dev                 # server :4321 + giao diện Vite :5173, mở http://localhost:5173
+LH_ENGINE=fake npm run dev  # chế độ demo, không gọi Claude
+npm test                    # test
+npm run typecheck
+npm run smoke               # gọi thử Claude một lần
+```
+
+## Cài đặt trong app
+
+- **Model cho từng vai:** mặc định phỏng vấn `sonnet/medium`, đo hiểu biết `opus/high`, lập lộ trình `opus/xhigh`, giảng dạy `opus/high`. Muốn tiết kiệm hạn mức thì chuyển sang `sonnet`. `max` chậm và tốn hạn mức, ít khi cần.
+- **Phương pháp học:** bật/tắt 14 phương pháp; AI chỉ dùng những cái đang bật.
+- **Vault Obsidian:** đường dẫn kiểu `/mnt/c/Users/<tên>/Documents/<Vault>`. Note nằm trong thư mục `LearnHarness/` của vault.
+
+## Dữ liệu nằm ở đâu
+
+- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `materials/` (chữ trích từ tài liệu), `server.log`.
+- Launcher và hồ sơ trình duyệt riêng của app: `%LOCALAPPDATA%\LearnHarness` trên Windows.
+
+## Lưu ý riêng tư và sử dụng
+
+- Mỗi lượt, app gửi tới Claude: mục tiêu, các câu hỏi và câu trả lời trong buổi, hồ sơ người học, và đoạn trích tài liệu bạn tải lên. Đừng tải lên tài liệu bạn không muốn gửi đi.
+- Giọng nói dùng tính năng nhận dạng của trình duyệt: âm thanh được gửi tới máy chủ nhận dạng của Google/Microsoft, không qua LearnHarness.
+- Server chỉ nghe ở `127.0.0.1` và từ chối request đến từ trang web khác.
+- App dùng gói thuê bao Claude cá nhân của bạn qua Claude Code. Chỉ dùng cho riêng bạn: không host, không chia sẻ cho người khác dùng chung.
