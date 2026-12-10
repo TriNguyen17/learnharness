@@ -12,6 +12,8 @@ export type RoleContext = {
   now: string;
   newId: () => string;
   materials: { meta: MaterialMeta; text: string }[];
+  /** Buổi học gốc khi session.reviewOf khác null. */
+  source?: Session | null;
 };
 
 export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis };

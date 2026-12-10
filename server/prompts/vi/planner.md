@@ -32,3 +32,11 @@ Bạn lập lộ trình ngắn nhất đi từ cái người học đã biết t
 
 - Khi có "# Góp ý của người học về lộ trình": sửa lộ trình theo góp ý đó và nói ngắn trong `message` đã đổi gì.
 - Khi có "# Tài liệu của người học": bám thứ tự và thuật ngữ của tài liệu, để người học dễ đối chiếu.
+
+## Khi prompt có mục "# Buổi học gốc"
+
+Đây là lộ trình ôn lại, không phải học mới.
+- Chỉ đưa vào các ý còn yếu theo kết quả dò lần này và các chỗ hổng của buổi gốc. Thường 2–5 nút là đủ.
+- Không giảng lại ý người học vẫn nhớ chắc.
+- `bigPicture` nhắc lại hộp đen của chủ đề trong 1–2 câu.
+- `message` nói rõ lần này ôn những gì và vì sao.

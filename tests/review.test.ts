@@ -1,0 +1,98 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { FakeEngine } from "../server/engines/fake";
+import { SessionHub } from "../server/hub";
+import { InputError, NotFoundError, Orchestrator } from "../server/orchestrator";
+import { SessionStore } from "../server/store/sessions";
+import { loadSettings } from "../server/store/settings";
+import { reviewAccuracy, reviewSchedule } from "../shared/review";
+import type { Session, SessionEvent } from "../shared/schemas";
+import { answer, choiceQ, makeSession } from "./helpers";
+
+const at = "2026-12-01T10:00:00.000Z";
+const graded = (id: string, correct: boolean, prompt = `Câu ${id}?`, extra: Parameters<typeof answer>[0] = {}): SessionEvent[] => [
+  { id: `q-${id}`, at, type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id, prompt }) },
+  { id: `a-${id}`, at, type: "answer", answer: answer({ questionId: id, choiceIndex: correct ? 1 : 0, confidence: 90, ...extra }), correct },
+];
+const done = (id: string, updatedAt: string, over: Partial<Session> = {}): Session =>
+  makeSession({ id, phase: "done", updatedAt, title: `Buổi ${id}`, ...over });
+const review = (id: string, of: string, updatedAt: string, right: number, wrong: number): Session =>
+  done(id, updatedAt, {
+    reviewOf: of, goalType: "review",
+    events: [...Array.from({ length: right }, (_, i) => graded(`${id}r${i}`, true)), ...Array.from({ length: wrong }, (_, i) => graded(`${id}w${i}`, false))].flat(),
+  });
+const day = (iso: string, d: number) => new Date(Date.parse(iso) + d * 86_400_000).toISOString();
+
+test("reviewSchedule: a done session is due 1 day after it finished; not-done and profile sessions are ignored", () => {
+  const items = reviewSchedule([
+    done("s1", at),
+    makeSession({ id: "s2", phase: "teach", updatedAt: at }),
+    done("p1", at, { kind: "profile" }),
+  ], at);
+  expect(items).toEqual([{ sessionId: "s1", title: "Buổi s1", step: 0, lastAt: at, dueAt: day(at, 1), overdue: false, activeReviewId: null }]);
+});
+
+test("reviewSchedule: good review (≥70%) advances to 3 then 7 days; a bad review resets to 1 day; reviews without graded answers keep the step", () => {
+  const r1 = review("r1", "s1", day(at, 1), 7, 3);
+  expect(reviewAccuracy(r1)).toBe(70);
+  expect(reviewSchedule([done("s1", at), r1], at)[0]).toMatchObject({ step: 1, lastAt: day(at, 1), dueAt: day(at, 4) });
+  const r2 = review("r2", "s1", day(at, 4), 3, 0);
+  expect(reviewSchedule([done("s1", at), r1, r2], at)[0]).toMatchObject({ step: 2, dueAt: day(at, 11) });
+  const r3 = review("r3", "s1", day(at, 11), 1, 2);
+  expect(reviewSchedule([done("s1", at), r1, r2, r3], at)[0]).toMatchObject({ step: 0, dueAt: day(at, 12) });
+  const empty = review("r4", "s1", day(at, 12), 0, 0);
+  expect(reviewAccuracy(empty)).toBeNull();
+  expect(reviewSchedule([done("s1", at), r1, r2, empty], at)[0]).toMatchObject({ step: 2, lastAt: day(at, 12), dueAt: day(at, 19) });
+  const active = makeSession({ id: "r5", reviewOf: "s1", phase: "probe", updatedAt: day(at, 13) });
+  expect(reviewSchedule([done("s1", at), active], at)[0].activeReviewId).toBe("r5");
+});
+
+test("reviewSchedule marks overdue items and sorts by dueAt", () => {
+  const items = reviewSchedule([done("late", day(at, 2)), done("early", at)], day(at, 2.5));
+  expect(items.map((i) => [i.sessionId, i.overdue])).toEqual([["early", true], ["late", false]]);
+});
+
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), "lh-review-"));
+  const sessions = new SessionStore(dir);
+  const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
+  let n = 0;
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {},
+    engineFor: () => engine, hub: new SessionHub(), exporter: null, newId: () => `id${++n}`,
+  });
+  return { sessions, engine, orch };
+}
+
+test("createReviewSession sets goalType review, reviewOf the chain root, and the first prober prompt contains '# Buổi học gốc' with wrong answers and finish gaps", async () => {
+  const t = await setup();
+  const plan = { message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: [{ id: "a", title: "Độ dốc", summary: "s", dependsOn: [] }, { id: "b", title: "Giới hạn", summary: "s", dependsOn: ["a"] }] };
+  await t.sessions.save(done("root", at, {
+    goal: "Hiểu đạo hàm", plan, planAccepted: true, completedNodeIds: ["a", "b"],
+    events: [
+      { id: "x1", at, type: "explanation", nodeId: "a", markdown: "…", isRepair: false, stepSummary: "Độ dốc = tăng y / tăng x", method: null },
+      ...graded("w1", false, "Đạo hàm của x² tại 3?"),
+      ...graded("w2", true, "Câu đúng không cần nhắc?"),
+      { id: "f", at, type: "finish", feedback: "ok", gaps: ["Chưa giải thích giới hạn"], nextSteps: ["Làm bài x³"] },
+    ],
+  }));
+  const s = await t.orch.createReviewSession("root");
+  await t.orch.idle(s.id);
+  expect(s).toMatchObject({ goalType: "review", reviewOf: "root", goal: "Ôn lại: Hiểu đạo hàm", phase: "probe" });
+  const p = t.engine.calls[0].prompt;
+  for (const x of ["# Buổi học gốc", "Độ dốc = tăng y / tăng x", "Đạo hàm của x² tại 3?", "tự tin 90%", "Chưa giải thích giới hạn", "Làm bài x³"]) expect(p).toContain(x);
+  expect(p).not.toContain("Câu đúng không cần nhắc?");
+
+  await t.sessions.save({ ...(await t.sessions.load(s.id))!, phase: "done", turn: { status: "idle", role: null, expect: null, error: null, startedAt: null } });
+  const again = await t.orch.createReviewSession(s.id);
+  expect(again.reviewOf).toBe("root");
+});
+
+test("createReviewSession rejects a session that is not done (InputError) and an unknown id (NotFoundError)", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession({ id: "busy", phase: "teach" }));
+  await expect(t.orch.createReviewSession("busy")).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.createReviewSession("nope")).rejects.toBeInstanceOf(NotFoundError);
+});

@@ -1,7 +1,7 @@
 import { validatePlan } from "../../shared/plan";
 import { PlanTurn } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatAssessment, formatMaterials, formatProfile } from "./context";
+import { formatAssessment, formatMaterials, formatProfile, formatSourceSession } from "./context";
 import { goalSection, join, withEvents, type Role } from "./role";
 
 export const planner: Role<PlanTurn> = {
@@ -17,6 +17,7 @@ export const planner: Role<PlanTurn> = {
       formatProfile(ctx.profile, ctx.calibration),
       s.probeSummary ? `# Kết quả dò hiểu biết\n${s.probeSummary}` : "# Kết quả dò hiểu biết\n(người học bỏ qua bước dò)",
       formatAssessment(s.assessment),
+      ctx.source ? formatSourceSession(ctx.source) : "",
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.probeSummary ?? ""}`, 24_000)),
       revising ? `# Lộ trình trước\n${s.plan!.nodes.map((n) => `- ${n.id}: ${n.title} (cần: ${n.dependsOn.join(", ") || "không"})`).join("\n")}` : "",

@@ -42,3 +42,10 @@ Kết thúc khi đã đủ thông tin để lập lộ trình, khi đã đủ 20
     - `continueFrom`: nên học tiếp từ đâu, một câu cụ thể;
     - `suggestions`: 1–5 bước gợi ý cụ thể, làm được.
   - Đánh giá phải trung thực. Ít dữ liệu thì nói rõ là chưa chắc.
+
+## Khi prompt có mục "# Buổi học gốc"
+
+Đây là buổi ôn lại một chủ đề người học đã học trước đó.
+- Hỏi lại các ý đã học bằng câu **mới**: đổi số, đổi tình huống, hoặc hỏi theo chiều ngược lại. Không lặp nguyên văn câu cũ. Mục đích là buộc người học tự nhớ lại, không phải nhận ra câu hỏi quen.
+- Ưu tiên các câu từng sai, từng trả lời "Không biết", và các chỗ hổng ghi lúc tổng kết. Hỏi thêm một hai ý đã vững để xem có bị quên không.
+- `summary` ghi rõ ý nào còn nhớ, ý nào đã quên, ý nào trước sai nay đã đúng.

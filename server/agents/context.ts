@@ -95,3 +95,34 @@ export function formatAssessment(a: Assessment | null): string {
     `Nên học tiếp từ: ${a.continueFrom}`,
   ].join("\n");
 }
+
+/** Tóm tắt buổi học gốc cho buổi ôn: bước đã học, câu từng sai, chỗ hổng, kết quả kiểm tra. */
+export function formatSourceSession(src: Session): string {
+  const steps = new Map<string, string>();
+  for (const e of src.events) if (e.type === "explanation") steps.set(e.nodeId, e.stepSummary);
+  const nodes = (src.plan?.nodes ?? []).filter((n) => src.completedNodeIds.includes(n.id) || steps.has(n.id));
+  const questions = new Map<string, Question>();
+  for (const e of src.events) if (e.type === "question") questions.set(e.question.id, e.question);
+  const wrong: string[] = [];
+  for (const e of src.events) {
+    if (e.type !== "answer" || e.correct !== false) continue;
+    const q = questions.get(e.answer.questionId);
+    if (!q) continue;
+    const chosen = e.answer.dontKnow ? "Không biết" : (q.options?.[e.answer.choiceIndex ?? -1] ?? "(không chọn)");
+    const right = q.correctIndex !== null ? q.options?.[q.correctIndex] : null;
+    const conf = e.answer.confidence !== null ? `, tự tin ${e.answer.confidence}%` : "";
+    wrong.push(`- ${q.prompt} — đã chọn: ${chosen}${conf}${right ? `; đáp án đúng: ${right}` : ""}`);
+  }
+  const finish = [...src.events].reverse().find((e) => e.type === "finish");
+  const parts = [
+    "# Buổi học gốc",
+    "Đây là buổi ôn lại. Hỏi lại bằng câu mới về cùng ý, không lặp nguyên văn câu cũ; tập trung vào chỗ còn yếu.",
+    `Mục tiêu khi đó: ${src.goal}`,
+    nodes.length ? `## Các bước đã học\n${nodes.map((n) => `- ${n.id}: ${n.title}${steps.has(n.id) ? ` — ${steps.get(n.id)}` : ""}`).join("\n")}` : "",
+    wrong.length ? `## Câu từng sai hoặc "Không biết"\n${wrong.slice(-15).join("\n")}` : "## Câu từng sai hoặc \"Không biết\"\n(không có)",
+    finish && finish.type === "finish" && finish.gaps.length ? `## Chỗ hổng lúc tổng kết\n${finish.gaps.map((g) => `- ${g}`).join("\n")}` : "",
+    finish && finish.type === "finish" && finish.nextSteps.length ? `## Bước tiếp đã gợi ý\n${finish.nextSteps.map((g) => `- ${g}`).join("\n")}` : "",
+    src.assessment ? formatAssessment(src.assessment) : "",
+  ];
+  return parts.filter(Boolean).join("\n\n");
+}

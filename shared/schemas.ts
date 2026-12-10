@@ -219,6 +219,8 @@ export const Session = z.strictObject({
   goal: z.string(),
   context: z.string(),
   goalType: GoalType,
+  /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
+  reviewOf: z.string().nullable().default(null),
   phase: Phase,
   learnerModel: z.string(),
   probeSummary: z.string().nullable(),

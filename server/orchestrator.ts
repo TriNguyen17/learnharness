@@ -84,6 +84,23 @@ export class Orchestrator {
     return this.start(s, "prober", "ask_or_done");
   }
 
+  /** Buổi ôn lại cho một buổi đã xong; buổi ôn của buổi ôn vẫn trỏ về buổi gốc của chuỗi. */
+  async createReviewSession(sourceId: string): Promise<Session> {
+    const src = await this.get(sourceId);
+    if (src.kind !== "learn" || src.phase !== "done") throw new InputError("Chỉ ôn lại được buổi học đã hoàn thành.");
+    const root = src.reviewOf ? await this.get(src.reviewOf) : src;
+    const goal = `Ôn lại: ${root.goal}`;
+    const now = this.now();
+    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, {
+      goal, context: root.context, goalType: "review", reviewOf: root.id, phase: "probe",
+    });
+    s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: "review" }]);
+    for (const m of await loadMaterialTexts(this.d.dir, root.id, root.materials)) {
+      if (m.text) s = await this.attach(s, { name: m.meta.name, kind: m.meta.kind, text: m.text, truncated: m.meta.truncated });
+    }
+    return this.start(s, "prober", "ask_or_done");
+  }
+
   async createProfileSession(): Promise<Session> {
     const s = this.blank("profile", "Khám phá cách bạn học", this.now(), { goal: "Khám phá cách bạn học", phase: "interview" });
     return this.start(s, "profiler", "ask_or_done");
@@ -233,6 +250,7 @@ export class Orchestrator {
       const ctx: RoleContext = {
         session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
         materials: await loadMaterialTexts(this.d.dir, s.id, s.materials),
+        source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
@@ -301,7 +319,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

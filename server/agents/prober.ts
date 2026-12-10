@@ -1,6 +1,6 @@
 import { ProbeTurn } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatAnswer, formatMaterials, formatProfile } from "./context";
+import { formatAnswer, formatMaterials, formatProfile, formatSourceSession } from "./context";
 import { checkGradedChoice, goalSection, join, questionAnswers, questionCount, withEvents, type Role } from "./role";
 
 export const MAX_PROBE = 20;
@@ -22,6 +22,7 @@ export const prober: Role<ProbeTurn> = {
     return join([
       goalSection(s),
       formatProfile(ctx.profile, ctx.calibration),
+      ctx.source ? formatSourceSession(ctx.source) : "",
       formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.context}`, 24_000)),
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       qa.length ? `# Các câu đã hỏi và trả lời\n${qa.map((x, i) => `## Câu ${i + 1}\n${formatAnswer(x.q.question, x.a!.answer, x.a!.correct)}`).join("\n\n")}` : "# Các câu đã hỏi và trả lời\n(chưa có)",
