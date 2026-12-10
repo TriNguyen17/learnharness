@@ -138,6 +138,30 @@ test("a deleted note waits for confirmation; delete removes the claim, its edges
   expect((await t.sync.pull()).pendingDeletes).toEqual([]);
 });
 
+test("deleting or restoring one pending note never writes back a linked note that is still waiting", async () => {
+  const chain: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }, { from: B.id, to: C.id }], notes: {} };
+  // Xóa hẳn A: B (hàng xóm của A) cũng đang chờ xóa nên không được ghi lại.
+  const t = await setup(chain);
+  await rm(await t.pathOf(A.id));
+  await rm(await t.pathOf(B.id));
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id).sort()).toEqual([A.id, B.id]);
+  const st = await t.sync.resolveDeletes([A.id], "delete");
+  expect(await t.fileOf(B.id)).toBeUndefined();
+  expect(st.pendingDeletes.map((x) => x.id)).toEqual([B.id]);
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([B.id]);
+
+  // Khôi phục B: C (hàng xóm của B) vẫn đang chờ xóa nên không được ghi lại.
+  const u = await setup(chain);
+  await rm(await u.pathOf(B.id));
+  await rm(await u.pathOf(C.id));
+  expect((await u.sync.pull()).pendingDeletes.map((x) => x.id).sort()).toEqual([B.id, C.id]);
+  const su = await u.sync.resolveDeletes([B.id], "restore");
+  expect(await u.fileOf(B.id)).toBeDefined();
+  expect(await u.fileOf(C.id)).toBeUndefined();
+  expect(su.pendingDeletes.map((x) => x.id)).toEqual([C.id]);
+  expect((await u.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([C.id]);
+});
+
 test("session notes are read from the vault and reach the subject memory", async () => {
   const t = await setup();
   const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });

@@ -26,7 +26,7 @@ export function summarize(s: Session): SessionSummary {
 /** Lưu mỗi session ở <dir>/sessions/<id>.json; dir là thư mục dữ liệu gốc. */
 export class SessionStore {
   private readonly root: string;
-  private readonly cache = new Map<string, { mtimeMs: number; size: number; session: Session }>();
+  private readonly cache = new Map<string, { ino: number; mtimeMs: number; size: number; session: Session }>();
   constructor(dir: string) {
     this.root = join(dir, "sessions");
   }
@@ -46,7 +46,7 @@ export class SessionStore {
   }
 
   /**
-   * Mọi buổi học. Mỗi lượt AI đều cần (tính độ tự tin so với thực tế…), nên file nào không đổi (cùng mtime, cùng cỡ)
+   * Mọi buổi học. Mỗi lượt AI đều cần (tính độ tự tin so với thực tế…), nên file nào không đổi (cùng inode, mtime và cỡ)
    * thì dùng lại bản đã đọc thay vì parse lại JSON. File hỏng thì bỏ qua, không làm hỏng cả danh sách.
    */
   async all(): Promise<Session[]> {
@@ -61,9 +61,11 @@ export class SessionStore {
       try {
         const st = await stat(join(this.root, n));
         const hit = this.cache.get(n);
-        if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.session;
+        // So cả inode: mỗi lần ghi nguyên tử tạo file mới (rename đè), nên hai lần ghi cùng cỡ trong cùng một nhịp đồng hồ
+        // của hệ thống file (mtime giống nhau) vẫn phân biệt được.
+        if (hit && hit.ino === st.ino && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.session;
         const session = await this.load(n.slice(0, -5));
-        if (session) this.cache.set(n, { mtimeMs: st.mtimeMs, size: st.size, session });
+        if (session) this.cache.set(n, { ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, session });
         return session;
       } catch (e) {
         console.error(`Bỏ qua file buổi học không đọc được: ${n}`, (e as Error).message);

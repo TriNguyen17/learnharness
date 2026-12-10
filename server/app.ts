@@ -14,7 +14,6 @@ import { EngineError } from "./engines/types";
 import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orchestrator } from "./orchestrator";
 import type { Status } from "./status";
 import { loadProfile, updateProfile } from "./store/profile";
-import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
 import { piModels } from "./engines/pi";
@@ -81,7 +80,7 @@ const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined 
 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
-  const store = new SessionStore(d.dir);
+  const store = d.orch.sessions;
   const subjects = d.orch.subjects;
   const voice = new VoiceRelay();
   const graphStore = d.orch.graph;

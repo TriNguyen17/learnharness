@@ -347,10 +347,11 @@ export class ObsidianSync implements Exporter {
         await this.d.cards.unlinkClaims(chosen);
         for (const id of chosen) delete st.claims[id];
         st.pendingDeletes = st.pendingDeletes.filter((id) => !gone.has(id));
-        if (vault && neighbors.length) await this.writeClaims(vault, st, neighbors, await this.d.sessions(), errors, false);
+        if (vault && neighbors.length) await this.writeClaims(vault, st, neighbors, await this.d.sessions(), errors);
       } else if (chosen.length && vault) {
+        // Bỏ khỏi danh sách chờ trước khi ghi, để chính các note này được ghi lại; hàng xóm còn chờ xóa thì vẫn không ghi.
         st.pendingDeletes = st.pendingDeletes.filter((id) => !chosen.includes(id));
-        await this.writeClaims(vault, st, chosen, await this.d.sessions(), errors, false);
+        await this.writeClaims(vault, st, chosen, await this.d.sessions(), errors);
       }
       if (errors.length) st.errors = errors;
       await this.save(st);
@@ -442,9 +443,9 @@ export class ObsidianSync implements Exporter {
 
   /**
    * Ghi note của các mệnh đề `ids` và hàng xóm của chúng; đổi tên file khi câu mệnh đề đổi.
-   * Mệnh đề đang chờ xác nhận xóa không được ghi lại (trừ khi khôi phục: skipPending = false).
+   * Mệnh đề đang chờ xác nhận xóa không bao giờ được ghi lại: người học đã xóa note đó và chưa quyết định.
    */
-  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[], skipPending = true): Promise<void> {
+  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[]): Promise<void> {
     if (!ids.length) return;
     const dir = join(vault, DIR, KNOWLEDGE);
     await mkdir(dir, { recursive: true });
@@ -455,7 +456,7 @@ export class ObsidianSync implements Exporter {
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
     for (const c of g.claims) {
-      if (!want.has(c.id) || (skipPending && st.pendingDeletes.includes(c.id))) continue;
+      if (!want.has(c.id) || st.pendingDeletes.includes(c.id)) continue;
       const file = fileOf(c);
       try {
         const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex, fileOf));

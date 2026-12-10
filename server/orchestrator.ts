@@ -104,6 +104,11 @@ export class Orchestrator {
     this.newId = d.newId ?? (() => randomUUID().replace(/-/g, "").slice(0, 16));
   }
 
+  /** SessionStore dùng chung với app: một bộ nhớ đệm, không đọc lại cùng một file hai lần. */
+  get sessions(): SessionStore {
+    return this.d.sessions;
+  }
+
   // ---------- tạo buổi
 
   private subjectStore?: SubjectStore;
