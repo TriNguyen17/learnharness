@@ -1,7 +1,9 @@
 // Tài liệu người học tải lên: lấy chữ từ file và chọn đoạn liên quan để đưa vào prompt.
 import mammoth from "mammoth";
+import JSZip from "jszip";
 import { extname } from "node:path";
 import { extractText as pdfText, getDocumentProxy } from "unpdf";
+import { ACCEPTED_EXTENSIONS, MAX_MATERIALS_PER_SESSION, codeLang, fileKind } from "../shared/filetypes";
 import type { MaterialMeta } from "../shared/schemas";
 
 export class MaterialError extends Error {
@@ -13,36 +15,89 @@ export class MaterialError extends Error {
 
 export const MAX_MATERIAL_CHARS = 400_000;
 export const MAX_MATERIAL_BYTES = 20 * 1024 * 1024;
-export const MAX_MATERIALS_PER_SESSION = 10;
-export const ACCEPTED_EXTENSIONS = [".txt", ".md", ".markdown", ".pdf", ".docx"];
+export { ACCEPTED_EXTENSIONS, MAX_MATERIALS_PER_SESSION };
+
+const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) =>
+      e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\u00a0/g, " ");
+}
+
+const xmlText = (xml: string) => [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => htmlToText(m[1])).join(" ");
+
+async function pptxText(bytes: Uint8Array): Promise<string> {
+  const zip = await JSZip.loadAsync(bytes);
+  const slides = Object.keys(zip.files)
+    .map((f) => ({ f, n: Number(f.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
+    .filter((x) => x.n)
+    .sort((a, b) => a.n - b.n);
+  const out: string[] = [];
+  for (const s of slides) out.push(`## Slide ${s.n}\n${xmlText(await zip.file(s.f)!.async("string"))}`);
+  return out.join("\n\n");
+}
+
+async function epubText(bytes: Uint8Array): Promise<string> {
+  const zip = await JSZip.loadAsync(bytes);
+  const container = await zip.file("META-INF/container.xml")?.async("string");
+  const opfPath = container?.match(/full-path="([^"]+)"/)?.[1];
+  const opf = opfPath ? await zip.file(opfPath)?.async("string") : undefined;
+  if (!opfPath || !opf) throw new Error("thiếu mục lục (OPF)");
+  const baseDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
+  const href = new Map([...opf.matchAll(/<item\b[^>]*>/g)].map((m) => [m[0].match(/id="([^"]+)"/)?.[1], m[0].match(/href="([^"]+)"/)?.[1]]));
+  const out: string[] = [];
+  for (const m of opf.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g)) {
+    const h = href.get(m[1]);
+    const file = h ? zip.file(baseDir + decodeURIComponent(h)) : null;
+    if (file) out.push(htmlToText(await file.async("string")).trim());
+  }
+  return out.filter(Boolean).join("\n\n");
+}
+
+function notebookText(raw: string): string {
+  const nb = JSON.parse(raw) as { cells?: { cell_type: string; source: string | string[]; outputs?: { text?: string | string[]; data?: Record<string, string | string[]> }[] }[]; metadata?: { kernelspec?: { language?: string } } };
+  const lang = nb.metadata?.kernelspec?.language ?? "";
+  const join = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join("") : (v ?? ""));
+  return (nb.cells ?? []).map((c) => {
+    const src = join(c.source).trim();
+    if (c.cell_type !== "code") return src;
+    const outs = (c.outputs ?? []).map((o) => join(o.text ?? o.data?.["text/plain"])).filter((t) => t.trim()).join("\n").trim();
+    return `\`\`\`${lang}\n${src}\n\`\`\`${outs ? `\nKết quả:\n${outs}` : ""}`;
+  }).filter(Boolean).join("\n\n");
+}
+
+const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
 
 export async function extractText(name: string, bytes: Uint8Array): Promise<{ kind: MaterialMeta["kind"]; text: string; truncated: boolean }> {
   const ext = extname(name).toLowerCase();
-  let kind: MaterialMeta["kind"];
+  const kind = fileKind(name);
+  if (!kind || kind === "image" || kind === "scan") {
+    throw new MaterialError(`Chưa hỗ trợ loại file ${ext || "(không có đuôi)"}.`);
+  }
+  const label = { pdf: "PDF", docx: "Word", slides: "PowerPoint", ebook: "EPUB", notebook: "notebook" } as Record<string, string>;
   let raw: string;
-  if (ext === ".txt" || ext === ".md" || ext === ".markdown") {
-    kind = "text";
-    raw = new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
-  } else if (ext === ".pdf") {
-    kind = "pdf";
-    try {
-      const pdf = await getDocumentProxy(new Uint8Array(bytes));
-      raw = (await pdfText(pdf, { mergePages: true })).text as string;
-    } catch (e) {
-      throw new MaterialError(`Không đọc được file PDF ${name}: ${(e as Error).message ?? e}`);
-    }
-  } else if (ext === ".docx") {
-    kind = "docx";
-    try {
-      raw = (await mammoth.extractRawText({ buffer: Buffer.from(bytes) })).value;
-    } catch (e) {
-      throw new MaterialError(`Không đọc được file Word ${name}: ${(e as Error).message ?? e}`);
-    }
-  } else {
-    throw new MaterialError(`Chưa hỗ trợ loại file ${ext || "(không có đuôi)"}. Dùng .txt, .md, .pdf hoặc .docx.`);
+  try {
+    if (kind === "pdf") raw = (await pdfText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true })).text as string;
+    else if (kind === "docx") raw = (await mammoth.extractRawText({ buffer: Buffer.from(bytes) })).value;
+    else if (kind === "slides") raw = await pptxText(bytes);
+    else if (kind === "ebook") raw = await epubText(bytes);
+    else if (kind === "notebook") raw = notebookText(decode(bytes));
+    else if (kind === "web") raw = htmlToText(decode(bytes));
+    else if (kind === "code") raw = `\`\`\`${codeLang(name)}\n${decode(bytes).trimEnd()}\n\`\`\``;
+    else raw = decode(bytes);
+  } catch (e) {
+    throw new MaterialError(`Không đọc được file ${label[kind] ?? ""} ${name}: ${(e as Error).message ?? e}`.replace(/\s+/g, " "));
   }
   const text = raw.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (!text) throw new MaterialError(`Không lấy được chữ từ ${name}. PDF dạng ảnh scan chưa được hỗ trợ.`);
+  if (!text) throw new MaterialError(`Không lấy được chữ từ ${name}.`);
   const truncated = text.length > MAX_MATERIAL_CHARS;
   return { kind, text: truncated ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated };
 }

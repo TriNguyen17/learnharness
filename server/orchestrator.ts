@@ -14,7 +14,7 @@ import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
-import { loadMaterialTexts, saveMaterialText } from "./store/materials";
+import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore } from "./store/subjects";
 import { formatSubjectMemory } from "./agents/context";
@@ -134,6 +134,22 @@ export class Orchestrator {
     const next = await this.attach(s, m);
     await this.save(next);
     return next;
+  }
+
+  /** Bỏ một tài liệu khỏi buổi (không được khi AI đang chạy lượt). */
+  async removeMaterial(id: string, materialId: string): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.turn.status === "running") throw new ConflictError();
+      if (!s.materials.some((m) => m.id === materialId)) throw new NotFoundError("Không tìm thấy tài liệu.");
+      await deleteMaterialText(this.d.dir, s.id, materialId);
+      const next = this.patch(s, { materials: s.materials.filter((m) => m.id !== materialId) });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
+    }
   }
 
   // ---------- đầu vào của người học

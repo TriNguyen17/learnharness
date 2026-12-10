@@ -1,0 +1,107 @@
+import { useEffect, useRef, useState } from "react";
+import { MAX_MATERIALS_PER_SESSION, isAccepted } from "../../shared/filetypes";
+
+/** Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. */
+export type DropTarget = { label: string; onFiles: (files: File[]) => void };
+const stack: { current: DropTarget }[] = [];
+
+export function currentTarget(): DropTarget | null {
+  return stack.at(-1)?.current ?? null;
+}
+
+/** Đăng ký nơi nhận file khi component còn hiện; null thì không nhận. */
+export function useDropTarget(target: DropTarget | null) {
+  const ref = useRef<DropTarget | null>(target);
+  ref.current = target;
+  const on = target !== null;
+  useEffect(() => {
+    if (!on) return;
+    const entry = { get current() { return ref.current!; } };
+    stack.push(entry);
+    return () => { stack.splice(stack.indexOf(entry), 1); };
+  }, [on]);
+}
+
+/** File chờ cho khung "Buổi học mới" khi thả ở trang không nhận file. */
+let pending: File[] = [];
+export function setPending(files: File[]) {
+  pending = files;
+  window.dispatchEvent(new Event("lh:pending"));
+}
+export function usePending(onFiles: (files: File[]) => void) {
+  const cb = useRef(onFiles);
+  cb.current = onFiles;
+  useEffect(() => {
+    const take = () => { if (pending.length) { const f = pending; pending = []; cb.current(f); } };
+    take();
+    window.addEventListener("lh:pending", take);
+    return () => window.removeEventListener("lh:pending", take);
+  }, []);
+}
+
+type Entry = { isFile: boolean; isDirectory: boolean; name: string; file?(ok: (f: File) => void, err: (e: unknown) => void): void; createReader?(): { readEntries(ok: (es: Entry[]) => void, err: (e: unknown) => void): void } };
+
+async function walk(e: Entry, out: File[], limit: number): Promise<void> {
+  if (out.length >= limit || e.name.startsWith(".")) return;
+  if (e.isFile && e.file) {
+    out.push(await new Promise<File>((ok, err) => e.file!(ok, err)));
+  } else if (e.isDirectory && e.createReader) {
+    const reader = e.createReader();
+    for (;;) {
+      const batch = await new Promise<Entry[]>((ok, err) => reader.readEntries(ok, err));
+      if (!batch.length) break;
+      for (const c of batch) await walk(c, out, limit * 4);
+    }
+  }
+}
+
+/** Lấy file từ một lần thả, kể cả trong thư mục; lọc theo loại app đọc được. */
+export async function collectFiles(dt: DataTransfer, limit = MAX_MATERIALS_PER_SESSION): Promise<{ files: File[]; skipped: number }> {
+  // Phải lấy entry ngay, trước lần await đầu tiên: sau đó DataTransfer không còn dùng được.
+  const entries = [...dt.items].map((i) => (i.kind === "file" ? (i as DataTransferItem & { webkitGetAsEntry?(): Entry | null }).webkitGetAsEntry?.() ?? null : null));
+  const plain = [...dt.files];
+  const all: File[] = [];
+  if (entries.some(Boolean)) {
+    for (const e of entries) if (e) await walk(e, all, limit);
+  } else all.push(...plain);
+  const ok = all.filter((f) => isAccepted(f.name));
+  return { files: ok.slice(0, limit), skipped: all.length - Math.min(ok.length, limit) };
+}
+
+export type UploadItem = { key: string; name: string; image: boolean; status: "waiting" | "uploading" | "done" | "error"; error?: string };
+
+/** Hàng đợi tải lần lượt từng file, giữ trạng thái từng file để hiện tiến độ và lỗi. */
+export function useUploader(upload: (f: File) => Promise<unknown>) {
+  const [items, setItems] = useState<UploadItem[]>([]);
+  const queue = useRef<{ key: string; file: File }[]>([]);
+  const running = useRef(false);
+  const fn = useRef(upload);
+  fn.current = upload;
+  const set = (key: string, patch: Partial<UploadItem>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+
+  const pump = async () => {
+    if (running.current) return;
+    running.current = true;
+    while (queue.current.length) {
+      const { key, file } = queue.current.shift()!;
+      set(key, { status: "uploading" });
+      try {
+        await fn.current(file);
+        set(key, { status: "done" });
+      } catch (e) {
+        set(key, { status: "error", error: (e as Error).message });
+      }
+    }
+    running.current = false;
+    setTimeout(() => setItems((xs) => xs.filter((x) => x.status === "error" || x.status === "uploading" || x.status === "waiting")), 2500);
+  };
+
+  const add = (files: File[]) => {
+    const fresh = files.map((file, i) => ({ key: `${Date.now()}-${i}-${file.name}`, file }));
+    queue.current.push(...fresh);
+    setItems((xs) => [...xs, ...fresh.map(({ key, file }) => ({ key, name: file.name, image: /\.(png|jpe?g|webp|gif)$/i.test(file.name), status: "waiting" as const }))]);
+    void pump();
+  };
+  const dismiss = (key: string) => setItems((xs) => xs.filter((x) => x.key !== key));
+  return { items, add, dismiss, busy: items.some((x) => x.status === "uploading" || x.status === "waiting") };
+}

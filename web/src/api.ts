@@ -58,6 +58,7 @@ export const api = {
     f.append("file", file);
     return call<Session>("POST", `/sessions/${id}/materials`, f);
   },
+  removeMaterial: (id: string, mid: string) => call<Session>("DELETE", `/sessions/${id}/materials/${mid}`),
   input: (id: string, input: LearnerInput) => call<Session>("POST", `/sessions/${id}/input`, input),
   abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
   review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),

@@ -5,6 +5,8 @@ import type { GoalType } from "../../../shared/schemas";
 import type { SessionSummary } from "../../../server/store/sessions";
 import type { Subject } from "../../../server/store/subjects";
 import { suggestSubject } from "../../../shared/subjects";
+import { ACCEPT_ATTR, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";
+import { useDropTarget, usePending } from "../drop";
 import { SessionTable } from "../components/SessionTable";
 import { SubjectPicker } from "../components/SubjectPicker";
 import { libraryChanged, useLibrary } from "../library";
@@ -18,8 +20,6 @@ import { GOAL_TYPE, PHASE, dueLabel, relTime } from "../labels";
 import { cn } from "../lib/cn";
 import { go } from "../router";
 
-const ACCEPT = ".txt,.md,.markdown,.pdf,.docx";
-const MAX_MB = 20;
 
 function ProfileBanner({ onSkip }: { onSkip: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -70,14 +70,20 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
   const fileInput = useRef<HTMLInputElement>(null);
   const suggestion = useMemo(() => (goal.trim().length > 3 ? suggestSubject(goal, subjects, sessions) : null), [goal, subjects, sessions]);
 
-  const addFiles = (list: FileList | null) => {
+  const addFiles = (list: FileList | File[] | null) => {
     if (!list) return;
     const picked = [...list];
-    const big = picked.find((f) => f.size > MAX_MB * 1024 * 1024);
-    if (big) return setError(`File ${big.name} lớn hơn ${MAX_MB} MB.`);
+    const big = picked.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
+    if (big) return setError(`File ${big.name} lớn hơn ${MAX_FILE_MB} MB.`);
     setError(null);
-    setFiles((old) => [...old, ...picked].slice(0, 10));
+    setFiles((old) => {
+      const next = [...old, ...picked];
+      if (next.length > MAX_MATERIALS_PER_SESSION) setError(`Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.`);
+      return next.slice(0, MAX_MATERIALS_PER_SESSION);
+    });
   };
+  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles });
+  usePending(addFiles);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -138,7 +144,7 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
           <Paperclip />
           Tài liệu
         </Button>
-        <input ref={fileInput} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        <input ref={fileInput} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
       </div>
       {goalType === "check" && files.length === 0 && (
         <p className="-mt-2 text-sm text-muted">Tải tài liệu bạn đang học dở lên, app sẽ hỏi để biết bạn đang ở đâu.</p>

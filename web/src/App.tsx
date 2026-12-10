@@ -5,6 +5,7 @@ import type { Status } from "../../server/status";
 import { subjectStats } from "../../shared/subjects";
 import { api } from "./api";
 import { CommandPalette, openSearch } from "./components/CommandPalette";
+import { DropOverlay } from "./components/DropOverlay";
 import { Logo } from "./components/Logo";
 import { Shutdown, requestShutdown } from "./components/Shutdown";
 import { SubjectDot } from "./components/SubjectDialog";
@@ -175,6 +176,7 @@ export function App() {
         {route.name === "profile" && <Profile />}
       </main>
       <CommandPalette />
+      <DropOverlay />
       <Shutdown />
     </div>
   );

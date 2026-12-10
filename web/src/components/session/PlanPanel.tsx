@@ -1,8 +1,11 @@
-import { Check, FileText, Loader2, Paperclip } from "lucide-react";
+import { Check, FileText, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
+import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
 import { api } from "../../api";
+import { useDropTarget, useUploader } from "../../drop";
+import { UploadQueue } from "../UploadQueue";
 import { cn } from "../../lib/cn";
 import { InlineMarkdown } from "../Markdown";
 
@@ -66,37 +69,46 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function MaterialsPanel({ s }: { s: Session }) {
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const disabled = busy || s.turn.status === "running" || s.phase === "done" || s.kind !== "learn" || s.materials.length >= 10;
+  const up = useUploader((f) => {
+    if (f.size > MAX_FILE_MB * 1024 * 1024) return Promise.reject(new Error(`Lớn hơn ${MAX_FILE_MB} MB.`));
+    return api.addMaterial(s.id, f);
+  });
+  const closed = s.turn.status === "running" || s.phase === "done" || s.kind !== "learn";
+  const room = MAX_MATERIALS_PER_SESSION - s.materials.length;
+  const add = (files: File[]) => {
+    setError(files.length > room ? `Buổi học nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu; bỏ qua ${files.length - room} file.` : null);
+    up.add(files.slice(0, Math.max(0, room)));
+  };
+  useDropTarget(closed || room <= 0 ? null : { label: "Thả để thêm tài liệu vào buổi học này", onFiles: add });
   return (
-    <Section title={`Tài liệu (${s.materials.length}/10)`}>
+    <Section title={`Tài liệu (${s.materials.length}/${MAX_MATERIALS_PER_SESSION})`}>
       {s.materials.length > 0 && (
-        <ul className="mb-3 flex flex-col gap-1.5">
+        <ul className="mb-3 flex flex-col gap-1">
           {s.materials.map((m) => (
-            <li key={m.id} className="flex items-start gap-2 text-sm">
+            <li key={m.id} className="group flex items-start gap-2 text-[13px]">
               <FileText className="mt-0.5 size-3.5 shrink-0 text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{m.name}</span>
-                <span className="text-xs text-muted">{m.chars.toLocaleString("vi-VN")} ký tự{m.truncated ? ", đã cắt bớt" : ""}</span>
+                <span className="text-xs text-muted">{KIND_LABEL[m.kind]}, {m.chars.toLocaleString("vi-VN")} ký tự{m.truncated ? ", đã cắt bớt" : ""}</span>
               </span>
+              {!closed && (
+                <button type="button" aria-label={`Bỏ ${m.name}`} title="Bỏ tài liệu này"
+                  onClick={async () => { try { await api.removeMaterial(s.id, m.id); } catch (e) { setError((e as Error).message); } }}
+                  className="cursor-pointer rounded p-0.5 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-bad focus-visible:opacity-100">
+                  <X className="size-3.5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <button type="button" disabled={disabled} onClick={() => input.current?.click()} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text disabled:opacity-40 cursor-pointer disabled:cursor-default">
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
-        Đính kèm tài liệu
+      <UploadQueue items={up.items} onDismiss={up.dismiss} className="mb-2" />
+      <button type="button" disabled={closed || room <= 0} onClick={() => input.current?.click()} className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-muted hover:text-text disabled:cursor-default disabled:opacity-40">
+        {up.busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
+        Đính kèm hoặc thả file vào đây
       </button>
-      <input ref={input} type="file" accept=".txt,.md,.markdown,.pdf,.docx" hidden onChange={async (e) => {
-        const f = e.target.files?.[0];
-        e.target.value = "";
-        if (!f) return;
-        if (f.size > 20 * 1024 * 1024) return setError(`File ${f.name} lớn hơn 20 MB.`);
-        setBusy(true);
-        setError(null);
-        try { await api.addMaterial(s.id, f); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
-      }} />
+      <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       {error && <p className="mt-2 text-xs text-bad">{error}</p>}
     </Section>
   );

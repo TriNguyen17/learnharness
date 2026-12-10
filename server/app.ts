@@ -184,10 +184,11 @@ export function createApp(d: AppDeps): Hono {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
     const form = await c.req.parseBody({ all: true });
     const files = asFiles(form.file);
-    if (files.length !== 1) throw new InputError(`Gửi đúng một file (${ACCEPTED_EXTENSIONS.join(", ")}).`);
+    if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files);
     return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
   });
+  app.delete("/api/sessions/:id/materials/:mid", async (c) => c.json(await d.orch.removeMaterial(c.req.param("id"), c.req.param("mid"))));
   app.post("/api/sessions/:id/input", async (c) => c.json(await d.orch.submit(c.req.param("id"), await body(c, LearnerInput)), 202));
   app.post("/api/sessions/:id/abort", async (c) => {
     await d.orch.abort(c.req.param("id"));

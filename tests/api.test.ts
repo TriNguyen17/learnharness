@@ -200,3 +200,19 @@ test("subjects API: create (201), duplicate name (400), assign a session on crea
   expect((await list()).find((x) => x.id === s.id)?.subjectId).toBeNull();
   expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(404);
 });
+
+test("DELETE /api/sessions/:id/materials/:mid removes the material; unknown material → 404; up to 30 files per session", async () => {
+  const t = await setup(() => { throw new Error("chưa cần AI"); });
+  const f = new FormData();
+  f.append("goal", "G"); f.append("context", ""); f.append("goalType", "deep");
+  for (let i = 0; i < 12; i++) f.append("files", new File([`nội dung ${i}`], `t${i}.md`));
+  const r = await t.app.request("/api/sessions", { method: "POST", body: f });
+  expect(r.status).toBe(201);
+  const s = await r.json();
+  expect(s.materials).toHaveLength(12);
+  await t.orch.idle(s.id);
+  const del = await t.json("DELETE", `/api/sessions/${s.id}/materials/${s.materials[0].id}`);
+  expect(del.status).toBe(200);
+  expect((await del.json()).materials).toHaveLength(11);
+  expect((await t.json("DELETE", `/api/sessions/${s.id}/materials/nope`)).status).toBe(404);
+});
