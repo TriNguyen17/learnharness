@@ -538,3 +538,56 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - Key lưu ở `<dataDir>/keys.json`, quyền 600 ngay từ file tạm. API chỉ trả "đã có key" và 4 ký tự cuối. Thiếu key trong kho thì đọc biến `GEMINI_API_KEY`.
 - Lỗi: key sai (401/403, `API_KEY_INVALID`) và hết hạn mức (429, `RESOURCE_EXHAUSTED`) không thử lại; lỗi khác thì thử lại được. Đã thử với Google thật bằng key giả: báo đúng lỗi key sau khoảng 0,25 giây. Chưa thử một lượt dạy thật với key thật.
 
+## Sửa theo review ngoài (Gemini, commit 5fb8a8a)
+
+Mỗi mục được kiểm lại với code trước khi sửa. Đã sửa:
+- **Bảo mật:**
+  - lệnh ghi phải đến từ đúng origin của app (kể cả cổng), có kiểm `Sec-Fetch-Site`;
+  - Electron chỉ mở `obsidian://open` ra ngoài;
+  - SVG minh họa hiện trong iframe `sandbox=""`.
+- **Dữ liệu:**
+  - sao lưu hằng ngày (7 ngày);
+  - `settings.json`/`profile.json` ghi qua khóa theo file;
+  - các trường hợp biên của đồng bộ Obsidian;
+  - tên note mệnh đề cố định (câu mới vào `aliases`);
+  - `completedAt` cho lịch ôn;
+  - file `.tmp` được dọn khi ghi lỗi.
+- **Lượt AI:**
+  - một AbortController cho cả chuỗi lượt (Dừng luôn có tác dụng);
+  - canh giờ 5 phút im lặng / 12 phút tổng;
+  - tắt server êm;
+  - chờ khóa thay vì vứt kết quả;
+  - request bị hủy thì dừng các vai phụ;
+  - bộ đệm chép ảnh theo mã băm.
+- **Sư phạm:**
+  - câu kiểm tra mở được chấm theo quyết định của gia sư;
+  - `shared.md` tách phần `learnerModel` và phần câu trắc nghiệm, chỉ ghép cho vai có trường đó;
+  - phương án trắc nghiệm được xáo bằng code;
+  - độ tự tin bỏ qua câu đoán và câu "không biết";
+  - mức hiểu tính theo 5 lần ôn gần nhất;
+  - ôn chưa đạt thì lùi 2 nấc;
+  - dò 4–8 câu;
+  - lối thoát sau 3 lần giảng lại;
+  - gia sư thấy thời gian trả lời.
+- **Giao diện:**
+  - form lồng nhau;
+  - giữ chữ khi gửi lỗi;
+  - nháp tự lưu;
+  - Pomodoro (chuông, đồng hồ sống qua đổi trang, nhắc nghỉ nhẹ);
+  - hộp xác nhận riêng;
+  - `ErrorBoundary`;
+  - Markdown/công thức trong nhận xét và tổng kết;
+  - và nhiều sửa nhỏ khác.
+
+Không làm, kèm lý do:
+- **Chạy reviewer nền, sau khi đã hiện bài:** người học sẽ đọc bản chưa soát trước. Bản nháp đã stream nên chờ ít.
+- **Gộp câu giải thích lại vào lượt `advance` cuối:** đổi luồng và schema để bớt một lượt cuối buổi. Câu hỏi nay đã stream, nên để sau.
+- **Đặt lại thứ tự khối trong prompt cho cache:** prompt của vai là một khối chữ, Claude Code chỉ đặt điểm cache ở cuối tin nhắn, nên đổi thứ tự không tăng cache.
+- **Lọc thẻ phương pháp theo `expect`:** system prompt đã được cache. Lọc làm nó đổi theo từng lượt, mất cache.
+- **Đổi Ctrl+F sang Ctrl+K:** Ctrl+F là lựa chọn của người dùng. Ctrl+K được thêm làm phím phụ.
+- **Bỏ SVG khỏi ảnh `data:`:** SVG trong thẻ `<img>` không chạy được script.
+- **Tách tải nhiều file khi tạo buổi:** lượt dò đầu cần có tài liệu ngay. Thay vào đó, chép ảnh có bộ đệm nên thử lại không tốn token.
+- **Tách hết `orchestrator.ts`:** chỉ tách phần dựng ngữ cảnh và bản nháp (879 → 787 dòng). Các thao tác còn lại dùng chung khóa/lưu của buổi.
+- **Bỏ import type từ `server/` ở web:** import kiểu bị xóa khi build. Riêng `shared/` đã không còn import từ `server/`.
+- **Đổi lưu trữ sang `z.object`:** dễ lặng lẽ mất trường khi ghi lại.
+
