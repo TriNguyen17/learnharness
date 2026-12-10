@@ -1,0 +1,309 @@
+import { randomUUID } from "node:crypto";
+import { computeCalibration, gradeAnswer } from "../shared/grading";
+import { topoOrder } from "../shared/plan";
+import type {
+  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, UsageEntry,
+} from "../shared/schemas";
+import { planner } from "./agents/planner";
+import { prober, MAX_PROBE } from "./agents/prober";
+import { profiler, MAX_INTERVIEW } from "./agents/profiler";
+import { buildSystemPrompt } from "./agents/prompts";
+import { questionCount, type Role, type RoleContext } from "./agents/role";
+import { nextNodeId, teacher } from "./agents/teacher";
+import { StructuredOutputError, runStructured } from "./engines/structured";
+import { EngineError, type Engine } from "./engines/types";
+import type { SessionHub } from "./hub";
+import { MAX_MATERIALS_PER_SESSION } from "./materials";
+import { loadMaterialTexts, saveMaterialText } from "./store/materials";
+import type { SessionStore } from "./store/sessions";
+
+export class ConflictError extends Error {
+  constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
+    super(message);
+    this.name = "ConflictError";
+  }
+}
+export class InputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InputError";
+  }
+}
+export class NotFoundError extends Error {
+  constructor(message = "Không tìm thấy buổi học.") {
+    super(message);
+    this.name = "NotFoundError";
+  }
+}
+
+export interface Exporter {
+  exportSession(s: Session): Promise<void>;
+  exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
+}
+
+export type OrchestratorDeps = {
+  dir: string;
+  sessions: SessionStore;
+  loadSettings: () => Promise<Settings>;
+  loadProfile: () => Promise<LearnerProfile | null>;
+  saveProfile: (p: LearnerProfile) => Promise<void>;
+  engineFor: (ref: ModelRef) => Engine;
+  hub: SessionHub;
+  exporter: Exporter | null;
+  now?: () => string;
+  newId?: () => string;
+};
+
+export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean };
+
+const ROLES: Record<RoleName, Role<any>> = { profiler, prober, planner, teacher };
+const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
+export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
+
+export class Orchestrator {
+  private readonly now: () => string;
+  private readonly newId: () => string;
+  private readonly running = new Map<string, Promise<void>>();
+
+  constructor(private readonly d: OrchestratorDeps) {
+    this.now = d.now ?? (() => new Date().toISOString());
+    this.newId = d.newId ?? (() => randomUUID().replace(/-/g, "").slice(0, 16));
+  }
+
+  // ---------- tạo buổi
+
+  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[] }): Promise<Session> {
+    const goal = i.goal.trim();
+    if (!goal) throw new InputError("Hãy nhập điều bạn muốn học.");
+    const mats = i.materials ?? [];
+    if (mats.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+    const now = this.now();
+    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe" });
+    s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: i.goalType }]);
+    for (const m of mats) s = await this.attach(s, m);
+    return this.start(s, "prober", "ask_or_done");
+  }
+
+  async createProfileSession(): Promise<Session> {
+    const s = this.blank("profile", "Khám phá cách bạn học", this.now(), { goal: "Khám phá cách bạn học", phase: "interview" });
+    return this.start(s, "profiler", "ask_or_done");
+  }
+
+  async addMaterial(id: string, m: MaterialInput): Promise<Session> {
+    const s = await this.get(id);
+    if (s.turn.status === "running") throw new ConflictError();
+    if (s.kind !== "learn" || s.phase === "done") throw new InputError("Buổi học này không nhận thêm tài liệu.");
+    if (s.materials.length >= MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+    const next = await this.attach(s, m);
+    await this.save(next);
+    return next;
+  }
+
+  // ---------- đầu vào của người học
+
+  async submit(id: string, input: LearnerInput): Promise<Session> {
+    const s = await this.get(id);
+    if (s.turn.status === "running" || this.running.has(id)) throw new ConflictError();
+    switch (input.type) {
+      case "answers":
+        return this.answers(s, input.answers);
+      case "stop_probe": {
+        if (s.phase !== "probe") throw new InputError("Chỉ dừng dò được khi đang ở bước dò hiểu biết.");
+        const base = { ...s, pending: null };
+        if (s.goalType === "check") return this.start(base, "prober", "done");
+        const next = this.push(base, [{ type: "probe_done", summary: null, stoppedByLearner: true }], { phase: "plan" });
+        return this.start(next, "planner", "plan");
+      }
+      case "stop_interview":
+        if (s.phase !== "interview") throw new InputError("Chỉ dừng phỏng vấn được khi đang phỏng vấn.");
+        return this.start({ ...s, pending: null }, "profiler", "done");
+      case "plan_revise": {
+        if (s.phase !== "plan" || !s.plan) throw new InputError("Chưa có lộ trình để góp ý.");
+        const text = input.feedback.trim();
+        if (!text) throw new InputError("Hãy viết góp ý cho lộ trình.");
+        return this.start(this.push(s, [{ type: "plan_feedback", text }]), "planner", "plan");
+      }
+      case "plan_accept": {
+        if (s.phase !== "plan" || !s.plan || s.planAccepted) throw new InputError("Chưa có lộ trình để chấp nhận.");
+        const first = topoOrder(s.plan.nodes)[0] ?? null;
+        const next = this.push(s, [{ type: "plan_accepted" }], { planAccepted: true, phase: "teach", currentNodeId: first });
+        return this.start(next, "teacher", "predict");
+      }
+      case "continue_learning":
+        if (s.phase !== "report") throw new InputError("Chỉ học tiếp được sau khi có kết quả kiểm tra.");
+        return this.start(this.patch(s, { phase: "plan" }), "planner", "plan");
+      case "end_session": {
+        if (s.phase !== "report") throw new InputError("Chỉ kết thúc được sau khi có kết quả kiểm tra.");
+        const next = this.patch(s, { phase: "done", pending: null });
+        await this.save(next);
+        return next;
+      }
+      case "retry":
+        if (s.turn.status !== "error" || !s.turn.role || !s.turn.expect) throw new InputError("Không có lượt lỗi nào để thử lại.");
+        return this.start(s, s.turn.role, s.turn.expect);
+    }
+  }
+
+  async abort(id: string): Promise<void> {
+    this.d.hub.controller(id)?.abort();
+  }
+
+  async idle(id: string): Promise<void> {
+    while (this.running.has(id)) await this.running.get(id);
+  }
+
+  /** Lúc server khởi động: lượt nào còn "running" thì chuyển thành lỗi để người học bấm Thử lại. */
+  async recover(): Promise<number> {
+    let n = 0;
+    for (const s of await this.d.sessions.all()) {
+      if (s.turn.status !== "running" || this.running.has(s.id)) continue;
+      await this.save({ ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
+      n++;
+    }
+    return n;
+  }
+
+  // ---------- nội bộ
+
+  private answers(s: Session, answers: Extract<LearnerInput, { type: "answers" }>["answers"]): Promise<Session> {
+    const p = s.pending;
+    if (!p) throw new InputError("Không có câu hỏi nào đang chờ trả lời.");
+    const ids = p.questions.map((q) => q.id);
+    const got = answers.map((a) => a.questionId);
+    if (got.length !== ids.length || new Set(got).size !== got.length || !got.every((g) => ids.includes(g))) {
+      throw new InputError("Câu trả lời không khớp với các câu hỏi đang chờ.");
+    }
+    const events: NewEvent[] = [];
+    const openQuestions = [...s.openQuestions];
+    const newOpen: string[] = [];
+    for (const a of answers) {
+      const q = p.questions.find((x) => x.id === a.questionId)!;
+      if (q.kind === "choice" && !a.dontKnow) {
+        const n = q.options?.length ?? 0;
+        if (a.choiceIndex === null || a.choiceIndex < 0 || a.choiceIndex >= n) throw new InputError(`Hãy chọn một đáp án cho: ${q.prompt}`);
+      }
+      if (q.kind === "open" && !a.dontKnow && !a.text?.trim()) throw new InputError(`Hãy viết câu trả lời cho: ${q.prompt}`);
+      if (a.confidence !== null && (a.confidence < 0 || a.confidence > 100)) throw new InputError("Độ tự tin phải từ 0 đến 100.");
+      events.push({ type: "answer", answer: a, correct: gradeAnswer(q, a) });
+      for (const text of a.myQuestions.map((t) => t.trim()).filter(Boolean)) {
+        const id = this.newId();
+        openQuestions.push({ id, text, status: "open", askedAt: this.now() });
+        newOpen.push(id);
+      }
+    }
+    if (newOpen.length) events.push({ type: "learner_questions", questionIds: newOpen });
+    const next = this.push(s, events, { pending: null, openQuestions });
+    switch (p.role) {
+      case "probe":
+        return this.start(next, "prober", questionCount(next, "probe") >= MAX_PROBE ? "done" : "ask_or_done");
+      case "profile":
+        return this.start(next, "profiler", questionCount(next, "profile") >= MAX_INTERVIEW ? "done" : "ask_or_done");
+      case "predict":
+        return this.start(next, "teacher", "explain");
+      case "check":
+        return this.start(next, "teacher", "explain_or_advance");
+      case "explain_back":
+        return this.start(next, "teacher", "finish");
+    }
+  }
+
+  /** Lưu session với lượt đang chạy rồi chạy lượt đó ở nền. */
+  private async start(s: Session, role: RoleName, expect: Expect): Promise<Session> {
+    const next: Session = { ...s, updatedAt: this.now(), turn: { status: "running", role, expect, error: null, startedAt: this.now() } };
+    await this.save(next);
+    const job = this.loop(next.id, role, expect).finally(() => this.running.delete(next.id));
+    this.running.set(next.id, job);
+    return next;
+  }
+
+  private async loop(id: string, role: RoleName, expect: Expect): Promise<void> {
+    let cur: { role: RoleName; expect: Expect } | null = { role, expect };
+    while (cur) cur = await this.turn(id, cur.role, cur.expect);
+  }
+
+  /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
+  private async turn(id: string, roleName: RoleName, expect: Expect): Promise<{ role: RoleName; expect: Expect } | null> {
+    const controller = new AbortController();
+    this.d.hub.setController(id, controller);
+    let s = await this.get(id);
+    try {
+      const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
+      const calibration = computeCalibration(all);
+      const role = ROLES[roleName];
+      const ctx: RoleContext = {
+        session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
+        materials: await loadMaterialTexts(this.d.dir, s.id, s.materials),
+      };
+      const ref = settings.roles[roleName];
+      const engine = this.d.engineFor(ref);
+      const res = await runStructured(engine, {
+        role: roleName, expect, system: await buildSystemPrompt(roleName, settings.enabledMethods), prompt: role.prompt(ctx),
+        model: ref.model, effort: ref.effort, signal: controller.signal,
+        meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: s.currentNodeId, nextNodeId: nextNodeId(s) },
+      }, role.schema, (out) => role.check(ctx, out));
+      if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
+
+      const usage: UsageEntry = {
+        at: this.now(), role: roleName, engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage,
+      };
+      const result = role.apply(ctx, res.output);
+      if (result.profile) {
+        const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, ...result.profile };
+        await this.d.saveProfile(p);
+        await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
+      }
+      const nxt = result.next;
+      s = {
+        ...result.session,
+        usage: [...result.session.usage, usage],
+        turn: nxt ? { status: "running", role: nxt.role, expect: nxt.expect, error: null, startedAt: this.now() } : { ...IDLE },
+      };
+      await this.save(s);
+      return nxt;
+    } catch (e) {
+      const message = controller.signal.aborted ? "Đã dừng."
+        : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
+        : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
+      if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
+      await this.save({ ...s, updatedAt: this.now(), turn: { status: "error", role: roleName, expect, error: message, startedAt: s.turn.startedAt } });
+      return null;
+    } finally {
+      this.d.hub.clear(id);
+    }
+  }
+
+  private async get(id: string): Promise<Session> {
+    const s = await this.d.sessions.load(id);
+    if (!s) throw new NotFoundError();
+    return s;
+  }
+
+  private async save(s: Session): Promise<void> {
+    await this.d.sessions.save(s);
+    this.d.hub.publish(s);
+    if (this.d.exporter) await this.d.exporter.exportSession(s).catch((e) => console.error("Xuất buổi học sang Obsidian lỗi:", e));
+  }
+
+  private async attach(s: Session, m: MaterialInput): Promise<Session> {
+    const meta: MaterialMeta = { id: this.newId(), name: m.name, kind: m.kind, chars: m.text.length, truncated: m.truncated, addedAt: this.now() };
+    await saveMaterialText(this.d.dir, s.id, meta.id, m.text);
+    return this.push(s, [{ type: "material_added", material: meta }], { materials: [...s.materials, meta] });
+  }
+
+  private push(s: Session, events: NewEvent[], patch: Partial<Session> = {}): Session {
+    const at = this.now();
+    return { ...s, ...patch, events: [...s.events, ...events.map((e) => ({ ...e, id: this.newId(), at }) as Session["events"][number])], updatedAt: at };
+  }
+
+  private patch(s: Session, patch: Partial<Session>): Session {
+    return { ...s, ...patch, updatedAt: this.now() };
+  }
+
+  private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
+    return {
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", phase: "probe",
+      learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
+      completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
+    };
+  }
+}

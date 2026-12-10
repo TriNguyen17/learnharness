@@ -1,0 +1,329 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { demoResponder } from "../server/engines/demo";
+import { FakeEngine } from "../server/engines/fake";
+import { EngineError, type EngineRequest } from "../server/engines/types";
+import { SessionHub } from "../server/hub";
+import { ConflictError, InputError, Orchestrator, type Exporter } from "../server/orchestrator";
+import { loadProfile, saveProfile } from "../server/store/profile";
+import { SessionStore } from "../server/store/sessions";
+import { loadSettings } from "../server/store/settings";
+import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
+import { choiceQ, openQ } from "./helpers";
+
+type Out = unknown | ((req: EngineRequest) => unknown);
+
+async function setup(opts: { exporterFails?: boolean } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
+  const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [] };
+  const engine = new FakeEngine((req) => {
+    const q = queues[req.role];
+    if (!q.length) throw new Error(`hết output cho ${req.role}/${req.expect}`);
+    const v = q.shift();
+    return typeof v === "function" ? (v as (r: EngineRequest) => unknown)(req) : v;
+  });
+  const hub = new SessionHub();
+  const published: Session[] = [];
+  hub.subscribe("*", (s) => published.push(s));
+  const exported: { sessions: Session[]; profiles: LearnerProfile[] } = { sessions: [], profiles: [] };
+  const exporter: Exporter = {
+    async exportSession(s) {
+      exported.sessions.push(s);
+      if (opts.exporterFails) throw new Error("vault hỏng");
+    },
+    async exportProfile(p) { exported.profiles.push(p); },
+  };
+  let id = 0;
+  const sessions = new SessionStore(dir);
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    engineFor: () => engine, hub, exporter, now: () => "2026-12-10T10:00:00.000Z", newId: () => `id${++id}`,
+  });
+  return { dir, queues, engine, hub, published, exported, orch, sessions };
+}
+
+const probeAsk = (n = 2) => ({ learnerModel: "lm-probe", action: { kind: "ask", questions: Array.from({ length: n }, (_, i) => choiceQ({ id: `x${i}`, prompt: `Dò ${i}?` })) } });
+const probeDone = (assessment: Assessment | null = null) => ({ learnerModel: "lm-done", action: { kind: "done", summary: "Biết chắc A", assessment } });
+const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
+const planOut = (ns = nodes) => ({ learnerModel: "lm-plan", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: ns });
+const predict = (nodeId: string) => ({ learnerModel: "lm", action: { kind: "predict", nodeId, question: choiceQ() } });
+const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null, check: choiceQ(), questionUpdates: [] } });
+const advance = (from: string, to: string | null) => ({ learnerModel: "lm", action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null, questionUpdates: [] } });
+const explainBack = { learnerModel: "lm", action: { kind: "explain_back", question: openQ({ method: "feynman" }) } };
+const finish = { learnerModel: "lm", action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] } };
+const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
+
+function answersFor(s: Session, extra: Partial<Answer> = {}): Answer[] {
+  return s.pending!.questions.map((q: Question) => ({
+    questionId: q.id, choiceIndex: q.kind === "choice" ? (q.correctIndex ?? 0) : null, dontKnow: false,
+    text: q.kind === "open" ? "Trả lời của tôi" : null, confidence: s.pending!.role === "profile" ? null : 80, thinking: "nghĩ",
+    readingNotes: null, myQuestions: [], ...extra,
+  }));
+}
+
+async function step(t: Awaited<ReturnType<typeof setup>>, id: string, input: Parameters<Orchestrator["submit"]>[1]) {
+  await t.orch.submit(id, input);
+  await t.orch.idle(id);
+  return (await t.sessions.load(id))!;
+}
+
+test("learn flow end to end: probe ask → answers → done → plan → accept → predict → answer → explain → answer → advance(last) → explain_back → answer → finish; phase done; event order", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk(), probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  expect(s.turn.status).toBe("running");
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.pending?.role).toBe("probe");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("plan");
+  expect(s.plan?.nodes.length).toBe(2);
+  s = await step(t, s.id, { type: "plan_accept" });
+  expect(s.currentNodeId).toBe("a");
+  expect(s.pending?.role).toBe("predict");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.pending?.role).toBe("check");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.currentNodeId).toBe("b");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("wrapup");
+  expect(s.pending?.role).toBe("explain_back");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.turn.status).toBe("idle");
+  const types = s.events.map((e) => e.type);
+  expect(types.slice(0, 2)).toEqual(["goal", "question"]);
+  expect(types).toContain("probe_done");
+  expect(types.indexOf("plan")).toBeLessThan(types.indexOf("plan_accepted"));
+  expect(types.filter((x) => x === "node_done").length).toBe(2);
+  expect(types.at(-1)).toBe("finish");
+  expect(s.completedNodeIds).toEqual(["a", "b"]);
+  const answerEvents = s.events.filter((e) => e.type === "answer");
+  expect(answerEvents.every((e) => e.type === "answer" && e.correct === true || (e.type === "answer" && e.correct === null))).toBe(true);
+});
+
+test("stop_probe goes straight to planner with probe_done.stoppedByLearner true", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  t.queues.planner.push(planOut());
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const s = await step(t, s0.id, { type: "stop_probe" });
+  expect(s.events.find((e) => e.type === "probe_done")).toMatchObject({ stoppedByLearner: true, summary: null });
+  expect(s.phase).toBe("plan");
+  expect(s.plan).not.toBeNull();
+  expect(s.pending).toBeNull();
+});
+
+test("plan_revise reruns planner with the feedback; plan_accept sets currentNodeId to the first topo node", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  const reversed = [{ id: "z", title: "Z", summary: "z", dependsOn: ["y"] }, { id: "y", title: "Y", summary: "y", dependsOn: [] }];
+  t.queues.planner.push(planOut(), planOut(reversed));
+  t.queues.teacher.push(predict("y"));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const s1 = await step(t, s0.id, { type: "plan_revise", feedback: "Ngắn hơn" });
+  expect(t.engine.calls.at(-1)?.prompt).toContain("Ngắn hơn");
+  expect(s1.plan?.nodes.map((n) => n.id)).toEqual(["z", "y"]);
+  const s2 = await step(t, s0.id, { type: "plan_accept" });
+  expect(s2.currentNodeId).toBe("y");
+  expect(s2.phase).toBe("teach");
+  expect(s2.planAccepted).toBe(true);
+});
+
+test("answers not matching pending ids → InputError and no new events", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk(2));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const s = (await t.sessions.load(s0.id))!;
+  const n = s.events.length;
+  const one = answersFor(s).slice(0, 1);
+  await expect(t.orch.submit(s.id, { type: "answers", answers: one })).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.submit(s.id, { type: "answers", answers: [...answersFor(s), answersFor(s)[0]] })).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.submit(s.id, { type: "answers", answers: answersFor(s, { choiceIndex: 9 }) })).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.submit(s.id, { type: "plan_accept" })).rejects.toBeInstanceOf(InputError);
+  expect((await t.sessions.load(s.id))!.events.length).toBe(n);
+});
+
+test("submit while running → ConflictError", async () => {
+  const t = await setup();
+  let release!: () => void;
+  t.queues.prober.push(() => new Promise((r) => { release = () => r(probeAsk()); }));
+  const s = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await expect(t.orch.submit(s.id, { type: "stop_probe" })).rejects.toBeInstanceOf(ConflictError);
+  await new Promise((r) => setTimeout(r, 5));
+  release();
+  await t.orch.idle(s.id);
+});
+
+test("two invalid outputs → turn error with Vietnamese message; retry reruns the same role and expect", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk(0), probeAsk(0), probeAsk(1));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  expect(s.turn.status).toBe("error");
+  expect(s.turn.error).toMatch(/^AI trả lời sai định dạng 2 lần: /);
+  expect(s.turn).toMatchObject({ role: "prober", expect: "ask_or_done" });
+  s = await step(t, s.id, { type: "retry" });
+  expect(s.turn.status).toBe("idle");
+  expect(s.pending?.questions.length).toBe(1);
+  expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", expect: "ask_or_done" });
+});
+
+test("abort → turn error 'Đã dừng.'; retry afterwards succeeds", async () => {
+  const t = await setup();
+  t.queues.prober.push((req: EngineRequest) => new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true)))));
+  t.queues.prober.push(probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await new Promise((r) => setTimeout(r, 5));
+  await t.orch.abort(s0.id);
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  expect(s.turn).toMatchObject({ status: "error", error: "Đã dừng." });
+  s = await step(t, s.id, { type: "retry" });
+  expect(s.turn.status).toBe("idle");
+  expect(s.pending?.role).toBe("probe");
+});
+
+test("recover turns running sessions into error and they can be retried", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  t.queues.prober.push(probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const stuck = (await t.sessions.load(s0.id))!;
+  await t.sessions.save({ ...stuck, pending: null, turn: { status: "running", role: "prober", expect: "ask_or_done", error: null, startedAt: "x" } });
+  expect(await t.orch.recover()).toBe(1);
+  let s = (await t.sessions.load(s0.id))!;
+  expect(s.turn).toMatchObject({ status: "error", error: "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại." });
+  s = await step(t, s.id, { type: "retry" });
+  expect(s.turn.status).toBe("idle");
+});
+
+test("profile flow: ask → answers → stop_interview → done; profile saved with interviewSessionId; exportProfile called", async () => {
+  const t = await setup();
+  const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
+  t.queues.profiler.push(
+    pAsk, pAsk,
+    { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c"] } } },
+  );
+  const s0 = await t.orch.createProfileSession();
+  expect(s0.title).toBe("Khám phá cách bạn học");
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.events.find((e) => e.type === "answer")).toMatchObject({ correct: null });
+  s = await step(t, s.id, { type: "stop_interview" });
+  expect(t.engine.calls.at(-1)?.expect).toBe("done");
+  expect(s.phase).toBe("done");
+  const p = await loadProfile(t.dir);
+  expect(p).toMatchObject({ version: 1, interviewSessionId: s.id, summary: "Bạn thích ví dụ" });
+  expect(t.exported.profiles.length).toBe(1);
+});
+
+test("myQuestions become openQuestions with a learner_questions event", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  let s = await step(t, s0.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s, { myQuestions: ["Vì sao chia cho h?", "  "] }) });
+  expect(s.openQuestions).toEqual([{ id: expect.any(String), text: "Vì sao chia cho h?", status: "open", askedAt: "2026-12-10T10:00:00.000Z" }]);
+  expect(s.events.find((e) => e.type === "learner_questions")).toMatchObject({ questionIds: [s.openQuestions[0].id] });
+});
+
+test("check flow: probe ask → answers → done with assessment → phase report; continue_learning → planner; end_session → done", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk(), probeDone(assessment));
+  t.queues.planner.push(planOut());
+  const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("report");
+  expect(s.assessment).toEqual(assessment);
+  await expect(t.orch.submit(s.id, { type: "plan_accept" })).rejects.toBeInstanceOf(InputError);
+  s = await step(t, s.id, { type: "continue_learning" });
+  expect(s.phase).toBe("plan");
+  expect(t.engine.calls.at(-1)?.prompt).toContain("# Kết quả kiểm tra");
+
+  t.queues.prober.push(probeDone(assessment));
+  const s1 = await t.orch.createLearnSession({ goal: "Kiểm tra 2", context: "", goalType: "check" });
+  await t.orch.idle(s1.id);
+  const ended = await step(t, s1.id, { type: "end_session" });
+  expect(ended.phase).toBe("done");
+});
+
+test("stop_probe in check mode runs prober with expect 'done' and lands in report", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk(), probeDone(assessment));
+  const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
+  await t.orch.idle(s0.id);
+  const s = await step(t, s0.id, { type: "stop_probe" });
+  expect(t.engine.calls.at(-1)?.expect).toBe("done");
+  expect(s.phase).toBe("report");
+  expect(s.events.find((e) => e.type === "probe_done")).toMatchObject({ stoppedByLearner: true });
+});
+
+test("createLearnSession with materials stores text, adds material_added events and passes excerpts to the first prober call; addMaterial → ConflictError while running, InputError on the 11th file", async () => {
+  const t = await setup();
+  let release!: () => void;
+  t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); }));
+  const s0 = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "check", materials: [{ name: "chuong3.md", kind: "text", text: "Quy tắc chuỗi cho hàm hợp.", truncated: false }] });
+  expect(s0.materials.map((m) => m.name)).toEqual(["chuong3.md"]);
+  expect(s0.events.filter((e) => e.type === "material_added").length).toBe(1);
+  await expect(t.orch.addMaterial(s0.id, { name: "x.md", kind: "text", text: "x", truncated: false })).rejects.toBeInstanceOf(ConflictError);
+  await new Promise((r) => setTimeout(r, 5));
+  release();
+  await t.orch.idle(s0.id);
+  expect(t.engine.calls[0].prompt).toContain("Quy tắc chuỗi cho hàm hợp.");
+  for (let i = 0; i < 9; i++) await t.orch.addMaterial(s0.id, { name: `f${i}.md`, kind: "text", text: `t${i}`, truncated: false });
+  expect((await t.sessions.load(s0.id))!.materials.length).toBe(10);
+  await expect(t.orch.addMaterial(s0.id, { name: "f11.md", kind: "text", text: "t", truncated: false })).rejects.toBeInstanceOf(InputError);
+});
+
+test("demo responder drives a learn session from probe to done through stop_probe, plan_accept and answers", async () => {
+  const t = await setup();
+  const demo = new FakeEngine(demoResponder);
+  const orch = new Orchestrator({
+    dir: t.dir, sessions: t.sessions, loadSettings: () => loadSettings(t.dir), loadProfile: async () => null, saveProfile: async () => {},
+    engineFor: () => demo, hub: new SessionHub(), exporter: null,
+  });
+  let s = await orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "deep" });
+  const go = async (input: Parameters<Orchestrator["submit"]>[1]) => { await orch.submit(s.id, input); await orch.idle(s.id); s = (await t.sessions.load(s.id))!; };
+  await orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  await go({ type: "stop_probe" });
+  expect(s.turn.error).toBeNull();
+  await go({ type: "plan_accept" });
+  for (let i = 0; i < 12 && s.phase !== "done"; i++) {
+    expect(s.turn.error).toBeNull();
+    await go({ type: "answers", answers: answersFor(s) });
+  }
+  expect(s.turn.error).toBeNull();
+  expect(s.phase).toBe("done");
+});
+
+test("usage appended per engine call; exportSession called after each save; exporter failure does not fail the turn; hub.publish on every save", async () => {
+  const t = await setup({ exporterFails: true });
+  t.queues.prober.push(probeAsk(0), probeAsk(1));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const s = (await t.sessions.load(s0.id))!;
+  expect(s.turn.status).toBe("idle");
+  expect(s.usage).toHaveLength(1);
+  expect(s.usage[0]).toMatchObject({ role: "prober", engine: "fake", input: 20, output: 10, model: "opus", effort: "high" });
+  expect(t.exported.sessions.length).toBeGreaterThanOrEqual(2);
+  expect(t.published.length).toBe(t.exported.sessions.length);
+  expect(t.published.at(-1)?.turn.status).toBe("idle");
+});
