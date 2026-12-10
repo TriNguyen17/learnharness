@@ -31,4 +31,13 @@ function isExternal(url, base) {
   }
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal };
+/** Trang của chính app (cùng origin với server). So origin, không so tiền tố chuỗi: "http://127.0.0.1:4321@evil.example" không phải app. */
+function isAppUrl(url, base) {
+  try {
+    return new URL(url).origin === new URL(base).origin;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl };

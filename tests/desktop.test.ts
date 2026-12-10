@@ -8,6 +8,7 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   chromePath(env: Record<string, string | undefined>, exists: (p: string) => boolean): string | null;
   chromeArgs(url: string, profile: string): string[];
   isExternal(url: string, base: string): boolean;
+  isAppUrl(url: string, base: string): boolean;
 };
 
 test("serveArgs starts serve.sh in the right distro with port and node", () => {
@@ -60,4 +61,14 @@ test("installer: Electron app package and shortcut straight to LearnHarness.exe"
   const s = shortcutScript({ target: "C:\\U\\LearnHarness\\app\\LearnHarness.exe", icon: "C:\\U\\LearnHarness\\app\\LearnHarness.exe", lnkPath: "C:\\D\\LearnHarness.lnk" });
   expect(s).toContain(".TargetPath = 'C:\\U\\LearnHarness\\app\\LearnHarness.exe'");
   expect(s).not.toContain("wscript");
+});
+
+test("isAppUrl: only the app's own origin may load inside the window; userinfo tricks and data: are refused", () => {
+  const base = "http://127.0.0.1:4321";
+  expect(lib.isAppUrl("http://127.0.0.1:4321/#/graph", base)).toBe(true);
+  expect(lib.isAppUrl("http://127.0.0.1:4321@evil.example/", base)).toBe(false);
+  expect(lib.isAppUrl("http://127.0.0.1:43210/", base)).toBe(false);
+  expect(lib.isAppUrl("data:text/html,<script>1</script>", base)).toBe(false);
+  expect(lib.isAppUrl("not a url", base)).toBe(false);
+  expect(lib.isExternal("http://127.0.0.1:4321@evil.example/", base)).toBe(true);
 });

@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { serveArgs, chromePath, chromeArgs, isExternal } = require("./lib.cjs");
+const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -79,7 +79,8 @@ async function createWindow() {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
-    if (url.startsWith("data:") || url.startsWith(base)) return;
+    // loadURL (màn hình chờ, trang app) không đi qua will-navigate; trang chỉ được tự chuyển trong chính app.
+    if (isAppUrl(url, base)) return;
     e.preventDefault();
     if (isExternal(url, base)) shell.openExternal(url);
   });
