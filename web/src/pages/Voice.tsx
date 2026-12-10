@@ -1,0 +1,93 @@
+import { Mic, MicOff, Send, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Logo } from "../components/Logo";
+import { Button } from "../components/ui/button";
+import { cn } from "../lib/cn";
+
+type Rec = {
+  lang: string; interimResults: boolean; continuous: boolean;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null;
+  start(): void; stop(): void;
+};
+
+const post = (id: string, text: string | null) =>
+  fetch(`/api/voice/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+
+/**
+ * Cửa sổ Chrome nhỏ mà app desktop mở khi bấm mic: nghe tiếng Việt, gửi chữ về app rồi tự đóng.
+ * Chrome nhận giọng nói bằng máy chủ của Google.
+ */
+export function VoicePage({ id }: { id: string }) {
+  const [final, setFinal] = useState("");
+  const [interim, setInterim] = useState("");
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const sent = useRef(false);
+  const rec = useRef<Rec | null>(null);
+  const text = `${final} ${interim}`.trim();
+
+  const finish = async (value: string | null) => {
+    if (sent.current) return;
+    sent.current = true;
+    rec.current?.stop();
+    await post(id, value).catch(() => {});
+    window.close();
+  };
+
+  const start = () => {
+    const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
+    const C = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!C) return setError("Trình duyệt này không nhận giọng nói được.");
+    const r = new C();
+    r.lang = "vi-VN";
+    r.interimResults = true;
+    r.continuous = false;
+    r.onresult = (e) => {
+      let f = "", i = "";
+      for (let k = 0; k < e.results.length; k++) (e.results[k].isFinal ? (f += e.results[k][0].transcript) : (i += e.results[k][0].transcript));
+      setFinal(f.trim());
+      setInterim(i.trim());
+    };
+    r.onerror = (e) => setError(e.error === "not-allowed" ? "Chrome chưa được phép dùng micro. Bấm biểu tượng ổ khóa trên thanh địa chỉ để cho phép." : e.error === "no-speech" ? "Chưa nghe thấy gì. Bấm mic để nói lại." : `Lỗi micro: ${e.error}`);
+    r.onend = () => setListening(false);
+    rec.current = r;
+    setError(null);
+    setListening(true);
+    r.start();
+  };
+
+  useEffect(() => {
+    document.title = "LearnHarness: đang nghe";
+    start();
+    const cancel = () => { if (!sent.current) navigator.sendBeacon(`/api/voice/${id}/cancel`); };
+    window.addEventListener("pagehide", cancel);
+    return () => window.removeEventListener("pagehide", cancel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // Nói xong một câu thì tự gửi.
+  useEffect(() => {
+    if (!listening && final && !error) void finish(final);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listening, final, error]);
+
+  return (
+    <div className="flex h-screen flex-col items-center justify-center gap-5 px-6 text-center">
+      <div className="flex items-center gap-2 text-xs text-faint"><Logo className="size-4" />LearnHarness</div>
+      <button type="button" onClick={() => (listening ? rec.current?.stop() : start())} aria-label={listening ? "Dừng nghe" : "Nói lại"}
+        className={cn("relative flex size-20 cursor-pointer items-center justify-center rounded-full border transition-colors",
+          listening ? "border-star/60 bg-star-dim text-star" : "border-line-strong bg-raised text-muted hover:text-text")}>
+        {listening && <span className="absolute inset-0 animate-ping rounded-full border border-star/40" />}
+        {listening ? <Mic className="size-8" /> : <MicOff className="size-8" />}
+      </button>
+      <p className={cn("min-h-12 max-w-[40ch] text-[15px] leading-relaxed", text ? "text-bright" : "text-muted")}>
+        {error ?? (text || (listening ? "Đang nghe, bạn nói đi…" : "Bấm mic để nói"))}
+      </p>
+      <div className="flex gap-2">
+        <Button variant="ghost" onClick={() => void finish(null)}><X />Hủy</Button>
+        <Button variant="primary" disabled={!text} onClick={() => void finish(text)}><Send />Gửi</Button>
+      </div>
+    </div>
+  );
+}

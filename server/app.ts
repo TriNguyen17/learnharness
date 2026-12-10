@@ -13,6 +13,7 @@ import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orch
 import type { Status } from "./status";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
+import { VoiceRelay } from "./voice";
 import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
@@ -71,6 +72,7 @@ export function createApp(d: AppDeps): Hono {
   const app = new Hono();
   const store = new SessionStore(d.dir);
   const subjects = new SubjectStore(d.dir);
+  const voice = new VoiceRelay();
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
@@ -105,6 +107,22 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true }, 202);
   });
   app.get("/api/status", async (c) => c.json(await d.status()));
+
+  // Giọng nói cho app desktop: tạo vé, cửa sổ Chrome gửi chữ vào vé, app chờ lấy chữ.
+  app.post("/api/voice", (c) => c.json({ id: voice.create() }, 201));
+  app.get("/api/voice/:id", async (c) => {
+    const r = await voice.wait(c.req.param("id"), 25_000);
+    return r.status === "missing" ? c.json({ error: "Phiên nghe đã hết hạn." }, 404) : c.json(r);
+  });
+  app.post("/api/voice/:id", async (c) => {
+    const { text } = await body(c, z.strictObject({ text: z.string().max(4000).nullable() }));
+    return voice.put(c.req.param("id"), text) ? c.json({ ok: true }) : c.json({ error: "Phiên nghe đã hết hạn." }, 404);
+  });
+  // sendBeacon khi cửa sổ nghe bị đóng giữa chừng.
+  app.post("/api/voice/:id/cancel", (c) => {
+    voice.put(c.req.param("id"), null);
+    return c.json({ ok: true });
+  });
 
   app.get("/api/settings", async (c) => c.json(await loadSettings(d.dir)));
   app.put("/api/settings", async (c) => {

@@ -1,0 +1,63 @@
+import { createRequire } from "node:module";
+import { expect, test, vi } from "vitest";
+import { VoiceRelay } from "../server/voice";
+import { appPackageJson, shortcutScript } from "../scripts/install-app";
+
+const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
+  serveArgs(c: { distro: string; repo: string; port: number; node: string }): string[];
+  chromePath(env: Record<string, string | undefined>, exists: (p: string) => boolean): string | null;
+  chromeArgs(url: string, profile: string): string[];
+  isExternal(url: string, base: string): boolean;
+};
+
+test("serveArgs starts serve.sh in the right distro with port and node", () => {
+  expect(lib.serveArgs({ distro: "Ubuntu", repo: "/home/u/my repo", port: 4321, node: "/usr/bin/node" }))
+    .toEqual(["-d", "Ubuntu", "--", "bash", "/home/u/my repo/scripts/serve.sh", "4321", "/usr/bin/node"]);
+});
+
+test("chromePath finds Chrome in Program Files, then per-user install; never Edge", () => {
+  const env = { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)", LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" };
+  expect(lib.chromePath(env, (p) => p === "C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe")).toBe("C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe");
+  expect(lib.chromePath(env, (p) => p.startsWith("C:\\Program Files\\Google"))).toBe("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
+  expect(lib.chromePath(env, (p) => p.includes("Edge"))).toBeNull();
+});
+
+test("chromeArgs opens a small app window with its own profile", () => {
+  const a = lib.chromeArgs("http://127.0.0.1:4321/#/voice/abc", "C:\\L\\voice");
+  expect(a).toContain("--app=http://127.0.0.1:4321/#/voice/abc");
+  expect(a).toContain("--user-data-dir=C:\\L\\voice");
+  expect(a.some((x) => x.startsWith("--window-size="))).toBe(true);
+});
+
+test("isExternal: only links leaving the app open in the default browser", () => {
+  expect(lib.isExternal("https://vi.wikipedia.org/wiki/X", "http://127.0.0.1:4321")).toBe(true);
+  expect(lib.isExternal("http://127.0.0.1:4321/#/subjects", "http://127.0.0.1:4321")).toBe(false);
+  expect(lib.isExternal("javascript:alert(1)", "http://127.0.0.1:4321")).toBe(false);
+});
+
+test("VoiceRelay: wait resolves when text arrives, cancel gives null, unknown or expired tickets are gone", async () => {
+  vi.useFakeTimers();
+  const r = new VoiceRelay(60_000);
+  const id = r.create();
+  const waiting = r.wait(id, 10_000);
+  expect(r.put(id, "câu trả lời B")).toBe(true);
+  expect(await waiting).toEqual({ status: "done", text: "câu trả lời B" });
+  const id2 = r.create();
+  r.put(id2, null);
+  expect(await r.wait(id2, 10_000)).toEqual({ status: "cancelled", text: null });
+  const id3 = r.create();
+  const pending = r.wait(id3, 5_000);
+  await vi.advanceTimersByTimeAsync(5_001);
+  expect(await pending).toEqual({ status: "pending", text: null });
+  expect(r.put("nope", "x")).toBe(false);
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(await r.wait(id3, 10)).toEqual({ status: "missing", text: null });
+  vi.useRealTimers();
+});
+
+test("installer: Electron app package and shortcut straight to LearnHarness.exe", () => {
+  expect(JSON.parse(appPackageJson())).toMatchObject({ name: "learnharness", productName: "LearnHarness", main: "main.cjs" });
+  const s = shortcutScript({ target: "C:\\U\\LearnHarness\\app\\LearnHarness.exe", icon: "C:\\U\\LearnHarness\\app\\LearnHarness.exe", lnkPath: "C:\\D\\LearnHarness.lnk" });
+  expect(s).toContain(".TargetPath = 'C:\\U\\LearnHarness\\app\\LearnHarness.exe'");
+  expect(s).not.toContain("wscript");
+});

@@ -14,6 +14,7 @@ import { Home } from "./pages/Home";
 import { Profile } from "./pages/Profile";
 import { SessionPage } from "./pages/SessionPage";
 import { Settings } from "./pages/Settings";
+import { VoicePage } from "./pages/Voice";
 import { SubjectPage } from "./pages/Subject";
 import { Subjects } from "./pages/Subjects";
 import { go, useRoute, type Route } from "./router";
@@ -161,6 +162,7 @@ function Sidebar({ route }: { route: Route }) {
 
 export function App() {
   const route: Route = useRoute();
+  if (route.name === "voice") return <VoicePage id={route.id} />;
   return (
     <div className="flex min-h-screen">
       <Sidebar route={route} />

@@ -433,3 +433,13 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - Mỗi lượt AI là một lần gọi mới; app không gửi lại lịch sử chat mà dựng prompt từ dữ liệu buổi học (bước cũ chỉ còn tóm tắt). Giữa các buổi, AI chỉ biết hồ sơ học và (với buổi ôn) buổi gốc.
 - **Trí nhớ theo môn:** khi buổi học thuộc một môn, vai Đo hiểu biết và Lập lộ trình nhận mục "# Đã học trong môn này": các buổi khác cùng môn, mới nhất trước, mỗi buổi gồm bước đã học, mức hiểu theo kết quả kiểm tra, chỗ còn hổng, bước tiếp. Dựng từ dữ liệu đã lưu, không gọi AI thêm, tối đa 1500 ký tự. Không gửi cho vai Giảng dạy để giữ prompt ngắn. Môn được gán trước lượt AI đầu tiên.
 - **Mặc định model:** Phỏng vấn hồ sơ sonnet/medium, Đo hiểu biết sonnet/medium, Lập lộ trình opus/high, Giảng dạy opus/high.
+
+## App desktop độc lập (Electron)
+
+**Vì sao:** người học không muốn app phụ thuộc Edge (và không thích Edge); chỉ dùng Chrome khi thật sự cần.
+
+**Đã chọn Electron** thay cho Tauri (trên Windows Tauri vẽ bằng WebView2, tức lõi Edge, và cần Rust + Visual Studio Build Tools trên Windows để build) và thay cho giao diện Rust thuần (phải làm lại toàn bộ giao diện và phần hiển thị bài giảng).
+
+- `npm run install-app` tải bản Electron dựng sẵn cho Windows (`@electron/get`, có cache), giải nén vào `%LOCALAPPDATA%\LearnHarness\app`, đổi tên thành `LearnHarness.exe`, gắn icon bằng rcedit, chép `desktop/*.cjs` và `config.json` (distro, repo, node, cổng) vào `resources/app`, tạo shortcut. Server và Claude Code vẫn chạy trong WSL.
+- Mở app: một cửa sổ (khóa một phiên bản), màn hình chờ, bật `scripts/serve.sh` qua `wsl.exe` nếu server chưa chạy, nhớ kích thước cửa sổ. Đóng cửa sổ là tắt hẳn (gọi `/api/shutdown`). Link ra ngoài mở bằng trình duyệt mặc định.
+- Nút mic: Electron không dùng được dịch vụ nhận giọng nói của Chrome/Edge, nên app tạo vé `/api/voice`, mở Chrome `--app` nhỏ với hồ sơ riêng `LearnHarness\voice` tới `#/voice/<vé>`; trang này nghe tiếng Việt, gửi chữ vào vé rồi tự đóng; app chờ lấy chữ (long-poll 25 giây/lần, tối đa 3 phút). Không có Chrome thì báo cần cài Chrome. Đọc to dùng giọng Windows có sẵn.

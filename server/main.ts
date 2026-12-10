@@ -9,7 +9,6 @@ import { execRunner, getStatus } from "./status";
 import { dataDir } from "./store/files";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
-import { closeAppWindow } from "./window";
 import { loadSettings } from "./store/settings";
 
 const dir = dataDir();
@@ -32,9 +31,8 @@ if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đ
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
   orch, dir, hub, staticDir, status: () => getStatus(execRunner),
-  onShutdown: async () => {
+  onShutdown: () => {
     console.log("Đã nhận lệnh tắt từ giao diện.");
-    await closeAppWindow();
     process.exit(0);
   },
 });

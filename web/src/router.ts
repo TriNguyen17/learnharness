@@ -5,6 +5,7 @@ export type Route =
   | { name: "session"; id: string }
   | { name: "subjects" }
   | { name: "subject"; id: string }
+  | { name: "voice"; id: string }
   | { name: "settings" }
   | { name: "profile" };
 
@@ -15,6 +16,8 @@ export function parseHash(hash: string): Route {
   const sub = h.match(/^\/m\/([A-Za-z0-9_-]+)$/);
   if (sub) return { name: "subject", id: sub[1] };
   if (h === "/subjects") return { name: "subjects" };
+  const v = h.match(/^\/voice\/([A-Za-z0-9]+)$/);
+  if (v) return { name: "voice", id: v[1] };
   if (h === "/settings") return { name: "settings" };
   if (h === "/profile") return { name: "profile" };
   const pick = h.match(/^\/\?m=([A-Za-z0-9_-]+)$/);

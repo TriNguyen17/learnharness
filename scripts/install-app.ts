@@ -1,34 +1,27 @@
-// Tạo shortcut "LearnHarness" trên Desktop và Start Menu của Windows để mở app như một ứng dụng.
-// Chạy: npm run install-app  ·  Gỡ: npm run uninstall-app
+// Cài LearnHarness thành app desktop Electron trên Windows (không cần Edge hay Chrome),
+// rồi tạo shortcut trên Desktop và Start Menu. Chạy: npm run install-app  ·  Gỡ: npm run uninstall-app
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-export type LauncherOptions = { distro: string; repo: string; port: number; browser: string; node: string };
+/** Bản Electron dựng sẵn cho Windows được tải về (một lần, có cache). */
+export const ELECTRON_VERSION = "45.7.0";
+const APP_VERSION = "0.2.0";
 
-export function launcherArgs(o: LauncherOptions): string[] {
-  return ["-Distro", o.distro, "-Repo", o.repo, "-Port", String(o.port), "-Browser", o.browser, "-Node", o.node];
-}
-
-/** Nội dung launcher.vbs: chạy PowerShell ẩn (không hiện cửa sổ đen). Chuỗi VBScript nhân đôi dấu ". */
-export function vbsScript(ps1: string, args: string[]): string {
-  const q = (s: string) => `""${s.replace(/"/g, "")}""`;
-  const parts = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", q(ps1),
-    ...args.map((a, i) => (i % 2 === 0 ? a : q(a)))];
-  return `' LearnHarness launcher (tạo bởi npm run install-app)\r\nCreateObject("WScript.Shell").Run "${parts.join(" ")}", 0, False\r\n`;
+export function appPackageJson(): string {
+  return JSON.stringify({ name: "learnharness", productName: "LearnHarness", version: APP_VERSION, main: "main.cjs" }, null, 2);
 }
 
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-/** Đoạn PowerShell tạo một file .lnk qua WScript.Shell. */
-export function shortcutScript(o: { target: string; args: string; icon: string; lnkPath: string }): string {
+/** Đoạn PowerShell tạo một file .lnk trỏ thẳng tới LearnHarness.exe. */
+export function shortcutScript(o: { target: string; icon: string; lnkPath: string }): string {
   return [
     `$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psq(o.lnkPath)})`,
     `$s.TargetPath = ${psq(o.target)}`,
-    `$s.Arguments = ${psq(o.args)}`,
-    `$s.IconLocation = ${psq(o.icon)}`,
+    `$s.WorkingDirectory = ${psq(o.target.replace(/\\[^\\]+$/, ""))}`,
+    `$s.IconLocation = ${psq(`${o.icon},0`)}`,
     `$s.Description = 'LearnHarness: học cùng AI'`,
-    `$s.WindowStyle = 7`,
     `$s.Save()`,
   ].join("\n");
 }
@@ -39,60 +32,78 @@ function powershell(script: string): string {
 }
 
 const toWsl = (win: string) => execFileSync("wslpath", ["-u", win], { encoding: "utf8" }).trim();
-const toWin = (p: string) => execFileSync("wslpath", ["-w", p], { encoding: "utf8" }).trim();
 
-function findBrowser(localAppData: string): string | null {
-  const candidates = [
-    "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe",
-    "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
-    "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-    join(toWsl(localAppData), "Google/Chrome/Application/chrome.exe"),
-  ];
-  const hit = candidates.find((p) => existsSync(p));
-  return hit ? toWin(hit) : null;
+/** Kiểm tra LearnHarness.exe có đang chạy không: đang chạy thì không ghi đè được file. */
+function running(): boolean {
+  return powershell("@(Get-Process -Name LearnHarness -ErrorAction SilentlyContinue).Count") !== "0";
 }
 
-function main(uninstall: boolean) {
+async function main(uninstall: boolean) {
   const distro = process.env.WSL_DISTRO_NAME;
   if (!distro) throw new Error("Lệnh này cần chạy trong WSL.");
   const repo = resolve(dirname(import.meta.filename), "..");
   const [localAppData, desktop, programs] = powershell(
     "[Environment]::GetFolderPath('LocalApplicationData'); [Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs')",
   ).split(/\r?\n/).map((x) => x.trim());
-  const appDirWin = `${localAppData}\\LearnHarness`;
-  const appDir = toWsl(appDirWin);
+  const rootWin = `${localAppData}\\LearnHarness`;
+  const root = toWsl(rootWin);
+  const appDir = join(root, "app");
+  const exeWin = `${rootWin}\\app\\LearnHarness.exe`;
   const links = [`${desktop}\\LearnHarness.lnk`, `${programs}\\LearnHarness.lnk`];
+  if (running()) throw new Error("LearnHarness đang mở. Đóng cửa sổ app rồi chạy lại lệnh này.");
+
+  // Dọn bản cũ mở bằng Edge (launcher + hồ sơ trình duyệt riêng của app).
+  for (const old of ["launcher.ps1", "launcher.vbs", "icon.ico", "browser"]) rmSync(join(root, old), { recursive: true, force: true });
 
   if (uninstall) {
     powershell(links.map((l) => `Remove-Item -LiteralPath ${psq(l)} -ErrorAction SilentlyContinue`).join("\n"));
-    rmSync(appDir, { recursive: true, force: true });
-    console.log("Đã gỡ shortcut LearnHarness và thư mục launcher.");
+    rmSync(root, { recursive: true, force: true });
+    console.log("Đã gỡ LearnHarness (shortcut và thư mục app). Dữ liệu học trong WSL vẫn giữ nguyên.");
     return;
   }
 
   if (!existsSync(join(repo, "dist/web/index.html"))) throw new Error("Chưa có bản build của web. Chạy npm run build trước.");
-  const browser = findBrowser(localAppData);
-  if (!browser) throw new Error("Không tìm thấy Microsoft Edge hoặc Google Chrome trên Windows.");
   const port = Number(process.env.LH_PORT ?? 4321);
 
-  mkdirSync(appDir, { recursive: true });
-  const ps1 = readFileSync(join(repo, "scripts/launcher.ps1"), "utf8");
-  writeFileSync(join(appDir, "launcher.ps1"), `\uFEFF${ps1.replace(/\r?\n/g, "\r\n")}`, "utf8");
-  const vbs = vbsScript(`${appDirWin}\\launcher.ps1`, launcherArgs({ distro, repo, port, browser, node: process.execPath }));
-  writeFileSync(join(appDir, "launcher.vbs"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbs, "utf16le")]));
-  copyFileSync(join(repo, "web/public/icon.ico"), join(appDir, "icon.ico"));
+  // 1. Electron cho Windows: chỉ giải nén lại khi đổi phiên bản.
+  const marker = join(appDir, "electron-version.txt");
+  if (!existsSync(marker) || readFileSync(marker, "utf8") !== ELECTRON_VERSION) {
+    console.log(`Đang tải Electron ${ELECTRON_VERSION} cho Windows (khoảng 110 MB, chỉ lần đầu)…`);
+    const { downloadArtifact } = await import("@electron/get");
+    const zip = await downloadArtifact({ version: ELECTRON_VERSION, platform: "win32", arch: "x64", artifactName: "electron" });
+    rmSync(appDir, { recursive: true, force: true });
+    mkdirSync(appDir, { recursive: true });
+    execFileSync("unzip", ["-q", "-o", zip, "-d", appDir]);
+    renameSync(join(appDir, "electron.exe"), join(appDir, "LearnHarness.exe"));
+    rmSync(join(appDir, "resources", "default_app.asar"), { force: true });
+    writeFileSync(marker, ELECTRON_VERSION);
+  }
 
-  const wscript = "C:\\Windows\\System32\\wscript.exe";
-  powershell(links.map((lnkPath) => shortcutScript({ target: wscript, args: `"${appDirWin}\\launcher.vbs"`, icon: `${appDirWin}\\icon.ico`, lnkPath })).join("\n"));
-  console.log(`Đã tạo shortcut LearnHarness:\n  ${links.join("\n  ")}\nLauncher: ${appDirWin}\nTrình duyệt: ${browser}\nCổng: ${port}`);
+  // 2. Mã app desktop + cấu hình (distro, repo, node, cổng) trong resources/app.
+  const res = join(appDir, "resources", "app");
+  rmSync(res, { recursive: true, force: true });
+  mkdirSync(res, { recursive: true });
+  for (const f of ["main.cjs", "preload.cjs", "lib.cjs"]) copyFileSync(join(repo, "desktop", f), join(res, f));
+  copyFileSync(join(repo, "web/public/icon.ico"), join(res, "icon.ico"));
+  writeFileSync(join(res, "package.json"), appPackageJson());
+  writeFileSync(join(res, "config.json"), JSON.stringify({ distro, repo, port, node: process.execPath }, null, 2));
+
+  // 3. Icon và tên cho LearnHarness.exe (rcedit là chương trình Windows, chạy qua WSL interop).
+  const rcedit = join(root, "rcedit.exe");
+  cpSync(join(repo, "node_modules/rcedit/bin/rcedit-x64.exe"), rcedit);
+  execFileSync(rcedit, [exeWin, "--set-icon", `${rootWin}\\app\\resources\\app\\icon.ico`,
+    "--set-version-string", "ProductName", "LearnHarness", "--set-version-string", "FileDescription", "LearnHarness",
+    "--set-file-version", APP_VERSION, "--set-product-version", APP_VERSION], { cwd: root });
+  rmSync(rcedit, { force: true });
+
+  // 4. Shortcut.
+  powershell(links.map((lnkPath) => shortcutScript({ target: exeWin, icon: exeWin, lnkPath })).join("\n"));
+  console.log(`Đã cài LearnHarness:\n  App: ${exeWin}\n  Shortcut: ${links.join("\n            ")}\n  Cổng: ${port}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  try {
-    main(process.argv.includes("--uninstall"));
-  } catch (e) {
+  main(process.argv.includes("--uninstall")).catch((e) => {
     console.error(`Lỗi: ${(e as Error).message}`);
     process.exit(1);
-  }
+  });
 }

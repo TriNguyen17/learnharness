@@ -1,0 +1,129 @@
+// LearnHarness desktop: cửa sổ Electron riêng, tự bật server trong WSL, đóng cửa sổ là tắt hẳn.
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { serveArgs, chromePath, chromeArgs, isExternal } = require("./lib.cjs");
+
+const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
+const base = `http://127.0.0.1:${cfg.port}`;
+const stateFile = path.join(app.getPath("userData"), "window.json");
+
+app.setName("LearnHarness");
+app.setAppUserModelId("LearnHarness");
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
+let win = null;
+let quitting = false;
+
+const SPLASH = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>LearnHarness</title><style>
+html,body{margin:0;height:100%;background:#07080b;color:#7a8291;font:500 13px system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+svg{width:46px;height:46px;animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.4}}</style></head><body>
+<svg viewBox="0 0 32 32"><path d="M6 24 L13 9 L20 17 L26 6" fill="none" stroke="#d2a85b" stroke-opacity=".5" stroke-width="1.2"/><circle cx="6" cy="24" r="2" fill="#bfc4cd"/><circle cx="13" cy="9" r="2.2" fill="#bfc4cd"/><circle cx="20" cy="17" r="1.8" fill="#bfc4cd"/><circle cx="26" cy="6" r="3" fill="#d2a85b"/></svg>
+Đang khởi động LearnHarness…</body></html>`)}`;
+
+async function healthy() {
+  try {
+    return (await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Bật server trong WSL nếu chưa chạy, chờ tối đa 45 giây. */
+async function ensureServer() {
+  if (await healthy()) return true;
+  spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  for (let i = 0; i < 90; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    if (await healthy()) return true;
+  }
+  return false;
+}
+
+function loadState() {
+  try {
+    return JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  } catch {
+    return { width: 1440, height: 920, maximized: false };
+  }
+}
+
+function saveState() {
+  if (!win) return;
+  const b = win.getNormalBounds();
+  try {
+    fs.writeFileSync(stateFile, JSON.stringify({ ...b, maximized: win.isMaximized() }));
+  } catch {}
+}
+
+async function createWindow() {
+  const st = loadState();
+  win = new BrowserWindow({
+    width: st.width, height: st.height, x: st.x, y: st.y, minWidth: 1024, minHeight: 640,
+    title: "LearnHarness", backgroundColor: "#07080b", show: false, autoHideMenuBar: true,
+    icon: path.join(__dirname, "icon.ico"),
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  if (st.maximized) win.maximize();
+  win.once("ready-to-show", () => win.show());
+  win.on("close", saveState);
+  win.on("closed", () => { win = null; app.quit(); });
+
+  // Link ra ngoài mở bằng trình duyệt mặc định; không cho trang trong app tự mở cửa sổ mới.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternal(url, base)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (url.startsWith("data:") || url.startsWith(base)) return;
+    e.preventDefault();
+    if (isExternal(url, base)) shell.openExternal(url);
+  });
+
+  await win.loadURL(SPLASH);
+  if (!(await ensureServer())) {
+    dialog.showErrorBox("LearnHarness", `Không bật được server trong WSL (${cfg.distro}).\n\nXem log trong WSL: ~/.local/share/learnharness/server.log`);
+    app.quit();
+    return;
+  }
+  await win.loadURL(`${base}/`);
+}
+
+/** Nút mic: mở cửa sổ Chrome nhỏ nghe tiếng Việt, chờ chữ gửi về qua server. */
+ipcMain.handle("lh:listen", async () => {
+  const chrome = chromePath(process.env, (p) => fs.existsSync(p));
+  if (!chrome) throw new Error("Cần cài Google Chrome để nói thay vì gõ.");
+  const { id } = await (await fetch(`${base}/api/voice`, { method: "POST" })).json();
+  const profile = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "LearnHarness", "voice");
+  spawn(chrome, chromeArgs(`${base}/#/voice/${id}`, profile), { detached: true, stdio: "ignore" }).unref();
+  const until = Date.now() + 180_000;
+  while (Date.now() < until && !quitting) {
+    const res = await fetch(`${base}/api/voice/${id}`).catch(() => null);
+    if (!res || res.status === 404) return null;
+    const r = await res.json();
+    if (r.status === "done") { win?.focus(); return r.text; }
+    if (r.status === "cancelled") { win?.focus(); return null; }
+  }
+  return null;
+});
+
+app.on("second-instance", () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+
+// Đóng app là tắt hẳn: báo server tự tắt (lỗi thì bỏ qua, ví dụ server đã tắt từ nút nguồn).
+app.on("before-quit", (e) => {
+  if (quitting) return;
+  quitting = true;
+  e.preventDefault();
+  fetch(`${base}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(2000) }).catch(() => {}).finally(() => app.exit(0));
+});
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
+  createWindow();
+});

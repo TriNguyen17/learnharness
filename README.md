@@ -17,7 +17,7 @@ App học cá nhân chạy trên laptop. Bạn nói điều muốn học; AI (Cl
 
 - Windows + WSL (Ubuntu), Node.js 24 trong WSL.
 - [Claude Code](https://claude.com/claude-code) đã đăng nhập bằng gói thuê bao Claude của bạn: trong WSL chạy `claude`, gõ `/login`.
-- Microsoft Edge hoặc Google Chrome trên Windows (để mở cửa sổ app).
+- Google Chrome trên Windows, chỉ khi muốn nói thay vì gõ (app không cần Edge hay Chrome để chạy).
 
 ## Cài và mở như một app
 
@@ -27,9 +27,13 @@ npm install
 npm run install-app
 ```
 
-Lệnh cuối build giao diện và tạo shortcut **LearnHarness** trên Desktop và Start Menu. Bấm shortcut: server tự bật ngầm trong WSL, app mở trong cửa sổ riêng (không có thanh địa chỉ). Đóng cửa sổ thì server vẫn chạy nền để lần sau mở nhanh; tắt hẳn ở **Cài đặt → Tắt LearnHarness**.
+Lệnh cuối build giao diện, tải Electron cho Windows (khoảng 110 MB, chỉ lần đầu) và cài app vào `%LOCALAPPDATA%\LearnHarness\app\LearnHarness.exe`, kèm shortcut **LearnHarness** trên Desktop và Start Menu. Bấm shortcut: app tự bật server trong WSL rồi mở trong cửa sổ riêng. Đóng cửa sổ (hoặc bấm nút nguồn ở góc dưới thanh bên) là tắt hẳn, không chạy nền.
 
-Gỡ shortcut: `npm run uninstall-app`.
+Nút mic: app mở một cửa sổ Chrome nhỏ để nghe (Chrome nhận giọng nói bằng máy chủ của Google), chữ nhận được tự điền vào app. Lần đầu Chrome sẽ hỏi quyền dùng micro.
+
+Cập nhật app sau khi sửa code: đóng app rồi chạy lại `npm run install-app`.
+
+Gỡ app và shortcut (giữ dữ liệu học): `npm run uninstall-app`.
 
 ## Chạy khi phát triển
 

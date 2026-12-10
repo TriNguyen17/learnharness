@@ -18,6 +18,10 @@ const Ctor = (): RecognitionCtor | null => {
 
 const PRIVACY = "Âm thanh được gửi tới máy chủ nhận dạng giọng nói của trình duyệt (Google hoặc Microsoft), không qua LearnHarness.";
 
+/** Có trong app desktop (Electron): nghe qua một cửa sổ Chrome nhỏ, vì Electron không tự nhận giọng nói được. */
+type Desktop = { desktop: true; listen: () => Promise<string | null> };
+const desktop = (): Desktop | null => (window as unknown as { lh?: Desktop }).lh ?? null;
+
 /** Nút micro: nghe tiếng Việt và trả chữ đã nhận ra. Ẩn khi trình duyệt không hỗ trợ. */
 export function MicButton({ onText, label = "Nói thay vì gõ", disabled, className }: { onText: (text: string) => void; label?: string; disabled?: boolean; className?: string }) {
   const [on, setOn] = useState(false);
@@ -27,10 +31,26 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
   const C = Ctor();
+  const lh = desktop();
   useEffect(() => () => rec.current?.stop(), []);
-  if (!C) return null;
+  if (!C && !lh) return null;
 
-  const toggle = () => {
+  const toggle = async () => {
+    if (lh) {
+      if (on) return;
+      setError(null);
+      setOn(true);
+      try {
+        const text = await lh.listen();
+        if (text) onTextRef.current(text);
+      } catch (e) {
+        setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+      } finally {
+        setOn(false);
+      }
+      return;
+    }
+    if (!C) return;
     if (on) return rec.current?.stop();
     const r = new C();
     r.lang = "vi-VN";

@@ -2,33 +2,12 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { launcherArgs, shortcutScript, vbsScript } from "../scripts/install-app";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
-
-test("launcherArgs quotes repo paths with spaces and includes distro, port and browser path", () => {
-  const args = launcherArgs({ distro: "Ubuntu", repo: "/home/u/my repo", port: 4321, browser: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", node: "/usr/bin/node" });
-  expect(args).toEqual(["-Distro", "Ubuntu", "-Repo", "/home/u/my repo", "-Port", "4321", "-Browser", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "-Node", "/usr/bin/node"]);
-  const vbs = vbsScript("C:\\Users\\A B\\AppData\\Local\\LearnHarness\\launcher.ps1", args);
-  expect(vbs).toContain('""C:\\Users\\A B\\AppData\\Local\\LearnHarness\\launcher.ps1""');
-  expect(vbs).toContain('""/home/u/my repo""');
-  expect(vbs).toContain("-WindowStyle Hidden");
-  expect(vbs.trim().endsWith(", 0, False")).toBe(true);
-});
-
-test("shortcutScript escapes single quotes and sets TargetPath, Arguments, IconLocation, WindowStyle 7", () => {
-  const s = shortcutScript({ target: "C:\\Windows\\System32\\wscript.exe", args: '"C:\\Users\\O\'Neil\\launcher.vbs"', icon: "C:\\Users\\O'Neil\\icon.ico", lnkPath: "C:\\Users\\O'Neil\\Desktop\\LearnHarness.lnk" });
-  expect(s).toContain("'C:\\Users\\O''Neil\\Desktop\\LearnHarness.lnk'");
-  expect(s).toContain(".TargetPath = 'C:\\Windows\\System32\\wscript.exe'");
-  expect(s).toContain(".Arguments = '\"C:\\Users\\O''Neil\\launcher.vbs\"'");
-  expect(s).toContain(".IconLocation = 'C:\\Users\\O''Neil\\icon.ico'");
-  expect(s).toContain(".WindowStyle = 7");
-  expect(s).toContain(".Save()");
-});
 
 async function app(remote: string, onShutdown = () => {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-app-"));
