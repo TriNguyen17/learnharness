@@ -319,3 +319,21 @@ test("PUT /api/settings rejects a model from another engine and Gemini for the r
   expect((await put({ researcher: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } })).status).toBe(400);
   expect((await put({ teacher: { engine: "gemini", model: null, effort: "high" } })).status).toBe(200);
 });
+
+test("closing the request stops a side-role model call (research): the engine sees the abort", async () => {
+  let seen: AbortSignal | null = null;
+  const t = await setup((req) => {
+    if (req.role !== "researcher") return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
+    seen = req.signal;
+    return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new Error("aborted"))));
+  });
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  const ac = new AbortController();
+  const r = Promise.resolve(t.app.request(`/api/sessions/${s.id}/research`, { method: "POST", signal: ac.signal })).catch(() => null);
+  await new Promise((res) => setTimeout(res, 30));
+  ac.abort();
+  await r;
+  expect(seen).not.toBeNull();
+  expect(seen!.aborted).toBe(true);
+});

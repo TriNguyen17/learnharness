@@ -31,7 +31,7 @@ export function noteFileName(title: string, createdAt: string, id?: string): str
 const yamlStr = (v: string) => (/^[\w.:-]+$/.test(v) ? v : JSON.stringify(v));
 
 function frontmatter(fields: Record<string, string | null>): string {
-  const lines = Object.entries(fields).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${k === "tags" ? v : yamlStr(v!)}`);
+  const lines = Object.entries(fields).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${k === "tags" || k === "aliases" ? v : yamlStr(v!)}`);
   return `---\nlh_managed: true\n${lines.join("\n")}\n---\n`;
 }
 
@@ -140,7 +140,14 @@ export function claimFileName(c: Pick<Claim, "id" | "text">): string {
 const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
 
 /** Note của một mệnh đề: tiền đề, kết luận và buổi học gốc đều là [[wikilink]], để graph view của Obsidian là mind graph. */
-export function renderClaimNote(c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string }>, existing: string | null): string {
+/**
+ * fileOf: tên file note của một mệnh đề. Đồng bộ Obsidian giữ tên file cố định sau khi tạo (đổi tên từ ngoài làm gãy
+ * link trong ghi chú riêng của người học), nên link phải theo tên file thật chứ không tính lại từ câu mệnh đề.
+ */
+export function renderClaimNote(
+  c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string }>, existing: string | null,
+  fileOf: (c: Claim) => string = claimFileName,
+): string {
   const byId = new Map(g.claims.map((x) => [x.id, x]));
   const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
   const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
@@ -152,11 +159,15 @@ export function renderClaimNote(c: Claim, g: GraphData, sessions: Map<string, { 
   for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
   const m = mastery(c);
   const body = [
-    frontmatter({ lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]" }),
+    frontmatter({
+      lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]",
+      // Tên file giữ nguyên khi câu đổi: thêm câu mới làm bí danh để vẫn tìm và link được bằng câu mới trong Obsidian.
+      aliases: fileOf(c) === claimFileName(c) ? null : JSON.stringify([c.text]),
+    }),
     c.text,
     "",
-    pre.length ? `## Tiền đề\n${pre.map((x) => `- ${link(claimFileName(x))}`).join("\n")}\n` : "",
-    post.length ? `## Dẫn tới\n${post.map((x) => `- ${link(claimFileName(x))}`).join("\n")}\n` : "",
+    pre.length ? `## Tiền đề\n${pre.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
+    post.length ? `## Dẫn tới\n${post.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
     srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
     c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",
   ].filter((x) => x !== "").join("\n");

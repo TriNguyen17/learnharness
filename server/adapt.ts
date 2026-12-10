@@ -81,7 +81,7 @@ export type AdaptProposal = z.infer<typeof AdaptProposal>;
 
 export async function proposeAdaptation(
   profile: LearnerProfile, b: Behavior,
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<{ proposal: AdaptProposal; usage: UsageEntry }> {
   const running = profile.experiments.find((x) => x.status === "running");
   const past = profile.experiments.filter((x) => x.status !== "running").slice(-5);
@@ -96,7 +96,7 @@ export async function proposeAdaptation(
   const engine = d.engineFor(ref);
   const res = await runStructured(engine, {
     role: "adapter", expect: "adapt", system: await buildSystemPrompt("adapter", d.settings.enabledMethods), prompt,
-    model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+    model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, AdaptProposal, (o) => (!o.observations.length ? ["Cần ít nhất một quan sát từ số liệu."] : []));
   return { proposal: res.output, usage: { at: new Date().toISOString(), role: "adapter", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage } };

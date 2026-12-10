@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { depths, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { depths, mastery, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -113,3 +113,15 @@ test("parseHash reads the event anchor for sessions and the graph route with a s
 });
 
 void mkdtemp; void readdir; void readFile; void tmpdir; void join;
+
+test("mastery uses the last 5 post-session checks once there are at least 3, otherwise all checks", () => {
+  const ev = (correct: number, total: number, recent: boolean[] = []) => ({ evidence: { correct, total, recent } });
+  expect(mastery(ev(0, 0))).toBe("untested");
+  expect(mastery(ev(1, 4))).toBe("shaky");
+  // Sai nhiều lúc mới học, nhưng 4/5 lần ôn gần nhất đúng: đã vững.
+  expect(mastery(ev(5, 12, [false, true, true, true, true, false, true, true]))).toBe("solid");
+  // Tổng thì cao, nhưng các lần ôn gần đây toàn quên: chưa chắc.
+  expect(mastery(ev(20, 22, [true, false, false, false]))).toBe("shaky");
+  // Mới 2 lần ôn: vẫn dùng tổng.
+  expect(mastery(ev(8, 10, [false, false]))).toBe("solid");
+});

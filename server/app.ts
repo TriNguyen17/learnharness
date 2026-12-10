@@ -186,7 +186,7 @@ export function createApp(d: AppDeps): Hono {
     const profile = await loadProfile(d.dir);
     if (!profile) throw new InputError("Chưa có hồ sơ. Làm phỏng vấn hồ sơ trước.");
     const b = await behavior();
-    const { proposal, usage } = await proposeAdaptation(profile, b, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor });
+    const { proposal, usage } = await proposeAdaptation(profile, b, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal });
     console.log(`Đề xuất chỉnh hồ sơ: ${usage.input + usage.output} token.`);
     return c.json({ ...proposal, behavior: b });
   });
@@ -210,12 +210,12 @@ export function createApp(d: AppDeps): Hono {
   });
   /** Tạo buổi trong môn đã chọn (orchestrator gán môn trước lượt AI đầu tiên). */
   /** Đọc lần lượt các file; ảnh/PDF scan gọi Claude nên làm tuần tự để không dồn hạn mức. */
-  const readFiles = async (files: File[]): Promise<MaterialInput[]> => {
+  const readFiles = async (files: File[], signal?: AbortSignal): Promise<MaterialInput[]> => {
     if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const out: MaterialInput[] = [];
     for (const f of files) {
       if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
-      out.push(await d.orch.readMaterial(f.name, new Uint8Array(await f.arrayBuffer())));
+      out.push(await d.orch.readMaterial(f.name, new Uint8Array(await f.arrayBuffer()), signal));
     }
     return out;
   };
@@ -248,7 +248,7 @@ export function createApp(d: AppDeps): Hono {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
-    const [m] = await readFiles(files);
+    const [m] = await readFiles(files, c.req.raw.signal);
     return c.json({ text: m.text });
   });
   // Thẻ ôn FSRS
@@ -290,19 +290,20 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/cards/feedback", async (c) => {
     const i = await body(c, CardInput);
     const { claim } = await cardsFor(i);
-    return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor }));
+    return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal }));
   });
   app.post("/api/sessions/:id/illustrate", async (c) => {
     const { eventId } = await body(c, z.strictObject({ eventId: z.string() }));
-    return c.json(await d.orch.illustrate(c.req.param("id"), eventId), 201);
+    // Người học đóng app giữa chừng thì request bị hủy: dừng luôn lượt AI, không tốn token vô ích.
+    return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal), 201);
   });
-  app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"))));
+  app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"), c.req.raw.signal)));
   app.post("/api/subjects/:id/roadmap", async (c) => {
     const i = await body(c, z.strictObject({ goal: z.string().max(2000), feedback: z.string().max(2000).nullable().optional() }));
-    return c.json(await d.orch.planRoadmap(c.req.param("id"), i.goal, i.feedback ?? null));
+    return c.json(await d.orch.planRoadmap(c.req.param("id"), i.goal, i.feedback ?? null, c.req.raw.signal));
   });
   app.post("/api/subjects/:id/roadmap/:item/start", async (c) => c.json(await d.orch.startRoadmapItem(c.req.param("id"), c.req.param("item")), 201));
-  app.post("/api/subjects/:id/research", async (c) => c.json(await d.orch.researchSubject(c.req.param("id"))));
+  app.post("/api/subjects/:id/research", async (c) => c.json(await d.orch.researchSubject(c.req.param("id"), c.req.raw.signal)));
   app.get("/api/notes/vault", async (c) => {
     const vault = (await loadSettings(d.dir)).vaultPath;
     if (!vault) return c.json({ vault: null, notes: [] });
@@ -314,10 +315,10 @@ export function createApp(d: AppDeps): Hono {
       const form = await c.req.parseBody({ all: true });
       const files = asFiles(form.files).filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
       if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
-      return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }));
+      return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }, c.req.raw.signal));
     }
     const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional() }));
-    return c.json(await d.orch.importNotes(i));
+    return c.json(await d.orch.importNotes(i, c.req.raw.signal));
   });
   app.get("/api/focus", async (c) => c.json(await focus.all()));
   app.post("/api/focus", async (c) => c.json(await focus.add(await body(c, FocusInput)), 201));
@@ -339,7 +340,7 @@ export function createApp(d: AppDeps): Hono {
     if (!(await subjects.load()).subjects.some((s) => s.id === id)) throw new SubjectNotFound();
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
-    const [m] = await readFiles(files);
+    const [m] = await readFiles(files, c.req.raw.signal);
     if (m.usage) console.log(`Đọc ${m.name} cho kho môn: ${m.usage.input + m.usage.output} token (${m.usage.model}).`);
     return c.json(await subjects.addMaterial(id, m), 201);
   });
@@ -359,7 +360,7 @@ export function createApp(d: AppDeps): Hono {
     const files = asFiles(form.file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     await d.orch.assertCanAddMaterial(c.req.param("id"));
-    const [m] = await readFiles(files);
+    const [m] = await readFiles(files, c.req.raw.signal);
     return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
   });
   app.delete("/api/sessions/:id/materials/:mid", async (c) => c.json(await d.orch.removeMaterial(c.req.param("id"), c.req.param("mid"))));

@@ -27,7 +27,7 @@ export async function checkLinks(urls: string[], timeoutMs = 10_000): Promise<So
 
 export async function research(
   topic: { goal: string; context: string; steps: string[]; subject: string | null },
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<{ sources: Source[]; usage: UsageEntry }> {
   const ref = d.settings.roles.researcher;
   const engine = d.engineFor(ref);
@@ -39,7 +39,7 @@ export async function research(
   ].filter(Boolean).join("\n\n");
   const res = await runStructured(engine, {
     role: "researcher", expect: "research", system: await buildSystemPrompt("researcher", []), prompt,
-    model: ref.model, effort: ref.effort, signal: new AbortController().signal, tools: ["WebSearch", "WebFetch"], maxTurns: 24,
+    model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal, tools: ["WebSearch", "WebFetch"], maxTurns: 24,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, Found, (o) => {
     const errs: string[] = [];

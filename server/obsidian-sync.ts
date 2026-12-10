@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { wouldCycle, type Edge, type GraphData } from "../shared/graph";
+import { wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
@@ -97,7 +97,7 @@ export function userNotesOf(raw: string): string {
 }
 
 /** Tìm id mệnh đề từ đích wikilink: ưu tiên hậu tố "(6 ký tự id)", rồi tới tên file đầy đủ. */
-function claimResolver(g: GraphData): (target: string) => string | null {
+function claimResolver(g: GraphData, files: Record<string, string> = {}): (target: string) => string | null {
   const byPrefix = new Map<string, string[]>();
   const byName = new Map<string, string>();
   for (const c of g.claims) {
@@ -105,6 +105,8 @@ function claimResolver(g: GraphData): (target: string) => string | null {
     byPrefix.set(p, [...(byPrefix.get(p) ?? []), c.id]);
     byName.set(claimFileName(c).replace(/\.md$/, ""), c.id);
   }
+  // Tên file thật (giữ cố định, hoặc người học đã đổi tên trong Obsidian) thắng tên tính từ câu.
+  for (const [id, file] of Object.entries(files)) byName.set(file.replace(/\.md$/, ""), id);
   return (target) => {
     const base = target.split("/").pop()!.replace(/\.md$/, "").trim();
     const m = base.match(/\(([A-Za-z0-9_-]{6})\)$/);
@@ -123,6 +125,7 @@ function claimResolver(g: GraphData): (target: string) => string | null {
  */
 export function applyClaimNote(
   g: GraphData, p: ParsedClaimNote, now: string, last: { pre: string[]; post: string[] } = { pre: [], post: [] },
+  files: Record<string, string> = {},
 ): { graph: GraphData; touched: string[]; errors: string[] } {
   const id = p.id;
   const c = id ? g.claims.find((x) => x.id === id) : undefined;
@@ -138,7 +141,7 @@ export function applyClaimNote(
     touched.add(id);
   }
 
-  const resolve = claimResolver(g);
+  const resolve = claimResolver(g, files);
   const want = (targets: string[]) => [...new Set(targets.map(resolve).filter((x): x is string => !!x && x !== id))];
   const pre = want(p.premises);
   const post = want(p.conclusions);
@@ -389,7 +392,7 @@ export class ObsidianSync implements Exporter {
       let graph = g;
       const out = new Set<string>();
       for (const { parsed, last } of edited) {
-        const r = applyClaimNote(graph, parsed, now, last);
+        const r = applyClaimNote(graph, parsed, now, last, Object.fromEntries(Object.entries(st.claims).map(([id, e]) => [id, e.file])));
         graph = r.graph;
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
@@ -448,11 +451,14 @@ export class ObsidianSync implements Exporter {
     const g = await this.d.graph.load();
     const want = new Set(ids);
     for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
+    // Tên file cố định sau lần ghi đầu: câu mệnh đề đổi thì note vẫn giữ tên (câu mới vào aliases), link trong ghi chú
+    // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
+    const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
     for (const c of g.claims) {
       if (!want.has(c.id) || (skipPending && st.pendingDeletes.includes(c.id))) continue;
-      const file = claimFileName(c);
+      const file = fileOf(c);
       try {
-        const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex));
+        const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex, fileOf));
         st.claims[c.id] = {
           file, hash: hash(text), mtime,
           pre: g.edges.filter((e) => e.to === c.id).map((e) => e.from), post: g.edges.filter((e) => e.from === c.id).map((e) => e.to),

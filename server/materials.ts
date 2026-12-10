@@ -5,6 +5,7 @@ import { extname } from "node:path";
 import { extractText as pdfText, getDocumentProxy } from "unpdf";
 import { ACCEPTED_EXTENSIONS, MAX_MATERIALS_PER_SESSION, codeLang, fileKind } from "../shared/filetypes";
 import type { MaterialMeta } from "../shared/schemas";
+import { tokenizeVi } from "../shared/graph";
 
 export class MaterialError extends Error {
   constructor(message: string) {
@@ -106,7 +107,7 @@ export async function extractText(name: string, bytes: Uint8Array): Promise<{ ki
 }
 
 const CHUNK = 1200;
-const tokens = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length >= 2);
+const tokens = tokenizeVi;
 
 type Chunk = { mat: number; idx: number; text: string; score: number };
 
@@ -159,9 +160,19 @@ export function selectExcerpts(materials: { meta: MaterialMeta; text: string }[]
   const order = (anyScore ? all.filter((c) => c.score > 0) : all)
     .slice()
     .sort((a, b) => b.score - a.score || a.mat - b.mat || a.idx - b.idx);
+  // Cộng dồn độ dài theo cận trên (mỗi đoạn tính cả dấu "[…]" ngăn cách, mỗi tài liệu tính tiêu đề một lần)
+  // thay vì dựng lại cả chuỗi cho mỗi đoạn: O(n) chứ không O(n²) khi kho môn có hàng nghìn đoạn.
   const picked: Chunk[] = [];
+  const headed = new Set<number>();
+  const GAP = "\n\n[…]\n\n".length;
+  let size = 0;
   for (const c of order) {
-    if (render(usable, [...picked, c]).length <= budget) picked.push(c);
+    const head = headed.has(c.mat) ? 0 : `### ${usable[c.mat].meta.name}\n`.length + 2;
+    const cost = head + GAP + c.text.length;
+    if (size + cost > budget) continue;
+    size += cost;
+    headed.add(c.mat);
+    picked.push(c);
   }
   return render(usable, picked);
 }

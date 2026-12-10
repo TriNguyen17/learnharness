@@ -12,6 +12,7 @@ import { SessionStore } from "./store/sessions";
 import { CardStore } from "./store/cards";
 import { GraphStore } from "./store/graph";
 import { KeyStore } from "./store/keys";
+import { backupDaily } from "./store/backup";
 import { loadSettings } from "./store/settings";
 
 const dir = dataDir();
@@ -54,6 +55,9 @@ async function shutdown(reason: string): Promise<void> {
 }
 process.on("SIGTERM", () => void shutdown("Nhận SIGTERM, đang tắt."));
 process.on("SIGINT", () => void shutdown("Nhận SIGINT, đang tắt."));
+
+// Sao lưu dữ liệu nhỏ mỗi ngày một lần (giữ 7 ngày); lỗi sao lưu không chặn app chạy.
+await backupDaily(dir).then((d) => { if (d) console.log(`Đã sao lưu dữ liệu vào backups/${d}.`); }, (e) => console.error("Sao lưu lỗi:", e));
 
 const recovered = await orch.recover();
 if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đoạn.`);

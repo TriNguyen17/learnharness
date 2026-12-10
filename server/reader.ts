@@ -1,4 +1,7 @@
 // Đọc tài liệu: file chữ lấy chữ ngay trên máy; ảnh và PDF scan nhờ Claude chép lại một lần.
+import { createHash } from "node:crypto";
+import { readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { extOf, fileKind } from "../shared/filetypes";
@@ -7,13 +10,38 @@ import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import { MAX_MATERIAL_CHARS, MaterialError, extractText } from "./materials";
+import { readJson, writeJsonAtomic } from "./store/files";
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_SCAN_PAGES = 20;
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
 export type ReadMaterial = { name: string; kind: ReturnType<typeof fileKind> & string; text: string; truncated: boolean; usage: UsageEntry | null };
-export type ReaderDeps = { loadSettings: () => Promise<Settings>; engineFor: (ref: ModelRef) => Engine; signal?: AbortSignal };
+export type ReaderDeps = {
+  loadSettings: () => Promise<Settings>; engineFor: (ref: ModelRef) => Engine; signal?: AbortSignal;
+  /** Thư mục lưu chữ đã chép theo mã băm của file: thả lại đúng file đó (ví dụ thử lại sau lỗi) thì không tốn token lần nữa. */
+  cacheDir?: string;
+};
+
+const MAX_CACHE = 300;
+
+/** Chép một file (ảnh/PDF scan) có dùng bộ nhớ đệm theo sha1 của nội dung gửi đi. Lần trùng thì usage là null. */
+async function transcribeCached(name: string, file: { mediaType: string; data: string }, note: string, d: ReaderDeps): Promise<{ text: string; usage: UsageEntry | null }> {
+  if (!d.cacheDir) return transcribe(name, file, note, d);
+  const key = createHash("sha1").update(file.mediaType).update(file.data).update(note).digest("hex");
+  const path = join(d.cacheDir, `${key}.json`);
+  const hit = await readJson(path, Transcript).catch(() => null);
+  if (hit) return { text: hit.text, usage: null };
+  const r = await transcribe(name, file, note, d);
+  await writeJsonAtomic(path, { text: r.text }).catch(() => {});
+  // Giữ bộ nhớ đệm gọn: chỉ giữ MAX_CACHE file mới nhất.
+  const names = (await readdir(d.cacheDir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
+  if (names.length > MAX_CACHE) {
+    const aged = await Promise.all(names.map(async (n) => ({ n, t: (await stat(join(d.cacheDir!, n)).catch(() => null))?.mtimeMs ?? 0 })));
+    for (const { n } of aged.sort((a, b) => a.t - b.t).slice(0, names.length - MAX_CACHE)) await rm(join(d.cacheDir, n), { force: true });
+  }
+  return r;
+}
 
 const Transcript = z.strictObject({ text: z.string() });
 
@@ -36,7 +64,7 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
   const kind = fileKind(name);
   if (kind === "image") {
     if (bytes.length > MAX_IMAGE_BYTES) throw new MaterialError(`Ảnh ${name} lớn hơn 5 MB.`);
-    const r = await transcribe(name, { mediaType: MIME[extOf(name)], data: Buffer.from(bytes).toString("base64") }, "", d);
+    const r = await transcribeCached(name, { mediaType: MIME[extOf(name)], data: Buffer.from(bytes).toString("base64") }, "", d);
     return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: false, usage: r.usage };
   }
   try {
@@ -60,6 +88,6 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
     send = await part.save();
   }
   const note = total > MAX_SCAN_PAGES ? ` Đây là ${MAX_SCAN_PAGES} trang đầu của bản scan ${total} trang.` : ` Đây là bản scan ${total} trang.`;
-  const r = await transcribe(name, { mediaType: "application/pdf", data: Buffer.from(send).toString("base64") }, note, d);
+  const r = await transcribeCached(name, { mediaType: "application/pdf", data: Buffer.from(send).toString("base64") }, note, d);
   return { name, kind: "scan", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: total > MAX_SCAN_PAGES, usage: r.usage };
 }

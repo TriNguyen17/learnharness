@@ -14,7 +14,7 @@ const Out = z.strictObject({
 
 export async function buildRoadmap(
   i: { subject: string; goal: string; feedback: string | null; previous: Roadmap | null; context: string[] },
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<{ roadmap: Roadmap; usage: UsageEntry }> {
   const ref = d.settings.roles.curriculum;
   const engine = d.engineFor(ref);
@@ -28,7 +28,7 @@ export async function buildRoadmap(
   ].filter(Boolean).join("\n\n");
   const res = await runStructured(engine, {
     role: "curriculum", expect: "roadmap", system: await buildSystemPrompt("curriculum", d.settings.enabledMethods), prompt,
-    model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+    model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, Out, (o) => {
     const errs = validatePlan(o.items.map((x) => ({ id: x.id, title: x.title, summary: x.goal, dependsOn: x.dependsOn })));

@@ -51,22 +51,37 @@ test("parseClaimNote reads back what renderClaimNote writes", () => {
   expect(r.graph.edges).toEqual(g.edges);
 });
 
-test("editing the claim sentence updates the graph, renames the note and keeps the learner's notes", async () => {
+test("editing the claim sentence updates the graph but keeps the note's file name (new sentence as alias) and the learner's notes", async () => {
   const t = await setup();
   const old = (await t.fileOf(A.id))!;
+  const linkB = `[[${old.replace(/\.md$/, "")}]]`;
   await edit(join(t.kdir, old), (x) => x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số").replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nvẽ cát tuyến xoay dần\n"));
   const st = await t.sync.pull();
   expect(st.errors).toEqual([]);
   const a = (await t.graph.load()).claims.find((c) => c.id === A.id)!;
   expect(a.text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
   expect(a.userNote).toBe("vẽ cát tuyến xoay dần");
-  const now = (await t.fileOf(A.id))!;
-  expect(now).not.toBe(old);
-  expect(await readdir(t.kdir)).not.toContain(old);
-  expect(await readFile(join(t.kdir, now), "utf8")).toContain("vẽ cát tuyến xoay dần");
-  // Note của B (kết luận của A) được ghi lại để link tới tên file mới.
-  expect(await readFile(await t.pathOf(B.id), "utf8")).toContain(`[[${now.replace(/\.md$/, "")}]]`);
+  // Tên file giữ nguyên: link từ ghi chú riêng của người học không gãy; câu mới là bí danh.
+  expect(await t.fileOf(A.id)).toBe(old);
+  const note = await readFile(join(t.kdir, old), "utf8");
+  expect(note).toContain('aliases: ["Đạo hàm là giới hạn của tỉ số gia số"]');
+  expect(note).toContain("vẽ cát tuyến xoay dần");
+  // Note của B vẫn link tới đúng tên file của A.
+  expect(await readFile(await t.pathOf(B.id), "utf8")).toContain(linkB);
   expect(claimLine(a)).toContain('ghi chú của người học: "vẽ cát tuyến xoay dần"');
+});
+
+test("a note the learner renamed in Obsidian keeps working: links resolve through its new name", async () => {
+  const t = await setup();
+  const { rename } = await import("node:fs/promises");
+  await rename(await t.pathOf(A.id), join(t.kdir, "Định nghĩa đạo hàm.md"));
+  // Obsidian đổi luôn link trong note của B sang tên mới.
+  await edit(await t.pathOf(B.id), (x) => x.replace(/\[\[Đạo hàm là giới hạn của tỉ số \(aaaaaa\)\]\]/, "[[Định nghĩa đạo hàm]]"));
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect((await t.graph.load()).edges).toEqual([{ from: A.id, to: B.id }]);
+  await t.sync.exportClaims([B.id]);
+  expect(await readFile(await t.pathOf(B.id), "utf8")).toContain("[[Định nghĩa đạo hàm]]");
 });
 
 test("adding and removing links in Tiền đề / Dẫn tới adds and removes edges; a cycle is refused", async () => {

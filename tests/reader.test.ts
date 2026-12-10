@@ -48,3 +48,18 @@ test("images over 5 MB are refused before calling Claude", async () => {
   await expect(readMaterial("big.jpg", new Uint8Array(5 * 1024 * 1024 + 1), deps(seen))).rejects.toThrow(/5 MB/);
   expect(seen).toHaveLength(0);
 });
+
+test("the same image dropped again is read from the cache: no second model call, no usage", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cacheDir = join(await mkdtemp(join(tmpdir(), "lh-ocr-")), "ocr-cache");
+  const seen: EngineRequest[] = [];
+  const first = await readMaterial("a.png", new Uint8Array([9, 9, 9]), { ...deps(seen), cacheDir });
+  const again = await readMaterial("b.png", new Uint8Array([9, 9, 9]), { ...deps(seen), cacheDir });
+  expect(seen).toHaveLength(1);
+  expect(again.text).toBe(first.text);
+  expect(again.usage).toBeNull();
+  await readMaterial("c.png", new Uint8Array([1, 1, 1]), { ...deps(seen), cacheDir });
+  expect(seen).toHaveLength(2);
+});

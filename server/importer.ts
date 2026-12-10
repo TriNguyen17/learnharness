@@ -55,7 +55,7 @@ export async function extractNotes(
   notes: { path: string; text: string }[],
   graph: GraphData,
   subjectId: string | null,
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<Extraction[]> {
   const batches: { path: string; text: string }[][] = [];
   let cur: { path: string; text: string }[] = [], size = 0;
@@ -78,7 +78,7 @@ export async function extractNotes(
     const oldIds = new Set(related.map((c) => c.id));
     const res = await runStructured(d.engineFor(ref), {
       role: "extractor", expect: "notes", system: await buildSystemPrompt("extractor", d.settings.enabledMethods), prompt,
-      model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+      model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
       meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
     }, ExtractTurn, (o) => {
       const errs: string[] = [];

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { topoOrder } from "../shared/plan";
 import type {
@@ -20,7 +21,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { RECENT_KEEP, claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -161,7 +162,7 @@ export class Orchestrator {
       graph: {
         ...g,
         claims: g.claims.map((c) => (claimIds.includes(c.id)
-          ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1 }, updatedAt: now }
+          ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1, recent: [...(c.evidence.recent ?? []), correct].slice(-RECENT_KEEP) }, updatedAt: now }
           : c)),
       },
       out: null,
@@ -290,8 +291,8 @@ export class Orchestrator {
   }
 
   /** Lấy chữ từ một file; ảnh và PDF scan nhờ vai reader (Claude) chép lại. */
-  readMaterial(name: string, bytes: Uint8Array): Promise<MaterialInput> {
-    return readMaterial(name, bytes, { loadSettings: this.d.loadSettings, engineFor: this.d.engineFor });
+  readMaterial(name: string, bytes: Uint8Array, signal?: AbortSignal): Promise<MaterialInput> {
+    return readMaterial(name, bytes, { loadSettings: this.d.loadSettings, engineFor: this.d.engineFor, cacheDir: join(this.d.dir, "ocr-cache"), signal });
   }
 
   /** Ghi một buổi đã xong vào đồ thị tri thức (buổi cũ, hoặc khi lượt ghi tự động bị lỗi). */
@@ -309,7 +310,7 @@ export class Orchestrator {
   }
 
   /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng/bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
-  async illustrate(id: string, eventId: string): Promise<Session> {
+  async illustrate(id: string, eventId: string, signal?: AbortSignal): Promise<Session> {
     const s = await this.get(id);
     const ev = s.events.find((e) => e.id === eventId);
     if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
@@ -320,7 +321,7 @@ export class Orchestrator {
     const res = await runStructured(engine, {
       role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
       prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
-      model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+      model: ref.model, effort: ref.effort, signal: signal ?? new AbortController().signal,
       meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
     }, Illustration, (o) => (o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []));
     const o = res.output;
@@ -339,12 +340,12 @@ export class Orchestrator {
   }
 
   /** Tìm nguồn đáng đọc cho buổi (chạy ngoài khóa vì mất khoảng một phút), rồi lưu khi buổi đang rảnh. */
-  async research(id: string): Promise<Session> {
+  async research(id: string, signal?: AbortSignal): Promise<Session> {
     const s0 = await this.get(id);
     if (s0.kind === "profile") throw new InputError("Buổi phỏng vấn không cần tìm nguồn.");
     const [settings, file, subjectOf] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.subjects.resolver()]);
     const sub = file.subjects.find((x) => x.id === subjectOf(s0));
-    const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor });
+    const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor, signal });
     // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
     const release = await this.lockWhenFree(id);
     try {
@@ -358,7 +359,7 @@ export class Orchestrator {
   }
 
   /** Lập hoặc sửa lộ trình dài hạn của một môn. */
-  async planRoadmap(subjectId: string, goal: string, feedback: string | null) {
+  async planRoadmap(subjectId: string, goal: string, feedback: string | null, signal?: AbortSignal) {
     if (!goal.trim()) throw new InputError("Hãy viết mục tiêu dài hạn cho môn này.");
     const [settings, file, profile, all, g] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.d.loadProfile(), this.d.sessions.all(), this.graph.load()]);
     const sub = file.subjects.find((x) => x.id === subjectId);
@@ -373,7 +374,7 @@ export class Orchestrator {
       claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => claimLine(c)).join("\n")}` : "",
       formatMaterials(selectExcerpts(lib, `${sub.name} ${goal}`, 16_000)),
     ].filter(Boolean);
-    const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor });
+    const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor, signal });
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
     // Trong lúc AI lập lộ trình (khoảng một phút), người học có thể đã bắt đầu một buổi: lấy sessionId từ bản đang lưu.
     return this.subjects.edit(subjectId, (s) => {
@@ -398,7 +399,7 @@ export class Orchestrator {
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
-  async importNotes(i: { paths?: string[]; files?: { name: string; text: string }[]; subjectId?: string | null }) {
+  async importNotes(i: { paths?: string[]; files?: { name: string; text: string }[]; subjectId?: string | null }, signal?: AbortSignal) {
     const settings = await this.d.loadSettings();
     const n = (i.paths?.length ?? 0) + (i.files?.length ?? 0);
     if (!n) throw new InputError("Chọn ít nhất một ghi chú.");
@@ -411,7 +412,7 @@ export class Orchestrator {
       }
     }
     const subjectId = i.subjectId && (await this.subjects.load()).subjects.some((x) => x.id === i.subjectId) ? i.subjectId : null;
-    const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor });
+    const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor, signal });
     let added = 0;
     const touched = new Set<string>();
     await this.graph.change((g) => {
@@ -432,12 +433,12 @@ export class Orchestrator {
   }
 
   /** Tìm nguồn đáng đọc cho cả một môn. */
-  async researchSubject(subjectId: string) {
+  async researchSubject(subjectId: string, signal?: AbortSignal) {
     const [settings, file, g] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.graph.load()]);
     const sub = file.subjects.find((x) => x.id === subjectId);
     if (!sub) throw new SubjectNotFound();
     const steps = g.claims.filter((c) => c.subjectId === subjectId).slice(0, 12).map((c) => c.text);
-    const { sources, usage } = await research({ goal: `Học môn ${sub.name}`, context: sub.field, steps, subject: sub.name }, { settings, engineFor: this.d.engineFor });
+    const { sources, usage } = await research({ goal: `Học môn ${sub.name}`, context: sub.field, steps, subject: sub.name }, { settings, engineFor: this.d.engineFor, signal });
     console.log(`Tìm nguồn cho môn ${sub.name}: ${usage.input + usage.output} token.`);
     return this.subjects.setSources(subjectId, sources);
   }
@@ -745,7 +746,10 @@ export class Orchestrator {
     const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
     const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
     const query = `${s.goal} ${(s.plan?.nodes ?? []).map((n) => n.title).join(" ")} ${steps}`;
-    return relatedClaims(graph, query, subjectOf(s), 60);
+    // Buổi ôn: mệnh đề của buổi gốc đứng đầu, để extractor gộp vào chúng thay vì tạo mệnh đề trùng.
+    const fromRoot = s.reviewOf ? graph.claims.filter((c) => c.sources.some((x) => x.sessionId === s.reviewOf)) : [];
+    const seen = new Set(fromRoot.map((c) => c.id));
+    return [...fromRoot, ...relatedClaims(graph, query, subjectOf(s), 60).filter((c) => !seen.has(c.id))].slice(0, 60);
   }
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */

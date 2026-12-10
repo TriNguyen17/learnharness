@@ -5,4 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 data="${LH_DATA_DIR:-$HOME/.local/share/learnharness}"
 mkdir -p "$data"
+# Giữ log gọn: quá 5 MB thì chuyển sang server.log.1 (ghi đè bản cũ hơn) trước khi chạy.
+if [ -f "$data/server.log" ] && [ "$(stat -c %s "$data/server.log")" -gt 5242880 ]; then
+  mv -f "$data/server.log" "$data/server.log.1"
+fi
 exec env NODE_ENV=production LH_PORT="${1:-4321}" "${2:-node}" node_modules/tsx/dist/cli.mjs server/main.ts >>"$data/server.log" 2>&1

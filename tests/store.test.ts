@@ -105,3 +105,19 @@ test("SessionStore.all reuses unchanged sessions but sees changes and deletions 
   await rm(join(dir, "sessions", "s2.json"));
   expect((await a.all()).map((s) => s.id)).toEqual(["s1"]);
 });
+
+test("backupDaily copies small data files once a day, never keys.json, and keeps only the newest 7 days", async () => {
+  const { backupDaily } = await import("../server/store/backup");
+  const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  await writeFile(join(dir, "graph.json"), '{"version":1}');
+  await writeFile(join(dir, "keys.json"), '{"gemini":"secret"}');
+  for (let d = 1; d <= 9; d++) {
+    const day = new Date(Date.UTC(2026, 11, d, 12));
+    expect(await backupDaily(dir, 7, day)).toBe(day.toISOString().slice(0, 10));
+  }
+  expect(await backupDaily(dir, 7, new Date(Date.UTC(2026, 11, 9, 18)))).toBeNull();
+  const days = (await readdir(join(dir, "backups"))).sort();
+  expect(days).toHaveLength(7);
+  expect(days[0]).toBe("2026-12-03");
+  expect(await readdir(join(dir, "backups", "2026-12-09"))).toEqual(["graph.json"]);
+});

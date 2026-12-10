@@ -36,10 +36,15 @@ async function ensureServer() {
   if (await healthy()) return true;
   // Không dùng detached: tiến trình detached có console riêng nên Windows Terminal mở một tab cho nó.
   // Không detached thì wsl.exe chạy ẩn hoàn toàn, và Windows tự dừng nó nếu app bị đóng đột ngột.
-  spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, stdio: "ignore" });
+  const child = spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, stdio: "ignore" });
+  // wsl.exe chạy suốt đời server; nó thoát sớm nghĩa là server không lên được (Node hỏng, distro mất…): báo ngay, không chờ đủ 45 giây.
+  let exited = false;
+  child.on("exit", () => { exited = true; });
+  child.on("error", () => { exited = true; });
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 500));
     if (await healthy()) return true;
+    if (exited) return false;
   }
   return false;
 }

@@ -12,7 +12,7 @@ import { SessionStore } from "../server/store/sessions";
 import { GraphStore } from "../server/store/graph";
 import { loadSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
-import { choiceQ, openQ } from "./helpers";
+import { choiceQ, makeSession as makeSessionForTest, openQ } from "./helpers";
 import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
@@ -491,4 +491,17 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   const probePrompt = t.engine.calls.filter((c) => c.role === "prober").at(-1)!.prompt;
   expect(probePrompt).toContain("# Đồ thị tri thức liên quan");
   expect(probePrompt).toContain("Đạo hàm là độ dốc tức thời");
+});
+
+test("a review session's extractor sees the original session's claims first, so it merges instead of duplicating", async () => {
+  const t = await setup();
+  const claim = (id: string, text: string, sessionId: string) => ({
+    id, text, kind: "concept" as const, subjectId: null, sources: [{ sessionId, nodeId: null, eventId: null, note: null }],
+    evidence: { correct: 0, total: 0 }, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", userNote: null,
+  });
+  await new GraphStore(t.dir).change((g) => ({ graph: { ...g, claims: [claim("c1", "Một mệnh đề không trùng từ nào", "root1"), claim("c2", "Mệnh đề của buổi khác", "other")] }, out: null }));
+  const review = makeSessionForTest({ id: "rv1", reviewOf: "root1", goal: "Ôn lại đạo hàm" });
+  const related = await (t.orch as unknown as { relatedFor(s: Session): Promise<{ id: string }[]> }).relatedFor(review);
+  expect(related[0].id).toBe("c1");
+  expect(related.map((c) => c.id)).not.toContain("c2");
 });

@@ -81,7 +81,7 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice).toMatchObject({ level: 3, solved: 1, attempts: 1 });
   expect(t.engine.calls.at(-1)!.prompt).toContain("2x cos(x^2)");
   let g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 4 });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 4, recent: [true] });
   // Bài đã giải xong thì không nhận thêm lời giải hay câu trả lời, kẻo tính điểm hai lần.
   await expect(t.orch.submit(s.id, { type: "practice_attempt", text: "lại lần nữa", wantHint: false })).rejects.toBeInstanceOf(InputError);
   await expect(t.orch.submit(s.id, { type: "practice_solution" })).rejects.toBeInstanceOf(InputError);
@@ -95,7 +95,7 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice?.level).toBe(2);
   expect(s.events.at(-1)).toMatchObject({ type: "coach", verdict: "gave_up", solution: "Lời giải đầy đủ" });
   g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 5 });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 5, recent: [true, false] });
 
   t.queue.push({ action: { kind: "finish", summary: "Bạn vững quy tắc chuỗi", project: "Viết hàm tính đạo hàm số" } });
   await t.orch.submit(s.id, { type: "practice_end" });

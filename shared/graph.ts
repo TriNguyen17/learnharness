@@ -11,7 +11,11 @@ export type Claim = {
   subjectId: string | null;
   sources: ClaimSource[];
   /** Câu kiểm tra của các bước sinh ra mệnh đề: số câu đúng / tổng. */
-  evidence: { correct: number; total: number };
+  /**
+   * correct/total: mọi lần kiểm tra (câu kiểm tra trong buổi, luyện tập, ôn thẻ).
+   * recent: kết quả các lần kiểm tra sau buổi học (luyện tập, ôn thẻ), mới nhất ở cuối, tối đa RECENT_KEEP.
+   */
+  evidence: { correct: number; total: number; recent?: boolean[] };
   createdAt: string;
   updatedAt: string;
   /** Phần "Ghi chú của tôi" người học viết trong note Obsidian của mệnh đề. */
@@ -57,18 +61,22 @@ export function wouldCycle(edges: Edge[], from: string, to: string): boolean {
 }
 
 const STOP = new Set(["la", "cua", "va", "voi", "cac", "nhung", "mot", "cho", "khi", "trong", "the", "and", "for", "duoc", "bang", "nay", "khong", "co"]);
-const words = (s: string) => new Set(fold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !STOP.has(w)));
+/** Tách từ tiếng Việt để so khớp: bỏ dấu, bỏ từ quá ngắn và từ dừng. Dùng chung cho đồ thị và tài liệu. */
+export const tokenizeVi = (s: string): string[] => fold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !STOP.has(w));
+const words = (s: string) => new Set(tokenizeVi(s));
 
 /** Mệnh đề liên quan nhất tới một truy vấn: đếm từ trùng (không dấu); cùng môn được cộng điểm. */
 export function relatedClaims(g: GraphData, query: string, subjectId: string | null, limit: number): Claim[] {
   const q = words(query);
+  // Truy vấn chỉ có một từ khóa thì khớp một từ là đủ.
+  const need = Math.min(2, q.size);
   return g.claims
     .map((c) => {
       let score = 0;
       for (const w of words(c.text)) if (q.has(w)) score++;
       return { c, score: score && subjectId && c.subjectId === subjectId ? score + 1 : score };
     })
-    .filter((x) => x.score >= 2)
+    .filter((x) => need > 0 && x.score >= need)
     .sort((a, b) => b.score - a.score || b.c.updatedAt.localeCompare(a.c.updatedAt))
     .slice(0, limit)
     .map((x) => x.c);
@@ -76,7 +84,15 @@ export function relatedClaims(g: GraphData, query: string, subjectId: string | n
 
 export type Mastery = "solid" | "shaky" | "untested";
 /** Mức hiểu ước từ câu kiểm tra: ≥ 70% đúng là vững. */
+export const RECENT_KEEP = 10;
+/** Có từ 3 lần kiểm tra gần đây thì xét 5 lần gần nhất: sai từ lâu không kéo mãi, đúng từ lâu không che lần quên mới. */
+const RECENT_MIN = 3, RECENT_WINDOW = 5;
 export function mastery(c: Pick<Claim, "evidence">): Mastery {
+  const recent = c.evidence.recent ?? [];
+  if (recent.length >= RECENT_MIN) {
+    const w = recent.slice(-RECENT_WINDOW);
+    return w.filter(Boolean).length / w.length >= 0.7 ? "solid" : "shaky";
+  }
   if (!c.evidence.total) return "untested";
   return c.evidence.correct / c.evidence.total >= 0.7 ? "solid" : "shaky";
 }

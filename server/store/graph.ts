@@ -9,7 +9,7 @@ const Claim = z.strictObject({
   kind: z.enum(["concept", "fact", "procedure"]),
   subjectId: z.string().nullable(),
   sources: z.array(z.strictObject({ sessionId: z.string().nullable(), nodeId: z.string().nullable(), eventId: z.string().nullable(), note: z.string().nullable().default(null) })),
-  evidence: z.strictObject({ correct: z.number().int(), total: z.number().int() }),
+  evidence: z.strictObject({ correct: z.number().int(), total: z.number().int(), recent: z.array(z.boolean()).default([]) }),
   createdAt: z.string(),
   updatedAt: z.string(),
   userNote: z.string().nullable().default(null),

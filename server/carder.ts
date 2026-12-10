@@ -11,7 +11,7 @@ export type CardFeedback = z.infer<typeof CardFeedback>;
 export async function cardFeedback(
   card: { front: string; back: string; kind: "basic" | "reinvent" },
   claimText: string | null,
-  d: { loadSettings: () => Promise<Settings>; engineFor: (r: ModelRef) => Engine },
+  d: { loadSettings: () => Promise<Settings>; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<CardFeedback> {
   const ref = (await d.loadSettings()).roles.carder;
   const prompt = [
@@ -21,7 +21,7 @@ export async function cardFeedback(
   ].filter(Boolean).join("\n\n");
   const res = await runStructured(d.engineFor(ref), {
     role: "carder", expect: "card", system: await buildSystemPrompt("carder", []), prompt,
-    model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+    model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, CardFeedback, () => []);
   return res.output;
