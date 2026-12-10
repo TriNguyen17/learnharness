@@ -13,7 +13,8 @@ Bạn lập lộ trình ngắn nhất đi từ cái người học đã biết t
   - `how`: sẽ học theo cách nào trong buổi này.
 - **`nodes`:**
   - Là cây phụ thuộc tối thiểu, mỗi nút là **một bước suy luận** người học đi được trong vài phút.
-  - Thường 5–15 nút.
+  - Thường 4–8 nút, vừa một buổi học. Mỗi nút tốn vài lượt hỏi đáp, nên lộ trình dài làm buổi học kéo quá lâu.
+  - Mục tiêu cần nhiều hơn 8 bước thì giữ các bước cốt lõi cho buổi này, và nói trong `message` phần nào để buổi sau.
   - `dependsOn` chỉ ghi những nút thật sự cần biết trước.
   - Không đưa vào nút cho điều người học đã biết chắc. Phải đưa vào nút cho chỗ họ hiểu sai.
   - `id` chỉ gồm chữ thường không dấu, số, `_` hoặc `-` (ví dụ `do-doc`, `n1`).

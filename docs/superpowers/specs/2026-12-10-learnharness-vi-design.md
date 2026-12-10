@@ -18,7 +18,7 @@
 ## Cơ chế học sẽ làm
 
 1. **Probe (đo hiểu biết):** câu trắc nghiệm nhanh, dùng kiểu tìm kiếm nhị phân để dò mép hiểu biết trên từng nhánh mà bài học cần. Mỗi câu có ô suy nghĩ, thanh độ tự tin và lựa chọn "Không biết". Tối đa khoảng 20 câu. Bạn có thể bấm "Đủ rồi" để chuyển sang lập lộ trình.
-2. **Plan (lộ trình):** cây phụ thuộc tối thiểu, đi từ cái bạn đã biết tới mục tiêu, khoảng 5–15 nút. Lộ trình hiện thành sơ đồ để bạn duyệt hoặc yêu cầu sửa.
+2. **Plan (lộ trình):** cây phụ thuộc tối thiểu, đi từ cái bạn đã biết tới mục tiêu, khoảng 4–8 nút (ban đầu là 5–15; học thử thật cho thấy 10–11 nút cho một khái niệm hẹp là quá dài, mỗi nút tốn 1,5–2 phút AI). Phần vượt quá để buổi sau. Lộ trình hiện thành sơ đồ để bạn duyệt hoặc yêu cầu sửa.
 3. **Teach (dạy):** mỗi nút là một bước suy luận. Trình tự: bạn đoán trước, AI giảng ngắn, rồi hỏi câu kiểm tra. Nếu bạn hiểu sai, AI sửa ngay bằng một bước nhỏ hơn trước khi đi tiếp. Có ô "suy nghĩ khi đọc". Không viết đoạn văn dài.
 4. **Trích xuất:** rút ra mệnh đề và chuỗi suy luận (tiền đề dẫn tới kết luận), đưa vào đồ thị tri thức chung và nối với kiến thức cũ.
 5. **Practice (luyện tập):** buổi luyện riêng, lấy từ các nút bạn chọn. Bài tự điều chỉnh độ khó theo số ý kết hợp và độ lạ của tình huống. Bạn nộp suy nghĩ theo từng đoạn. AI chỉ gợi ý tối thiểu và tự suy ra bạn đã giải được chưa.
