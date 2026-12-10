@@ -22,6 +22,7 @@ import { MASTERY_LABEL, mastery, relatedClaims, type GraphData } from "../shared
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
+import { coach } from "./agents/coach";
 import { formatSubjectMemory } from "./agents/context";
 
 export class ConflictError extends Error {
@@ -65,7 +66,7 @@ export type OrchestratorDeps = {
 export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean; usage?: UsageEntry | null };
 
 /** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
-const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher, extractor };
+const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher, extractor, coach };
 const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
 export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
 
@@ -123,6 +124,34 @@ export class Orchestrator {
       if (m.text) s = await this.attach(s, { name: m.meta.name, kind: m.meta.kind, text: m.text, truncated: m.meta.truncated });
     }
     return this.start(s, "prober", "ask_or_done");
+  }
+
+  /**
+   * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
+   * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
+   */
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string }): Promise<Session> {
+    const g = await this.graph.load();
+    let picked = i.claimIds?.length ? g.claims.filter((c) => i.claimIds!.includes(c.id))
+      : i.sessionId ? g.claims.filter((c) => c.sources.some((x) => x.sessionId === i.sessionId))
+      : g.claims.filter((c) => !i.subjectId || c.subjectId === i.subjectId);
+    if (!i.claimIds?.length) {
+      const ratio = (c: (typeof picked)[number]) => (c.evidence.total ? c.evidence.correct / c.evidence.total : 0.5);
+      const weak = picked.filter((c) => mastery(c) !== "solid");
+      picked = (weak.length ? weak : picked).sort((a, b) => (mastery(a) === "shaky" ? 0 : 1) - (mastery(b) === "shaky" ? 0 : 1) || ratio(a) - ratio(b));
+    }
+    picked = picked.slice(0, 5);
+    if (!picked.length) throw new InputError("Chưa có mệnh đề nào để luyện. Học xong một buổi để AI ghi kiến thức vào đồ thị trước.");
+    const subjectId = i.subjectId ?? picked.find((c) => c.subjectId)?.subjectId ?? null;
+    const head = picked[0].text.replace(/\$/g, "");
+    const title = `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
+    const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
+    const s = this.blank("practice", title, this.now(), {
+      goal: picked.map((c) => c.text).join("\n"), phase: "practice",
+      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 },
+    });
+    if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
+    return this.start(s, "coach", "exercise");
   }
 
   async createProfileSession(): Promise<Session> {
@@ -241,6 +270,26 @@ export class Orchestrator {
       case "retry":
         if (s.turn.status !== "error" || !s.turn.role || !s.turn.expect) throw new InputError("Không có lượt lỗi nào để thử lại.");
         return this.start(s, s.turn.role, s.turn.expect);
+      case "practice_attempt":
+      case "practice_solution": {
+        if (s.kind !== "practice" || s.phase !== "practice" || !s.practice) throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        if (!s.events.some((e) => e.type === "exercise")) throw new InputError("Chưa có bài để làm.");
+        const sol = input.type === "practice_solution";
+        const text = sol ? "" : input.text.trim();
+        if (!sol && !text && !input.wantHint) throw new InputError("Hãy viết suy nghĩ của bạn trước khi gửi.");
+        const hint = !sol && input.wantHint;
+        const p = s.practice;
+        const next = this.push(s, [{ type: "attempt", text, wantHint: hint, solution: sol }], {
+          practice: { ...p, attempts: p.attempts + (text ? 1 : 0), hintsUsed: p.hintsUsed + (hint ? 1 : 0), exHints: p.exHints + (hint ? 1 : 0) },
+        });
+        return this.start(next, "coach", "coach");
+      }
+      case "practice_next":
+        if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        return this.start(s, "coach", "exercise");
+      case "practice_end":
+        if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        return this.start(s, "coach", "practice_finish");
     }
   }
 
@@ -326,7 +375,7 @@ export class Orchestrator {
   /** Tài liệu của buổi cộng kho tài liệu của môn chứa buổi đó. */
   private async materialsFor(s: Session): Promise<{ meta: MaterialMeta; text: string }[]> {
     const own = await loadMaterialTexts(this.d.dir, s.id, s.materials);
-    if (s.kind !== "learn") return own;
+    if (s.kind === "profile") return own;
     const subjects = this.subjects;
     const [file, subjectOf] = await Promise.all([subjects.load(), subjects.resolver()]);
     const sub = file.subjects.find((x) => x.id === subjectOf(s));
@@ -348,6 +397,28 @@ export class Orchestrator {
       : "";
     const parts = [sub ? formatSubjectMemory(sub, peers) : null, graphPart].filter(Boolean);
     return parts.length ? parts.join("\n\n") : null;
+  }
+
+  /** Mệnh đề đang luyện và tiền đề trực tiếp của chúng. */
+  private async practiceFor(s: Session): Promise<{ claims: GraphData["claims"]; premises: GraphData["claims"] }> {
+    const g = await this.graph.load();
+    const ids = new Set(s.practice?.claimIds ?? []);
+    const pre = new Set(g.edges.filter((e) => ids.has(e.to) && !ids.has(e.from)).map((e) => e.from));
+    return { claims: g.claims.filter((c) => ids.has(c.id)), premises: g.claims.filter((c) => pre.has(c.id)).slice(0, 15) };
+  }
+
+  /** Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra. */
+  private async recordPractice(r: { claimIds: string[]; correct: boolean }): Promise<void> {
+    const now = this.now();
+    await this.graph.change((g) => ({
+      graph: {
+        ...g,
+        claims: g.claims.map((c) => (r.claimIds.includes(c.id)
+          ? { ...c, evidence: { correct: c.evidence.correct + (r.correct ? 1 : 0), total: c.evidence.total + 1 }, updatedAt: now }
+          : c)),
+      },
+      out: null,
+    }));
   }
 
   /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
@@ -385,6 +456,7 @@ export class Orchestrator {
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
         related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
+        practice: roleName === "coach" ? await this.practiceFor(s) : undefined,
       };
       const ref = settings.roles[roleName];
       const engine = this.d.engineFor(ref);
@@ -405,6 +477,7 @@ export class Orchestrator {
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
       if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
+      if (result.practiceResult) await this.recordPractice(result.practiceResult);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt;
       const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
@@ -469,7 +542,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, graphedAt: null, practice: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

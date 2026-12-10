@@ -75,6 +75,12 @@ export const api = {
   removeSubjectMaterial: (id: string, mid: string) => call<Subject>("DELETE", `/subjects/${id}/materials/${mid}`),
   deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
   setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
+  practice: (i: { claimIds?: string[]; sessionId?: string; subjectId?: string }) => call<Session>("POST", "/practice", i),
+  transcribe: (file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ text: string }>("POST", "/transcribe", f);
+  },
   graph: () => call<GraphData>("GET", "/graph"),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

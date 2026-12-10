@@ -22,6 +22,16 @@ export function demoResponder(req: EngineRequest): unknown {
   const { sessionId, goalType, currentNodeId, nextNodeId } = req.meta;
   const node = currentNodeId ?? "n1";
   switch (req.role) {
+    case "coach": {
+      const ids = [...req.prompt.matchAll(/^- \[([A-Za-z0-9_-]+)\]/gm)].map((m) => m[1]);
+      if (req.expect === "exercise") {
+        return { action: { kind: "exercise", exerciseKind: tick(`${sessionId}:ex`) % 2 ? "find_bug" : "apply", markdown: "(Demo) Tính độ dốc của $y = x^2$ tại $x = 4$ và giải thích vì sao.", claimIds: ids.slice(0, 2) } };
+      }
+      if (req.expect === "practice_finish") return { action: { kind: "finish", summary: "(Demo) Bạn vận dụng được đạo hàm của $x^2$.", project: "Viết một hàm Python tính đạo hàm gần đúng bằng $(f(x+h)-f(x))/h$ và so với đáp án đúng." } };
+      if (req.prompt.includes("xin xem lời giải")) return { action: { kind: "respond", verdict: "gave_up", hint: "", feedback: "Bước then chốt là dùng $2x$.", solution: "$y' = 2x$, tại $x=4$ được $8$." } };
+      if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
+      return { action: { kind: "respond", verdict: req.prompt.includes("8") ? "solved" : "off_track", hint: "", feedback: req.prompt.includes("8") ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
+    }
     case "extractor":
       return {
         claims: [

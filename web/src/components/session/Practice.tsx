@@ -1,0 +1,110 @@
+import { Dumbbell, Eye, Flag, Lightbulb, Loader2, Send, SkipForward } from "lucide-react";
+import { useEffect, useState } from "react";
+import { MASTERY_LABEL, mastery, type Claim } from "../../../../shared/graph";
+import type { LearnerInput, Session } from "../../../../shared/schemas";
+import { api } from "../../api";
+import { useDropTarget } from "../../drop";
+import { cn } from "../../lib/cn";
+import { InlineMarkdown } from "../Markdown";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/field";
+import { MicButton } from "./Voice";
+
+export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", counterexample: "Phá khái niệm", reinvent: "Phát minh lại" } as const;
+
+/** Khung nộp suy nghĩ của buổi luyện: gửi từng đoạn, xin gợi ý, xem lời giải, sang bài khác, kết thúc. */
+export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<void>; busy: boolean }) {
+  const [text, setText] = useState("");
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
+  const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
+  const submit = async (wantHint: boolean) => {
+    await send({ type: "practice_attempt", text, wantHint });
+    setText("");
+  };
+  // Thả ảnh bài làm viết tay: Claude chép thành chữ rồi chèn vào ô suy nghĩ.
+  useDropTarget(finished ? null : {
+    label: "Thả ảnh hoặc file bài làm để chép vào ô suy nghĩ",
+    onFiles: async (files) => {
+      setReading(true);
+      setError(null);
+      try {
+        for (const f of files.slice(0, 3)) {
+          const { text: t } = await api.transcribe(f);
+          setText((old) => (old ? `${old}\n\n${t}` : t));
+        }
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setReading(false);
+      }
+    },
+  });
+
+  if (finished) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-5">
+        <p className="flex-1 text-[13.5px] text-muted">{last.verdict === "solved" ? "Giải được rồi. Làm tiếp một bài khó hơn?" : "Đọc kỹ lời giải ở trên, rồi thử một bài tương tự."}</p>
+        <Button disabled={busy} onClick={() => send({ type: "practice_end" })}><Flag />Kết thúc buổi luyện</Button>
+        <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next" })}><SkipForward />Bài tiếp theo</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-star/30 bg-surface p-5">
+      <div className="flex items-center gap-2 text-[13px] text-muted"><Dumbbell className="size-4 text-star" />Viết suy nghĩ của bạn, gửi từng đoạn. AI xem bạn đang đi đúng hướng chưa, chỉ gợi ý khi cần.</div>
+      <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mình thử… vì…  (thả ảnh bài làm viết tay vào đây để chép thành chữ)"
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim()) void submit(false); }} />
+      {reading && <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" />Claude đang chép bài làm…</p>}
+      {error && <p className="text-xs text-bad">{error}</p>}
+      <div className="flex items-center gap-2">
+        <MicButton onText={(t) => setText((old) => (old ? `${old} ${t}` : t))} disabled={busy} />
+        <span className="flex-1" />
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { if (confirm("Xem lời giải? Bài này sẽ tính là chưa giải được.")) void send({ type: "practice_solution" }); }}><Eye />Xem lời giải</Button>
+        <Button size="sm" disabled={busy} onClick={() => submit(true)}><Lightbulb />Xin gợi ý</Button>
+        <Button variant="primary" disabled={busy || !text.trim()} onClick={() => submit(false)}><Send />Gửi</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Cột phải của buổi luyện: level, số bài giải được và các mệnh đề đang luyện. */
+export function PracticePanel({ s }: { s: Session }) {
+  const [claims, setClaims] = useState<Claim[]>([]);
+  const ids = s.practice?.claimIds.join(",") ?? "";
+  // Tải lại sau mỗi lần chấm để thấy mức hiểu trong đồ thị thay đổi.
+  useEffect(() => {
+    api.graph().then((g) => setClaims(g.claims.filter((c) => ids.split(",").includes(c.id)))).catch(() => {});
+  }, [ids, s.practice?.solved, s.practice?.attempts]);
+  const p = s.practice;
+  if (!p) return null;
+  return (
+    <aside className="flex h-screen w-[340px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#090a0d]">
+      <section className="border-b border-line px-5 py-4">
+        <h3 className="mb-3 text-xs text-faint">Độ khó</h3>
+        <div className="flex gap-1">
+          {[1, 2, 3, 4, 5].map((n) => <span key={n} className={cn("h-1.5 flex-1 rounded-full", n <= p.level ? "bg-star" : "bg-raised")} />)}
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          {([["Giải được", p.solved], ["Lần nộp", p.attempts], ["Gợi ý", p.hintsUsed]] as const).map(([l, v]) => (
+            <div key={l} className="rounded-md border border-line py-2"><p className="tabular text-[18px] text-bright">{v}</p><p className="text-[11px] text-muted">{l}</p></div>
+          ))}
+        </div>
+      </section>
+      <section className="px-5 py-4">
+        <h3 className="mb-2.5 text-xs text-faint">Đang luyện</h3>
+        <ul className="flex flex-col gap-2">
+          {claims.map((c) => (
+            <li key={c.id}>
+              <a href={`#/graph?c=${c.id}`} className="block rounded-md px-2 py-1.5 text-[13px] hover:bg-raised">
+                <InlineMarkdown>{c.text}</InlineMarkdown>
+                <span className="mt-0.5 block text-[11px] text-muted">{MASTERY_LABEL[mastery(c)]}{c.evidence.total ? `, đúng ${c.evidence.correct}/${c.evidence.total}` : ""}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </aside>
+  );
+}

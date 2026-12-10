@@ -1,4 +1,4 @@
-import { CalendarClock, CheckCircle2, ChevronDown, Hand, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
+import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -8,6 +8,7 @@ import { ErrorNote } from "../components/ErrorNote";
 import { SubjectDialog, SubjectDot } from "../components/SubjectDialog";
 import { libraryChanged, useLibrary } from "../library";
 import { PlanPanel } from "../components/session/PlanPanel";
+import { PracticeDock, PracticePanel } from "../components/session/Practice";
 import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
@@ -59,7 +60,7 @@ function Header({ s, calibration, connected }: { s: Session; calibration: Calibr
           <h1 className="truncate text-[17px] font-semibold tracking-tight">{s.title}</h1>
           <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
           {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
-          {s.kind === "learn" && <SubjectSelect s={s} />}
+          {s.kind !== "profile" && <SubjectSelect s={s} />}
           {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
         </div>
         {s.kind === "learn" && s.goal !== s.title && <p className="mt-0.5 truncate text-sm text-muted">{s.goal}</p>}
@@ -97,6 +98,12 @@ function DonePanel({ s }: { s: Session }) {
     if (s.kind !== "learn") return;
     api.reviews().then((all) => setItem(all.find((i) => i.sessionId === (s.reviewOf ?? s.id)) ?? null)).catch(() => {});
   }, [s.id, s.kind, s.reviewOf, s.phase]);
+  if (s.kind === "practice") {
+    return <div className="flex items-center justify-between gap-4"><p className="text-[13.5px] text-muted">Đã xong buổi luyện. Kết quả đã cập nhật vào mức hiểu trong đồ thị.</p><Button variant="primary" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { go(`/s/${(await api.practice({ claimIds: s.practice?.claimIds })).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
+    }}><Dumbbell />Luyện tiếp</Button><ErrorNote message={error} /></div>;
+  }
   if (s.kind === "profile") {
     return <div className="flex items-center justify-between"><p>Đã xong phỏng vấn. AI sẽ dùng hồ sơ này từ buổi học tới.</p><Button variant="primary" onClick={() => go("/profile")}>Xem hồ sơ</Button></div>;
   }
@@ -113,6 +120,10 @@ function DonePanel({ s }: { s: Session }) {
       <div className="flex items-center gap-4 border-t border-line pt-3">
         <Network className="size-5 text-nebula" />
         <p className="flex-1 text-[13.5px] text-muted">{s.graphedAt ? "Đã ghi các mệnh đề của buổi này vào đồ thị tri thức." : "Buổi này chưa có trong đồ thị tri thức."}</p>
+        {s.graphedAt && <Button size="sm" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { go(`/s/${(await api.practice({ sessionId: s.id })).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
+        }}><Dumbbell />Luyện các bước vừa học</Button>}
         {s.graphedAt
           ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
           : <Button size="sm" disabled={busy} onClick={async () => { try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } }}><Network />Ghi vào đồ thị</Button>}
@@ -183,6 +194,8 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
         </div>
       </div>
     );
+  } else if (s.kind === "practice" && s.phase === "practice") {
+    dock = <PracticeDock s={s} send={send} busy={busy} />;
   } else if (s.phase === "done") {
     dock = <div className="rounded-xl border border-good/30 bg-surface p-6"><DonePanel s={s} /></div>;
   }
@@ -200,7 +213,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
           </div>
         </div>
       </div>
-      <PlanPanel s={s} />
+      {s.kind === "practice" ? <PracticePanel s={s} /> : <PlanPanel s={s} />}
     </div>
   );
 }

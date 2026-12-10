@@ -1,0 +1,107 @@
+// Vai coach: buổi luyện tập. Ra bài theo level, đọc từng đoạn suy nghĩ, gợi ý tối thiểu, tự xét người học đã giải được chưa.
+import { MASTERY_LABEL, mastery } from "../../shared/graph";
+import { CoachTurn, type CoachVerdict, type PracticeState, type Session } from "../../shared/schemas";
+import { selectExcerpts } from "../materials";
+import { formatMaterials, formatProfile } from "./context";
+import { join, withEvents, type Role } from "./role";
+
+const KIND_VI = { apply: "vận dụng", find_bug: "tìm lỗi", counterexample: "đổi giả thiết, tìm phản ví dụ", reinvent: "phát minh lại" } as const;
+const VERDICT_VI = { solved: "giải được", progress: "đang tiến", off_track: "lệch hướng", gave_up: "xem lời giải" } as const;
+
+/** Level kế tiếp: lên khi tự giải không cần gợi ý; xuống khi xem lời giải hoặc lệch hướng 2 lần liền. */
+export function nextLevel(level: number, verdict: CoachVerdict, exHints: number, exOffTrack: number): number {
+  if (verdict === "solved" && exHints === 0) return Math.min(5, level + 1);
+  if (verdict === "gave_up" || (verdict === "off_track" && exOffTrack >= 2)) return Math.max(1, level - 1);
+  return level;
+}
+
+/** Các event của bài hiện tại (từ event exercise cuối). */
+function currentExercise(s: Session) {
+  const i = s.events.findLastIndex((e) => e.type === "exercise");
+  return i < 0 ? { ex: null, after: [] as Session["events"] } : { ex: s.events[i], after: s.events.slice(i + 1) };
+}
+
+export const coach: Role<CoachTurn> = {
+  name: "coach",
+  schema: CoachTurn,
+  prompt(ctx) {
+    const s = ctx.session;
+    const p = s.practice!;
+    const claims = ctx.practice?.claims ?? [];
+    const { ex, after } = currentExercise(s);
+    const done: string[] = [];
+    let cur: { kind: string; level: number; verdict: string } | null = null;
+    for (const e of s.events) {
+      if (e.type === "exercise") { if (cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`); cur = { kind: KIND_VI[e.exerciseKind], level: e.level, verdict: "chưa xong" }; }
+      if (e.type === "coach" && cur) cur.verdict = VERDICT_VI[e.verdict];
+    }
+    const lastAttempt = after.findLast((e) => e.type === "attempt");
+    const task =
+      ctx.expect === "exercise"
+        ? `Ra một bài mới ở level ${p.level}. ${done.length ? "Chọn loại bài khác các bài trước nếu hợp." : ""} \`claimIds\` là các mệnh đề bài này luyện.`
+        : ctx.expect === "practice_finish"
+          ? "Người học kết thúc buổi luyện. Viết `summary` (đã vững gì, còn yếu gì, dựa trên các bài ở trên) và `project`: gợi ý một dự án nhỏ để làm ra sản phẩm dùng các ý này."
+          : lastAttempt?.type === "attempt" && lastAttempt.solution
+            ? "Người học xin xem lời giải. Trả `verdict: \"gave_up\"`, trình bày lời giải đầy đủ, từng bước trong `solution`, và chỉ ra bước then chốt họ đã thiếu trong `feedback`."
+            : lastAttempt?.type === "attempt" && lastAttempt.wantHint
+              ? "Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý tối thiểu trong `hint` để họ đi tiếp một bước. Không lộ lời giải."
+              : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
+    return join([
+      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.`,
+      claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => `- [${c.id}] ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "",
+      ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
+      formatProfile(ctx.profile, ctx.calibration),
+      formatMaterials(selectExcerpts(ctx.materials, claims.map((c) => c.text).join(" "), 8_000)),
+      done.length ? `# Các bài trước\n${done.join("\n")}` : "",
+      ex?.type === "exercise"
+        ? `# Bài hiện tại (${KIND_VI[ex.exerciseKind]}, level ${ex.level})\n${ex.markdown}\n\n${after.map((e) =>
+            e.type === "attempt" ? `## Người học${e.solution ? " (xin xem lời giải)" : e.wantHint ? " (xin gợi ý)" : ""}\n${e.text || "(không viết gì)"}`
+            : e.type === "coach" ? `## Bạn đã phản hồi (${VERDICT_VI[e.verdict]})\n${e.feedback}${e.hint ? `\nGợi ý: ${e.hint}` : ""}` : "").filter(Boolean).join("\n\n")}`
+        : "",
+      `# Việc cần làm lượt này\n${task}`,
+    ]);
+  },
+  check(ctx, out) {
+    const a = out.action;
+    const want = ctx.expect === "exercise" ? "exercise" : ctx.expect === "practice_finish" ? "finish" : "respond";
+    if (a.kind !== want) return [`Lượt này cần action.kind = "${want}" (đang là "${a.kind}").`];
+    const errs: string[] = [];
+    if (a.kind === "exercise") {
+      if (!a.markdown.trim()) errs.push("markdown của bài không được rỗng.");
+      if (!a.claimIds.length) errs.push("claimIds cần ít nhất 1 mệnh đề.");
+      for (const id of a.claimIds) if (!ctx.session.practice?.claimIds.includes(id)) errs.push(`claimIds: ${id} không phải mệnh đề đang luyện.`);
+    }
+    if (a.kind === "respond") {
+      const last = currentExercise(ctx.session).after.findLast((e) => e.type === "attempt");
+      const askedSolution = last?.type === "attempt" && last.solution;
+      if (askedSolution && a.verdict !== "gave_up") errs.push('Người học xin lời giải: verdict phải là "gave_up".');
+      if (a.verdict === "gave_up" && !a.solution?.trim()) errs.push("verdict gave_up cần solution là lời giải đầy đủ.");
+      if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
+    }
+    return errs;
+  },
+  apply(ctx, out) {
+    const s = ctx.session;
+    const p: PracticeState = s.practice!;
+    const a = out.action;
+    if (a.kind === "exercise") {
+      const session = withEvents(ctx, s, [{ type: "exercise", exerciseKind: a.exerciseKind, level: p.level, markdown: a.markdown, claimIds: a.claimIds }], {
+        phase: "practice", practice: { ...p, exHints: 0, exOffTrack: 0 },
+      });
+      return { session, next: null };
+    }
+    if (a.kind === "finish") {
+      return { session: withEvents(ctx, s, [{ type: "practice_end", summary: a.summary, project: a.project }], { phase: "done" }), next: null };
+    }
+    // Chỉ xin gợi ý (không nộp suy nghĩ mới) thì không tính là lệch hướng thêm lần nữa.
+    const last = currentExercise(s).after.findLast((e) => e.type === "attempt");
+    const hintOnly = last?.type === "attempt" && last.wantHint && !last.text.trim();
+    const exOffTrack = a.verdict === "off_track" ? (hintOnly ? p.exOffTrack : p.exOffTrack + 1) : hintOnly ? p.exOffTrack : 0;
+    const level = hintOnly && a.verdict === "off_track" ? p.level : nextLevel(p.level, a.verdict, p.exHints, exOffTrack);
+    const practice: PracticeState = { ...p, level, solved: p.solved + (a.verdict === "solved" ? 1 : 0), exOffTrack: level !== p.level ? 0 : exOffTrack };
+    const session = withEvents(ctx, s, [{ type: "coach", verdict: a.verdict, hint: a.hint, feedback: a.feedback, solution: a.verdict === "gave_up" ? a.solution : null }], { practice });
+    const ex = currentExercise(s).ex;
+    const final = a.verdict === "solved" || a.verdict === "gave_up";
+    return { session, next: null, practiceResult: final && ex?.type === "exercise" ? { claimIds: ex.claimIds, correct: a.verdict === "solved" } : undefined };
+  },
+};

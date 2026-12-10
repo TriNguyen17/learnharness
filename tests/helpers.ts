@@ -12,6 +12,7 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     goalType: "deep",
     reviewOf: null,
     graphedAt: null,
+    practice: null,
     phase: "probe",
     learnerModel: "",
     probeSummary: null,

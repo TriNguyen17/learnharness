@@ -20,9 +20,11 @@ export type RoleContext = {
   source?: Session | null;
   /** Mệnh đề cũ trong đồ thị liên quan tới buổi này (cho vai extractor). */
   related?: Claim[];
+  /** Buổi luyện tập: mệnh đề đang luyện và tiền đề của chúng. */
+  practice?: { claims: Claim[]; premises: Claim[] };
 };
 
-export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis; extraction?: Extraction };
+export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis; extraction?: Extraction; practiceResult?: { claimIds: string[]; correct: boolean } };
 
 export interface Role<T> {
   name: RoleName;

@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -26,6 +26,7 @@ export const Settings = z.strictObject({
     // Hai vai thêm sau: file cài đặt cũ chưa có thì dùng mặc định.
     reader: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
     extractor: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
+    coach: ModelRef.default({ engine: "claude", model: "opus", effort: "medium" }),
   }),
   enabledMethods: z.array(MethodId),
   vaultPath: z.string().nullable(),
@@ -71,6 +72,31 @@ export const Assessment = z.strictObject({
   suggestions: z.array(z.string()),
 });
 export type Assessment = z.infer<typeof Assessment>;
+
+export const ExerciseKind = z.enum(["apply", "find_bug", "counterexample", "reinvent"]);
+export type ExerciseKind = z.infer<typeof ExerciseKind>;
+export const CoachVerdict = z.enum(["solved", "progress", "off_track", "gave_up"]);
+export type CoachVerdict = z.infer<typeof CoachVerdict>;
+/** Vai coach: ra bài luyện, phản hồi từng đoạn suy nghĩ, tổng kết buổi luyện. */
+export const CoachTurn = z.strictObject({
+  action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("exercise"), exerciseKind: ExerciseKind, markdown: z.string(), claimIds: z.array(z.string()) }),
+    z.strictObject({ kind: z.literal("respond"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
+    z.strictObject({ kind: z.literal("finish"), summary: z.string(), project: z.string() }),
+  ]),
+});
+export type CoachTurn = z.infer<typeof CoachTurn>;
+export const PracticeState = z.strictObject({
+  claimIds: z.array(z.string()),
+  level: z.number().int().min(1).max(5),
+  solved: z.number().int(),
+  attempts: z.number().int(),
+  hintsUsed: z.number().int(),
+  /** Gợi ý đã dùng và số lần lệch hướng liên tiếp trong bài hiện tại. */
+  exHints: z.number().int(),
+  exOffTrack: z.number().int(),
+});
+export type PracticeState = z.infer<typeof PracticeState>;
 
 /** Vai extractor: rút mệnh đề nguyên tử và chuỗi suy luận từ một buổi đã học xong. */
 export const ExtractTurn = z.strictObject({
@@ -162,11 +188,11 @@ export const ProfileTurn = z.strictObject({
 });
 export type ProfileTurn = z.infer<typeof ProfileTurn>;
 
-export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "wrapup", "done"]);
+export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "wrapup", "practice", "done"]);
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -197,6 +223,11 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("profile_done"), stoppedByLearner: z.boolean() }),
   ev({ type: z.literal("assessment"), assessment: Assessment }),
   ev({ type: z.literal("material_added"), material: MaterialMeta }),
+  // Luyện tập
+  ev({ type: z.literal("exercise"), exerciseKind: ExerciseKind, level: z.number().int(), markdown: z.string(), claimIds: z.array(z.string()) }),
+  ev({ type: z.literal("attempt"), text: z.string(), wantHint: z.boolean(), solution: z.boolean() }),
+  ev({ type: z.literal("coach"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
+  ev({ type: z.literal("practice_end"), summary: z.string(), project: z.string() }),
 ]);
 export type SessionEvent = z.infer<typeof SessionEvent>;
 /** Một event chưa gắn id/at, dùng khi tạo event mới. */
@@ -230,7 +261,7 @@ export type SessionPlan = z.infer<typeof SessionPlan>;
 
 export const Session = z.strictObject({
   id: z.string(),
-  kind: z.enum(["learn", "profile"]),
+  kind: z.enum(["learn", "profile", "practice"]),
   title: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -241,6 +272,8 @@ export const Session = z.strictObject({
   reviewOf: z.string().nullable().default(null),
   /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */
   graphedAt: z.string().nullable().default(null),
+  /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
+  practice: PracticeState.nullable().default(null),
   phase: Phase,
   learnerModel: z.string(),
   probeSummary: z.string().nullable(),
@@ -267,6 +300,10 @@ export const LearnerInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("continue_learning") }),
   z.strictObject({ type: z.literal("end_session") }),
+  z.strictObject({ type: z.literal("practice_attempt"), text: z.string().max(8000), wantHint: z.boolean() }),
+  z.strictObject({ type: z.literal("practice_solution") }),
+  z.strictObject({ type: z.literal("practice_next") }),
+  z.strictObject({ type: z.literal("practice_end") }),
 ]);
 export type LearnerInput = z.infer<typeof LearnerInput>;
 

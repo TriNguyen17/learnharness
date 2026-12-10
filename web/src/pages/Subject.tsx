@@ -1,4 +1,4 @@
-import { CalendarClock, CircleDashed, Loader2, Pencil, Plus, RotateCcw, Signpost, Trash2 } from "lucide-react";
+import { CalendarClock, CircleDashed, Dumbbell, Loader2, Pencil, Plus, RotateCcw, Signpost, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { subjectStats } from "../../../shared/subjects";
 import { api } from "../api";
@@ -61,6 +61,7 @@ export function SubjectPage({ id }: { id: string }) {
               if (!confirm(`Xóa môn "${subject.name}"? Các buổi học vẫn giữ nguyên, chỉ chuyển sang "Chưa xếp môn".`)) return;
               try { await api.deleteSubject(subject.id); libraryChanged(); go("/subjects"); } catch (e) { setErr((e as Error).message); }
             }}><Trash2 />Xóa</Button>
+            <Button onClick={async () => { try { go(`/s/${(await api.practice({ subjectId: subject.id })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện chỗ yếu</Button>
             <Button variant="primary" onClick={() => { go(`/?m=${subject.id}`); setTimeout(() => document.getElementById("goal")?.focus(), 80); }}><Plus />Buổi học mới</Button>
           </div>
         )}

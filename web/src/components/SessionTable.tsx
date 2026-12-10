@@ -1,4 +1,4 @@
-import { BookOpen, Layers, RotateCcw, UserRound } from "lucide-react";
+import { BookOpen, Dumbbell, Layers, RotateCcw, UserRound } from "lucide-react";
 import { useState } from "react";
 import type { SessionSummary } from "../../../server/store/sessions";
 import type { Subject } from "../../../server/store/subjects";
@@ -82,7 +82,7 @@ export function SessionTable({ sessions, subjects, title = "Các buổi học", 
           </thead>
           <tbody className="divide-y divide-line">
             {shown.map((s) => {
-              const Icon = s.kind === "profile" ? UserRound : s.reviewOf ? RotateCcw : BookOpen;
+              const Icon = s.kind === "profile" ? UserRound : s.kind === "practice" ? Dumbbell : s.reviewOf ? RotateCcw : BookOpen;
               const sub = s.subjectId ? byId.get(s.subjectId) : undefined;
               return (
                 <tr key={s.id} onClick={() => go(`/s/${s.id}`)} className="group cursor-pointer transition-colors hover:bg-raised/50">
@@ -101,7 +101,7 @@ export function SessionTable({ sessions, subjects, title = "Các buổi học", 
                       ) : <span className="text-faint">—</span>}
                     </td>
                   )}
-                  <td className="text-muted">{s.kind === "profile" ? "Hồ sơ" : s.reviewOf ? "Ôn tập" : GOAL_TYPE[s.goalType].label}</td>
+                  <td className="text-muted">{s.kind === "profile" ? "Hồ sơ" : s.kind === "practice" ? "Luyện tập" : s.reviewOf ? "Ôn tập" : GOAL_TYPE[s.goalType].label}</td>
                   <td className="pr-6">{s.kind === "profile" ? <span className="text-faint">—</span> : <Progress done={s.done} nodes={s.nodes} finished={s.phase === "done"} />}</td>
                   <td><Badge tone={s.phase === "done" ? "good" : s.kind === "profile" ? "nebula" : "star"}>{PHASE[s.phase]}</Badge></td>
                   <td className="pr-5 text-right text-xs text-muted">{relTime(s.updatedAt)}</td>

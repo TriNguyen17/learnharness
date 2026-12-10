@@ -5,6 +5,8 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
+import { Dumbbell, Eye, Lightbulb } from "lucide-react";
+import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
 
 type Methods = Map<string, MethodCard>;
@@ -113,6 +115,37 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
               {e.gaps.length > 0 && <div><p className="text-xs text-muted">Chỗ còn hổng</p><ul className="mt-1 list-disc pl-4">{e.gaps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}
               {e.nextSteps.length > 0 && <div><p className="text-xs text-muted">Bước tiếp</p><ul className="mt-1 list-disc pl-4">{e.nextSteps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}
             </div>
+          </div>
+        );
+      case "exercise":
+        return (
+          <article key={e.id} className="rounded-xl border border-star/30 bg-[linear-gradient(180deg,#d2a85b0d,transparent_120px)] p-6">
+            <p className="mb-3 flex items-center gap-2 text-xs text-star"><Dumbbell className="size-3.5" />Bài luyện: {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5</p>
+            <Markdown className="prose-lesson">{e.markdown}</Markdown>
+          </article>
+        );
+      case "attempt":
+        return e.solution
+          ? <Divider key={e.id} icon={<Eye />}>Bạn xin xem lời giải</Divider>
+          : <div key={e.id} className="ml-auto max-w-[80%] rounded-xl rounded-br-md bg-raised px-4 py-3 text-[14px] whitespace-pre-wrap">{e.text || "(xin gợi ý)"}{e.wantHint && e.text && <span className="mt-1.5 block text-xs text-muted">kèm xin gợi ý</span>}</div>;
+      case "coach":
+        return (
+          <div key={e.id} className={cn("rounded-xl border p-5", e.verdict === "solved" ? "border-good/40" : e.verdict === "off_track" ? "border-bad/30" : "border-line")}>
+            <p className={cn("mb-1.5 text-xs", e.verdict === "solved" ? "text-good" : e.verdict === "off_track" ? "text-bad" : "text-muted")}>
+              {{ solved: "Giải được", progress: "Đang đi đúng hướng", off_track: "Hướng này đang kẹt", gave_up: "Lời giải" }[e.verdict]}
+            </p>
+            <p className="font-serif text-[15px] leading-relaxed"><InlineMarkdown>{e.feedback}</InlineMarkdown></p>
+            {e.hint && <p className="mt-3 flex gap-2 rounded-lg bg-star-dim px-3 py-2 text-[13.5px]"><Lightbulb className="mt-0.5 size-4 shrink-0 text-star" /><span><InlineMarkdown>{e.hint}</InlineMarkdown></span></p>}
+            {e.solution && <div className="mt-3 border-t border-line pt-3"><Markdown className="prose-lesson">{e.solution}</Markdown></div>}
+          </div>
+        );
+      case "practice_end":
+        return (
+          <div key={e.id} className="rounded-xl border border-good/30 bg-[linear-gradient(160deg,#5bbf9a12,transparent_55%)] p-6">
+            <p className="text-sm text-good">Tổng kết buổi luyện</p>
+            <p className="mt-2 font-serif text-[16px] leading-relaxed"><InlineMarkdown>{e.summary}</InlineMarkdown></p>
+            <p className="mt-4 text-xs text-muted">Dự án nhỏ để làm</p>
+            <p className="mt-1 text-[14px]"><InlineMarkdown>{e.project}</InlineMarkdown></p>
           </div>
         );
       case "profile_done":

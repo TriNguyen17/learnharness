@@ -1,7 +1,7 @@
 import type { Assessment, GoalType, Phase, ProfileDimension } from "../../shared/schemas";
 
 export const PHASE: Record<Phase, string> = {
-  interview: "Khám phá bạn", probe: "Đo hiểu biết", report: "Kết quả kiểm tra", plan: "Lộ trình", teach: "Đang dạy", wrapup: "Tổng kết", done: "Hoàn thành",
+  interview: "Khám phá bạn", probe: "Đo hiểu biết", report: "Kết quả kiểm tra", plan: "Lộ trình", teach: "Đang dạy", wrapup: "Tổng kết", practice: "Đang luyện", done: "Hoàn thành",
 };
 
 export const GOAL_TYPE: Record<GoalType, { label: string; hint: string }> = {

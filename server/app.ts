@@ -174,6 +174,18 @@ export function createApp(d: AppDeps): Hono {
     await subjects.assign(c.req.param("id"), subjectId);
     return c.json({ ok: true });
   });
+  app.post("/api/practice", async (c) => {
+    const i = await body(c, z.strictObject({ claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional() }));
+    return c.json(await d.orch.createPracticeSession(i), 201);
+  });
+  /** Chép chữ từ một file (ảnh bài làm viết tay…) mà không lưu lại; dùng để điền vào ô suy nghĩ. */
+  app.post("/api/transcribe", async (c) => {
+    if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
+    const files = asFiles((await c.req.parseBody({ all: true })).file);
+    if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
+    const [m] = await readFiles(files);
+    return c.json({ text: m.text });
+  });
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
   app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));

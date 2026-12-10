@@ -1,0 +1,142 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { coach, nextLevel } from "../server/agents/coach";
+import { FakeEngine } from "../server/engines/fake";
+import type { EngineRequest } from "../server/engines/types";
+import { SessionHub } from "../server/hub";
+import { InputError, Orchestrator } from "../server/orchestrator";
+import { GraphStore } from "../server/store/graph";
+import { loadProfile, saveProfile } from "../server/store/profile";
+import { SessionStore } from "../server/store/sessions";
+import { loadSettings } from "../server/store/settings";
+import { SubjectStore } from "../server/store/subjects";
+import type { Claim } from "../shared/graph";
+
+const claim = (id: string, text: string, ev: [number, number], subjectId: string | null = "m"): Claim => ({
+  id, text, kind: "concept", subjectId, sources: [{ sessionId: "old", nodeId: null, eventId: null }], evidence: { correct: ev[0], total: ev[1] },
+  createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+});
+
+test("nextLevel: up after solving without hints, down after giving up or two off-track answers, within 1..5", () => {
+  expect(nextLevel(2, "solved", 0, 0)).toBe(3);
+  expect(nextLevel(2, "solved", 1, 0)).toBe(2);
+  expect(nextLevel(5, "solved", 0, 0)).toBe(5);
+  expect(nextLevel(3, "gave_up", 0, 0)).toBe(2);
+  expect(nextLevel(1, "gave_up", 0, 0)).toBe(1);
+  expect(nextLevel(3, "off_track", 0, 2)).toBe(2);
+  expect(nextLevel(3, "progress", 2, 1)).toBe(3);
+});
+
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), "lh-prac-"));
+  const queue: unknown[] = [];
+  const engine = new FakeEngine((req: EngineRequest) => {
+    const v = queue.shift();
+    if (v === undefined) throw new Error(`hết output cho ${req.role}/${req.expect}`);
+    return typeof v === "function" ? (v as (r: EngineRequest) => unknown)(req) : v;
+  });
+  const sessions = new SessionStore(dir);
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    engineFor: () => engine, hub: new SessionHub(), exporter: null,
+  });
+  const graph = new GraphStore(dir);
+  const sub = await new SubjectStore(dir).create({ name: "Giải tích", field: "Toán" });
+  await graph.change(() => ({
+    graph: {
+      version: 1,
+      claims: [claim("c1", "Đạo hàm là độ dốc", [3, 3], sub.id), claim("c2", "Quy tắc chuỗi", [1, 3], sub.id), claim("c3", "Giới hạn", [0, 0], sub.id), claim("c4", "Python list", [0, 1], null)],
+      edges: [{ from: "c3", to: "c2" }],
+    },
+    out: null,
+  }));
+  return { dir, queue, engine, sessions, orch, graph, sub };
+}
+
+const exercise = (kind = "apply") => ({ action: { kind: "exercise", exerciseKind: kind, markdown: "Tính đạo hàm của $\\sin(x^2)$.", claimIds: ["c2"] } });
+const respond = (verdict: string, hint = "", solution: string | null = null) => ({ action: { kind: "respond", verdict, hint, feedback: "nhận xét", solution } });
+
+test("practice: weakest claims of the subject are picked; solving updates level and graph evidence; asking for the solution counts as a miss", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  let s = await t.orch.createPracticeSession({ subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.kind).toBe("practice");
+  expect(s.phase).toBe("practice");
+  expect(s.practice?.claimIds).toEqual(["c2", "c3"]);
+  expect(s.practice?.level).toBe(2);
+  const first = t.engine.calls[0];
+  expect(first.role).toBe("coach");
+  expect(first.prompt).toContain("Quy tắc chuỗi");
+  expect(first.prompt).toContain("Giới hạn");
+  expect(s.events.at(-1)).toMatchObject({ type: "exercise", exerciseKind: "apply", level: 2 });
+
+  t.queue.push(respond("solved"));
+  await t.orch.submit(s.id, { type: "practice_attempt", text: "Dùng quy tắc chuỗi: 2x cos(x^2)", wantHint: false });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.practice).toMatchObject({ level: 3, solved: 1, attempts: 1 });
+  expect(t.engine.calls.at(-1)!.prompt).toContain("2x cos(x^2)");
+  let g = await t.graph.load();
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 4 });
+
+  t.queue.push(exercise("find_bug"), respond("gave_up", "", "Lời giải đầy đủ"));
+  await t.orch.submit(s.id, { type: "practice_next" });
+  await t.orch.idle(s.id);
+  await t.orch.submit(s.id, { type: "practice_solution" });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.practice?.level).toBe(2);
+  expect(s.events.at(-1)).toMatchObject({ type: "coach", verdict: "gave_up", solution: "Lời giải đầy đủ" });
+  g = await t.graph.load();
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 5 });
+
+  t.queue.push({ action: { kind: "finish", summary: "Bạn vững quy tắc chuỗi", project: "Viết hàm tính đạo hàm số" } });
+  await t.orch.submit(s.id, { type: "practice_end" });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.phase).toBe("done");
+  expect(s.events.at(-1)).toMatchObject({ type: "practice_end", project: "Viết hàm tính đạo hàm số" });
+  await expect(t.orch.submit(s.id, { type: "practice_next" })).rejects.toBeInstanceOf(InputError);
+});
+
+test("coach check: the action must match what was asked, and exercise claimIds must be among the practised claims", async () => {
+  const t = await setup();
+  const ctx = {
+    session: { ...(await t.sessions.load("x")) } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 },
+    settings: await loadSettings(t.dir), expect: "exercise" as const, now: "n", newId: () => "i", materials: [],
+  };
+  const sess = { events: [], practice: { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 } };
+  const c = { ...ctx, session: sess as never };
+  expect(coach.check(c, exercise() as never)).toEqual([]);
+  expect(coach.check(c, respond("solved") as never).join()).toMatch(/exercise/);
+  expect(coach.check(c, { action: { ...exercise().action, claimIds: ["zz"] } } as never).join()).toContain("zz");
+  expect(coach.check({ ...c, expect: "coach" }, respond("gave_up", "", null) as never).join()).toMatch(/solution/);
+});
+
+test("no claims to practise → InputError; practising a single claim by id works", async () => {
+  const t = await setup();
+  await expect(t.orch.createPracticeSession({ claimIds: ["nope"] })).rejects.toBeInstanceOf(InputError);
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ claimIds: ["c1"] });
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.practice?.claimIds).toEqual(["c1"]);
+  expect((await t.sessions.load(s.id))!.practice?.level).toBe(3);
+  expect((await new SubjectStore(t.dir).resolver())(s)).toBe(t.sub.id);
+});
+
+test("asking for a hint without new thinking does not count as another off-track answer", () => {
+  const p = { claimIds: ["c2"], level: 3, solved: 0, attempts: 1, hintsUsed: 1, exHints: 1, exOffTrack: 1 };
+  const events = [
+    { id: "e1", at: "t", type: "exercise", exerciseKind: "apply", level: 3, markdown: "bài", claimIds: ["c2"] },
+    { id: "e2", at: "t", type: "attempt", text: "sai", wantHint: false, solution: false },
+    { id: "e3", at: "t", type: "coach", verdict: "off_track", hint: "", feedback: "kẹt", solution: null },
+    { id: "e4", at: "t", type: "attempt", text: "", wantHint: true, solution: false },
+  ];
+  const ctx = { session: { events, practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: {} as never, expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
+  const r = coach.apply(ctx, respond("off_track", "gợi ý nhỏ") as never);
+  expect(r.session.practice).toMatchObject({ level: 3, exOffTrack: 1 });
+});

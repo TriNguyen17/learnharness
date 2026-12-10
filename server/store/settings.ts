@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: Settings = {
     teacher: { engine: "claude", model: "opus", effort: "high" },
     reader: { engine: "claude", model: "sonnet", effort: "medium" },
     extractor: { engine: "claude", model: "sonnet", effort: "medium" },
+    coach: { engine: "claude", model: "opus", effort: "medium" },
   },
   enabledMethods: [...METHOD_IDS],
   vaultPath: null,

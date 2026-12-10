@@ -1,5 +1,5 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from "d3-force";
-import { ArrowRight, BookOpen, Network, Search, X } from "lucide-react";
+import { ArrowRight, BookOpen, Dumbbell, Network, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../../../shared/graph";
 import { fold } from "../../../shared/subjects";
@@ -77,6 +77,7 @@ function Detail({ c, g, onPick, sessions, colorOf, subjectName }: {
         </div>
         <p className="font-serif text-[16px] leading-relaxed text-bright"><InlineMarkdown>{c.text}</InlineMarkdown></p>
       </div>
+      <Button variant="primary" size="sm" className="self-start" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { alert((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
       <List title="Tiền đề (cần hiểu trước)" items={pre} />
       <List title="Dẫn tới" items={post} />
       <div>

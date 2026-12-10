@@ -178,7 +178,7 @@ export class ObsidianExporter implements Exporter {
 
   async exportSession(s: Session): Promise<void> {
     const vault = await this.vaultPath();
-    if (!vault || s.kind === "profile") return;
+    if (!vault || s.kind !== "learn") return;
     const dir = join(vault, DIR, SESSIONS);
     await mkdir(dir, { recursive: true });
     await writeManaged(join(dir, noteFileName(s.title, s.createdAt, s.id)), (ex) => renderSessionNote(s, ex));
