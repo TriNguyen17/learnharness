@@ -1,0 +1,104 @@
+import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EngineError, type Engine, type EngineRequest, type EngineResult } from "./types";
+
+/** Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai. */
+export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (/^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/.test(k)) continue;
+    out[k] = v;
+  }
+  out.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
+  out.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
+  return out;
+}
+
+const AUTH_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error"]);
+const LIMIT_ERRORS = new Set(["rate_limit", "billing_error"]);
+
+const authError = () => new EngineError("Claude Code chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal, chạy `claude` rồi gõ /login.", false);
+const limitError = (resetsAt?: number) => new EngineError(
+  `Claude: đã chạm hạn mức gói.${resetsAt ? ` Hạn mức làm mới lúc ${new Date(resetsAt * 1000).toLocaleString("vi-VN")}.` : ""} Có thể đổi sang model nhẹ hơn (sonnet, haiku) trong Cài đặt.`,
+  false,
+);
+
+export class ClaudeEngine implements Engine {
+  readonly id = "claude" as const;
+  private readonly query: typeof sdkQuery;
+  private readonly tmpRoot: string | undefined;
+
+  constructor(opts: { query?: typeof sdkQuery; tmpRoot?: string } = {}) {
+    this.query = opts.query ?? sdkQuery;
+    this.tmpRoot = opts.tmpRoot;
+  }
+
+  async run(req: EngineRequest): Promise<EngineResult> {
+    if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+    const started = Date.now();
+    const cwd = await mkdtemp(join(this.tmpRoot ?? tmpdir(), "lh-"));
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+    const model = req.model ?? "sonnet";
+    let sawAuth = false, sawLimit = false, resetsAt: number | undefined;
+    try {
+      const stream = this.query({
+        prompt: req.prompt,
+        options: {
+          model,
+          ...(req.effort ? { effort: req.effort } : {}),
+          tools: [],
+          settingSources: [],
+          persistSession: false,
+          strictMcpConfig: true,
+          mcpServers: {},
+          skills: [],
+          outputFormat: { type: "json_schema", schema: req.schema },
+          systemPrompt: req.system,
+          cwd,
+          env: childEnv(process.env),
+          abortController: ac,
+        },
+      });
+      for await (const m of stream as AsyncIterable<any>) {
+        if (m.type === "assistant" && m.error) {
+          if (AUTH_ERRORS.has(m.error)) sawAuth = true;
+          if (LIMIT_ERRORS.has(m.error)) sawLimit = true;
+        }
+        if (m.type === "rate_limit_event" && m.rate_limit_info?.status === "rejected") {
+          sawLimit = true;
+          resetsAt = m.rate_limit_info.resetsAt;
+        }
+        if (m.type !== "result") continue;
+        if (m.subtype === "success" && !m.is_error) {
+          if (m.structured_output === undefined || m.structured_output === null) throw new EngineError("Claude không trả JSON", true);
+          const u = m.usage ?? {};
+          return {
+            output: m.structured_output,
+            usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 },
+            durationMs: Date.now() - started,
+            model,
+          };
+        }
+        if (sawAuth || m.api_error_status === 401) throw authError();
+        if (sawLimit || m.api_error_status === 429) throw limitError(resetsAt);
+        if (m.subtype === "success") throw new EngineError(`Claude báo lỗi: ${String(m.result ?? "").slice(0, 200)}`, true);
+        throw new EngineError(`Claude: ${m.subtype}`, m.subtype === "error_max_structured_output_retries");
+      }
+      if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+      if (sawAuth) throw authError();
+      if (sawLimit) throw limitError(resetsAt);
+      throw new EngineError("Claude Code kết thúc mà không trả kết quả.", true);
+    } catch (e) {
+      if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+      if (e instanceof EngineError) throw e;
+      throw new EngineError(`Không chạy được Claude Code: ${(e as Error)?.message ?? e}`, true);
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+}
