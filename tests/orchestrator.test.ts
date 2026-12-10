@@ -13,6 +13,7 @@ import { GraphStore } from "../server/store/graph";
 import { loadSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
 import { choiceQ, openQ } from "./helpers";
+import { answerSlots } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
@@ -138,6 +139,14 @@ test("teacher prompt lists related claims from other sessions with the learner's
   // Mệnh đề sinh ra từ chính buổi này không được liệt kê là kiến thức cũ.
   expect(s.id).toBe("id1");
   expect(prompt).not.toContain("Giới hạn tỉ số gia số là đạo hàm");
+  // Vị trí đáp án đúng do app bốc ngẫu nhiên cho lượt soạn câu trắc nghiệm (teacher predict).
+  expect(prompt).toMatch(/# Vị trí đáp án đúng\n.*: [0-3]\./);
+});
+
+test("answerSlots draws one position in 0..3 per question", () => {
+  const seq = [0, 0.3, 0.6, 0.99];
+  let i = 0;
+  expect(answerSlots(4, () => seq[i++])).toContain(": 0, 1, 2, 3.");
 });
 
 test("exportProfile writes the profile note through the exporter", async () => {

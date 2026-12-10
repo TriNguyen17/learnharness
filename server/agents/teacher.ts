@@ -3,7 +3,7 @@ import { claimLine } from "../../shared/graph";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
-import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
+import { answerSlots, checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
 
 export const MAX_MARKDOWN = 4000;
 const MATERIAL_BUDGET = 8000;
@@ -104,6 +104,7 @@ export const teacher: Role<TeachTurn> = {
       currentNodeLog(s),
       formatOpenQuestions(s),
       `# Việc cần làm lượt này\n${(TASKS[ctx.expect] ?? TASKS.finish)(ctx)}`,
+      ctx.expect === "predict" || ctx.expect === "explain" || ctx.expect === "explain_or_advance" ? answerSlots(1) : "",
     ]);
   },
 

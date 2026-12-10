@@ -32,6 +32,8 @@ export async function runStructured<T>(
   const v1 = validate(schema, check, first.output);
   if (v1.value !== null) return { output: v1.value, usage: first.usage, durationMs: first.durationMs, attempts: 1, model: first.model };
 
+  // Ghi lại để biết vai nào hay trả sai định dạng: mỗi lần thử lại tốn gấp đôi thời gian và token.
+  console.warn(`[${req.role}/${req.expect}] trả lời sai định dạng, thử lại: ${v1.errors.join(" | ").slice(0, 600)}`);
   const prompt = `${req.prompt}\n\n# Lỗi ở lần trả lời trước\nLần trước bạn trả JSON vi phạm các điểm sau. Hãy trả lại toàn bộ JSON, đã sửa:\n${v1.errors.map((e) => `- ${e}`).join("\n")}`;
   const second = await engine.run({ ...req, prompt, schema: js });
   const usage = add(first.usage, second.usage);

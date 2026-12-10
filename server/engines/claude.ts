@@ -106,6 +106,15 @@ export class ClaudeEngine implements Engine {
           if (AUTH_ERRORS.has(m.error)) sawAuth = true;
           if (LIMIT_ERRORS.has(m.error)) sawLimit = true;
         }
+        // SDK tự bắt model viết lại khi JSON sai schema: mỗi lần như vậy tốn thêm một lượt gọi model.
+        if (m.type === "user" && Array.isArray(m.message?.content)) {
+          for (const b of m.message.content) {
+            if (b?.type === "tool_result" && b.is_error) {
+              const text = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
+              console.warn(`[${req.role}/${req.expect}] Claude trả JSON sai schema, SDK bắt viết lại: ${text.slice(0, 600)}`);
+            }
+          }
+        }
         if (m.type === "rate_limit_event" && m.rate_limit_info?.status === "rejected") {
           sawLimit = true;
           resetsAt = m.rate_limit_info.resetsAt;

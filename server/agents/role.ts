@@ -95,3 +95,13 @@ export function goalSection(s: Session): string {
 }
 
 export const join = (parts: string[]) => parts.filter((p) => p && p.trim()).join("\n\n");
+
+/**
+ * Vị trí đáp án đúng cho các câu trắc nghiệm của một lượt, chọn ngẫu nhiên ở đây vì model hay đặt đáp án đúng
+ * ở giữa (vị trí 1–2) nên người học đoán được theo vị trí. Không xáo phương án sau khi model viết,
+ * vì `explanation` thường nhắc phương án theo chữ cái (A), (B)…
+ */
+export function answerSlots(n = 3, rand: () => number = Math.random): string {
+  const slots = Array.from({ length: n }, () => Math.floor(rand() * 4));
+  return `# Vị trí đáp án đúng\nApp đã chọn ngẫu nhiên vị trí đáp án đúng (\`correctIndex\`, đếm từ 0) cho các câu trắc nghiệm có đáp án của lượt này, theo thứ tự câu xuất hiện: ${slots.join(", ")}. Câu nào có ít phương án hơn thì đặt đáp án đúng ở phương án cuối.`;
+}
