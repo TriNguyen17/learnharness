@@ -591,3 +591,39 @@ Không làm, kèm lý do:
 - **Bỏ import type từ `server/` ở web:** import kiểu bị xóa khi build. Riêng `shared/` đã không còn import từ `server/`.
 - **Đổi lưu trữ sang `z.object`:** dễ lặng lẽ mất trường khi ghi lại.
 
+
+## Sửa theo review ngoài lần 2 (Gemini, commit 7179d60)
+
+Mỗi mục được kiểm lại với code trước khi sửa, và có test kèm (trừ phần giao diện, vì chưa có môi trường test DOM). Đã sửa:
+- **Dữ liệu:**
+  - Xóa hoặc khôi phục một note đang chờ xóa không còn ghi lại các note hàng xóm cũng đang chờ xóa. `writeClaims` bỏ tham số `skipPending`: mệnh đề còn trong danh sách chờ không bao giờ được ghi.
+  - Lịch ôn: nấc dừng ở mốc cuối (35 ngày). Ôn đạt thêm không cộng dồn, nên một lần ôn trượt luôn lùi đúng 2 nấc. Trang chủ ghi "lần ôn thứ N" theo số buổi ôn đã xong (`reviewsDone`), không theo nấc.
+  - Buổi sau gộp vào một mệnh đề cũ (ôn lại, hoặc buổi khác học lại ý đó) thêm một lần kiểm tra vào `evidence.recent`, đạt khi đúng ≥ 70% (`SOLID_RATIO`). Nhờ vậy kết quả buổi ôn đổi được mức hiểu.
+  - App và orchestrator dùng chung một `SessionStore`. Bộ nhớ đệm so thêm inode, vì mỗi lần ghi nguyên tử tạo file mới.
+- **Sư phạm:** câu kiểm tra mở bị chấm chưa đạt đưa sang buổi ôn đúng câu người học đã viết, thay vì "(không chọn)".
+- **Lượt AI:**
+  - Tạo buổi kèm file (multipart) cũng dừng việc đọc ảnh và PDF scan khi request bị hủy.
+  - `PiAiEngine` có `catch` như `ClaudeEngine`, kèm test hết giờ, Dừng và lỗi bất ngờ. pi-ai báo lỗi mạng và hủy qua `stopReason` chứ không ném, nên `catch` chỉ bắt lỗi bất ngờ (ví dụ provider chưa đăng ký).
+  - Lỗi tự tìm thấy khi viết test (Gemini không nhắc tới): bấm Dừng đúng lúc engine đang chuẩn bị (đọc key, tạo thư mục tạm) thì tín hiệu bị mất, và lượt treo tới khi watchdog cắt (5 phút). Cả hai engine nay kiểm lại `signal.aborted` sau khi gắn listener.
+  - Planner bị chặn ở 12 nút. Prompt vẫn xin 4–8 nút; trần 12 chừa chỗ cho người học tự xin thêm bước khi sửa lộ trình. Curriculum dùng chung `validatePlan` (tối đa 12 buổi).
+- **Tắt app:**
+  - Server dừng các lượt AI trước, rồi mới xả hàng đợi Obsidian, vì lượt bị dừng còn xếp ghi note. Tối đa 2,5 giây.
+  - Electron gửi lệnh tắt rồi chờ server thoát hẳn (`stopServer` hỏi `/api/health`, tối đa 4 giây) mới thoát. Lý do: Electron thoát thì Windows dừng luôn `wsl.exe` con.
+- **Bảo mật:** `checkLinks` không gọi vào máy này hay mạng nội bộ (loopback, mạng riêng, link-local, CGNAT, ULA, tên miền trỏ về các địa chỉ đó). Redirect được theo từng bước, kiểm từng địa chỉ. Lý do: URL do model viết sau khi đọc trang lạ, có thể bị cài vào.
+- **Giao diện:**
+  - Bản nháp có hàm `clear` xóa thẳng khỏi `sessionStorage`. Lý do: SSE báo "đang chạy" thường tới trước khi request trả về, nên ô nhập đã bị gỡ và `setState` không còn tác dụng. Trước đây bài luyện vừa nộp hiện lại trong ô nhập.
+  - Phím tắt ở trang Ôn thẻ bỏ qua phím gõ trong ô nhập (kể cả ô tìm nhanh), phím có Ctrl/Alt/Meta và lúc có hộp thoại mở.
+  - Bấm lại nút mic trong app desktop thì cửa sổ Chrome đang nghe tự đóng: trang nghe hỏi `/api/voice/:id/state` mỗi giây. Trang nghe dọn `SpeechRecognition` khi gỡ và bắt lỗi `start()`.
+- **Test:** các test chờ cố định 5–30 ms trước khi thả hoặc hủy lượt AI nay chờ đúng lúc engine được gọi. Chạy 12 lần trong lúc CPU bận: không lần nào hỏng.
+- **Prompt:** teacher và prober đặt phần ít đổi (mục tiêu, tài liệu, nguồn, nút hiện tại) trước phần đổi theo lượt (hồ sơ, độ lệch tự tin, mô hình người học). Gemini tự dùng lại cache theo tiền tố, nên phần tài liệu dài không bị tính lại mỗi lượt. Claude không đổi gì vì prompt là một khối.
+
+Không làm, kèm lý do:
+- **Chạy reviewer nền:** giữ soát đồng bộ, nhưng lý do lần trước viết chưa đúng. Đúng là người học đã đọc bản nháp chưa soát lúc stream. Lý do thật có ba:
+  - Bản đã sửa và danh sách chỗ sửa hiện ra trước câu kiểm tra, nên người học không trả lời dựa trên chỗ sai.
+  - Reviewer chạy trong lúc người học còn đọc bản nháp, nên phần lớn thời gian chờ trùng với thời gian đọc.
+  - Soát nền phải vá bài giảng sau khi người học có thể đã trả lời, và cần cách dừng riêng.
+
+  Ai thấy chờ lâu thì tắt soát trong Cài đặt.
+- **`z.looseObject` cho dữ liệu lưu:** cùng một schema vừa kiểm output của model vừa kiểm file lưu. Strict từng bắt được lỗi thật: `questionUpdates` đặt sai chỗ (commit 5fb8a8a). Nới lỏng sẽ lặng lẽ giữ hoặc bỏ trường đặt sai chỗ. Khi cần bỏ một trường thì viết migration lúc đó.
+- **`ConfirmDialog` unmount trong handler:** React chỉ cảnh báo khi unmount lúc đang render hoặc commit, không phải trong event handler. Gọi `done` hai lần thì lần sau không làm gì (root đã unmount, promise đã resolve).
+- **Test `install-app` (chờ 20 ms):** không chập chờn. Hẹn giờ 10 ms của `/api/shutdown` đặt trước hẹn giờ 20 ms của test, nên luôn chạy trước. Các test minh họa cũng không phụ thuộc thứ tự thời gian.
