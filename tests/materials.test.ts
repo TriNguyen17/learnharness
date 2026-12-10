@@ -1,0 +1,89 @@
+import JSZip from "jszip";
+import { expect, test } from "vitest";
+import { extractText, MaterialError, selectExcerpts } from "../server/materials";
+import type { MaterialMeta } from "../shared/schemas";
+
+const enc = (s: string) => new TextEncoder().encode(s);
+
+/** PDF một trang, font Helvetica; lines rỗng → trang không có chữ. */
+function makePdf(lines: string[]): Uint8Array {
+  const content = lines.length
+    ? `BT /F1 12 Tf 72 720 Td ${lines.map((l, i) => `${i ? "0 -16 Td " : ""}(${l}) Tj`).join(" ")} ET`
+    : "";
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return enc(out);
+}
+
+async function makeDocx(paragraphs: string[]): Promise<Uint8Array> {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
+  zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.map((p) => `<w:p><w:r><w:t>${p}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`);
+  return zip.generateAsync({ type: "uint8array" });
+}
+
+const meta = (id: string, chars: number): MaterialMeta => ({ id, name: `${id}.md`, kind: "text", chars, truncated: false, addedAt: "2026-12-10T00:00:00.000Z" });
+
+test("extractText reads .md as utf-8 and keeps Vietnamese text", async () => {
+  const r = await extractText("Bài 1.md", enc("# Đạo hàm\nĐộ dốc của tiếp tuyến."));
+  expect(r).toEqual({ kind: "text", text: "# Đạo hàm\nĐộ dốc của tiếp tuyến.", truncated: false });
+});
+
+test("extractText reads a minimal pdf and a minimal docx built in the test", async () => {
+  const pdf = await extractText("chuong1.PDF", makePdf(["Derivative is slope", "Second line"]));
+  expect(pdf.kind).toBe("pdf");
+  expect(pdf.text).toContain("Derivative is slope");
+  expect(pdf.text).toContain("Second line");
+  const docx = await extractText("de-cuong.docx", await makeDocx(["Chương 1: Giới hạn", "Chương 2: Đạo hàm"]));
+  expect(docx.kind).toBe("docx");
+  expect(docx.text).toContain("Chương 1: Giới hạn");
+  expect(docx.text).toContain("Chương 2: Đạo hàm");
+});
+
+test("extractText rejects an unknown extension and an empty pdf with MaterialError messages in Vietnamese", async () => {
+  await expect(extractText("anh.png", enc("x"))).rejects.toThrow(MaterialError);
+  await expect(extractText("anh.png", enc("x"))).rejects.toThrow("Chưa hỗ trợ loại file .png");
+  await expect(extractText("scan.pdf", makePdf([]))).rejects.toThrow("Không lấy được chữ từ scan.pdf");
+  await expect(extractText("hong.pdf", enc("không phải pdf"))).rejects.toThrow(MaterialError);
+});
+
+test("extractText truncates at 400000 chars and sets truncated", async () => {
+  const r = await extractText("dai.txt", enc("a".repeat(400_010)));
+  expect(r.text.length).toBe(400_000);
+  expect(r.truncated).toBe(true);
+});
+
+test("selectExcerpts returns everything when under budget, '' for no materials", () => {
+  expect(selectExcerpts([], "đạo hàm", 1000)).toBe("");
+  const out = selectExcerpts([{ meta: meta("a", 12), text: "Nội dung ngắn" }], "x", 1000);
+  expect(out).toContain("### a.md");
+  expect(out).toContain("Nội dung ngắn");
+});
+
+test("selectExcerpts picks the chunk that mentions the query terms, stays within budget and keeps document order", () => {
+  const filler = (tag: string) => Array.from({ length: 12 }, () => `Đoạn ${tag} nói về lịch sử và các chuyện khác không liên quan.`).join(" ");
+  const paras = [filler("một"), filler("hai"), "Tích phân là diện tích dưới đường cong. " + filler("ba"), filler("bốn"), "Đạo hàm là độ dốc của tiếp tuyến; đạo hàm của x² là 2x. " + filler("năm"), filler("sáu")];
+  const text = paras.join("\n\n");
+  const out = selectExcerpts([{ meta: meta("sach", text.length), text }], "đạo hàm tích phân", 2000);
+  expect(out.length).toBeLessThanOrEqual(2000);
+  expect(out).toContain("Đạo hàm là độ dốc");
+  expect(out).toContain("Tích phân là diện tích");
+  expect(out.indexOf("Tích phân")).toBeLessThan(out.indexOf("Đạo hàm là độ dốc"));
+  expect(out).not.toContain("Đoạn sáu");
+  expect(out).toContain("[…]");
+});
