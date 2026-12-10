@@ -39,3 +39,17 @@ test("requests from other websites are refused: foreign Origin on POST → 403, 
   expect((await a.request("http://evil.example:4321/api/health")).status).toBe(403);
   expect((await a.request("http://127.0.0.1:4321/api/health")).status).toBe(200);
 });
+
+test("CSRF: another local web server (other port) and cross-site fetches cannot write; the app's own origin can", async () => {
+  const a = await app("127.0.0.1");
+  const body = JSON.stringify({ goal: "x", context: "", goalType: "deep" });
+  const post = (headers: Record<string, string>) =>
+    a.request("http://127.0.0.1:4321/api/sessions", { method: "POST", body, headers: { "content-type": "application/json", ...headers } });
+  expect((await post({ origin: "http://localhost:3000" })).status).toBe(403);
+  expect((await post({ origin: "http://127.0.0.1:8080" })).status).toBe(403);
+  expect((await post({ "sec-fetch-site": "same-site" })).status).toBe(403);
+  expect((await post({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+  expect((await post({ origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" })).status).not.toBe(403);
+  expect((await post({ "sec-fetch-site": "none" })).status).not.toBe(403);
+  expect((await a.request("http://127.0.0.1:4321/api/health", { headers: { origin: "http://localhost:3000" } })).status).toBe(200);
+});

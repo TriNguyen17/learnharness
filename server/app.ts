@@ -13,7 +13,7 @@ import { StructuredOutputError } from "./engines/structured";
 import { EngineError } from "./engines/types";
 import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orchestrator } from "./orchestrator";
 import type { Status } from "./status";
-import { loadProfile, saveProfile } from "./store/profile";
+import { loadProfile, updateProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
@@ -40,6 +40,8 @@ export type AppDeps = {
   sync?: ObsidianSync | null;
   /** Dùng chung CardStore với phần đồng bộ (bỏ liên kết thẻ khi xóa mệnh đề). */
   cards?: CardStore;
+  /** Cho phép origin của Vite (cổng 5173) gửi lệnh ghi; mặc định chỉ khi không chạy production. */
+  devOrigins?: boolean;
   /** API key của engine qua pi-ai; thiếu thì dùng kho trong dir. */
   keys?: KeyStore;
 };
@@ -101,12 +103,20 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ error: `Lỗi máy chủ: ${e.message}` }, 500);
   });
 
-  // Chặn trang web khác gọi vào app trên máy (CSRF) và chặn DNS rebinding: chỉ nhận Host và Origin là máy này.
+  // Chặn DNS rebinding: chỉ nhận Host là máy này.
+  // Chặn CSRF: lệnh ghi phải đến từ đúng origin của app (kể cả cổng: một web server khác chạy ở localhost:3000
+  // cũng là "trang khác"), hoặc từ Vite khi phát triển. Trình duyệt có gửi Sec-Fetch-Site thì phải là same-origin/none.
+  const devOrigins = new Set((d.devOrigins ?? process.env.NODE_ENV !== "production") ? ["http://localhost:5173", "http://127.0.0.1:5173"] : []);
   app.use("*", async (c, next) => {
     if (!LOCAL_HOSTS.has(hostOf(c.req.url))) return c.json({ error: "Chỉ mở được LearnHarness từ chính máy này." }, 403);
-    const origin = c.req.header("origin");
-    if (c.req.method !== "GET" && c.req.method !== "HEAD" && origin && !LOCAL_HOSTS.has(hostOf(origin))) {
-      return c.json({ error: "Từ chối request đến từ trang web khác." }, 403);
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      const origin = c.req.header("origin");
+      const site = c.req.header("sec-fetch-site");
+      const sameOrigin = origin === undefined || origin === new URL(c.req.url).origin || devOrigins.has(origin);
+      const fromDev = origin !== undefined && devOrigins.has(origin);
+      if (!sameOrigin || (site && site !== "same-origin" && site !== "none" && !fromDev)) {
+        return c.json({ error: "Từ chối request đến từ trang web khác." }, 403);
+      }
     }
     await next();
   });
@@ -160,9 +170,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/profile", async (c) => c.json({ profile: await loadProfile(d.dir), calibration: computeCalibration(await store.all()) }));
   app.put("/api/profile", async (c) => {
     const edit = await body(c, ProfileEdit);
-    const old = await loadProfile(d.dir);
-    const p = LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() });
-    await saveProfile(d.dir, p);
+    const p = await updateProfile(d.dir, (old) => LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() }));
     await d.orch.exportProfile(p);
     return c.json(p);
   });
@@ -177,12 +185,14 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ...proposal, behavior: b });
   });
   app.post("/api/profile/adapt/accept", async (c) => {
-    const profile = await loadProfile(d.dir);
-    if (!profile) throw new InputError("Chưa có hồ sơ.");
     const raw = (await c.req.json()) as Record<string, unknown>;
     delete raw.behavior;
-    const next = applyAdaptation(profile, AdaptProposal.parse(raw), (await behavior()).finished);
-    await saveProfile(d.dir, next);
+    const proposal = AdaptProposal.parse(raw);
+    const finished = (await behavior()).finished;
+    const next = await updateProfile(d.dir, (profile) => {
+      if (!profile) throw new InputError("Chưa có hồ sơ.");
+      return applyAdaptation(profile, proposal, finished);
+    });
     await d.orch.exportProfile(next);
     return c.json(next);
   });
