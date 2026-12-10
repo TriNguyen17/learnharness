@@ -240,11 +240,18 @@ export class ObsidianSync implements Exporter {
     return r;
   }
 
-  async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
-    const vault = await this.d.vaultPath();
-    if (!vault) return;
-    await mkdir(join(vault, DIR), { recursive: true });
-    await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
+  exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
+    return this.run(async () => {
+      const vault = await this.d.vaultPath();
+      if (!vault) return;
+      await mkdir(join(vault, DIR), { recursive: true });
+      await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
+    });
+  }
+
+  /** Chờ mọi thao tác đang xếp hàng với vault xong (lúc tắt server). */
+  flush(): Promise<void> {
+    return this.run(async () => {});
   }
 
   async sessionNotes(): Promise<Record<string, string>> {
@@ -386,6 +393,8 @@ export class ObsidianSync implements Exporter {
         graph = r.graph;
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
+        // Phần sửa không áp được (câu trống, link tạo vòng…) thì ghi lại note về đúng đồ thị, để note và đồ thị không lệch nhau.
+        if (r.errors.length && parsed.id) out.add(parsed.id);
       }
       // Note có từ trước khi bật đồng bộ: chỉ lấy phần ghi chú, không coi phần còn lại là sửa đổi.
       for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note || null } : c)) };
@@ -393,6 +402,11 @@ export class ObsidianSync implements Exporter {
     });
 
     const g = await this.d.graph.load();
+    // Note có từ trước khi bật đồng bộ: ghi nhận các cạnh hiện có, để lần sau người học xóa link thì xóa được cạnh.
+    for (const p of firstSeen) {
+      const e = p.id ? st.claims[p.id] : undefined;
+      if (e) st.claims[p.id!] = { ...e, pre: g.edges.filter((x) => x.to === p.id).map((x) => x.from), post: g.edges.filter((x) => x.from === p.id).map((x) => x.to) };
+    }
     const exists = new Set(g.claims.map((c) => c.id));
     const known = Object.keys(st.claims).filter((id) => exists.has(id));
     if (known.length >= 3 && !known.some((id) => seen.has(id))) {

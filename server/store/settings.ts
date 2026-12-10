@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { FIRST_METHOD_IDS, METHOD_IDS, Settings } from "../../shared/schemas";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, withFileLock, writeJsonAtomic } from "./files";
 
 export const DEFAULT_SETTINGS: Settings = {
   roles: {
@@ -36,5 +36,6 @@ export async function loadSettings(dir: string): Promise<Settings> {
 }
 
 export async function saveSettings(dir: string, s: Settings): Promise<void> {
-  await writeJsonAtomic(join(dir, "settings.json"), Settings.parse({ ...s, knownMethods: [...METHOD_IDS] }));
+  const path = join(dir, "settings.json");
+  await withFileLock(path, () => writeJsonAtomic(path, Settings.parse({ ...s, knownMethods: [...METHOD_IDS] })));
 }

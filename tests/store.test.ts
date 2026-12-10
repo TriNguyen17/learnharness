@@ -1,11 +1,11 @@
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { dataDir, readJson, StoreError, writeJsonAtomic } from "../server/store/files";
+import { dataDir, readJson, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
 import { loadMaterialTexts, saveMaterialText } from "../server/store/materials";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../server/store/settings";
 import type { LearnerProfile, MaterialMeta } from "../shared/schemas";
@@ -71,4 +71,37 @@ test("saveMaterialText + loadMaterialTexts round-trip in meta order; a missing f
   await saveMaterialText(dir, "s1", "m2", "hai");
   const got = await loadMaterialTexts(dir, "s1", [meta("m2"), meta("m1"), meta("gone")]);
   expect(got.map((g) => [g.meta.id, g.text])).toEqual([["m2", "hai"], ["m1", "một"], ["gone", ""]]);
+});
+
+test("writeTextAtomic removes its temp file when the final rename fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-atomic-"));
+  const target = join(dir, "note.md");
+  await mkdir(target);
+  await expect(writeTextAtomic(target, "x")).rejects.toThrow();
+  expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+});
+
+test("updateProfile serializes read-modify-write: two concurrent edits both survive", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-prof-"));
+  const base: LearnerProfile = { version: 1, updatedAt: "t", interviewSessionId: null, summary: "", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null } as unknown as LearnerProfile;
+  await saveProfile(dir, base);
+  const slowAdd = (x: string) => updateProfile(dir, async (p) => {
+    await new Promise((r) => setTimeout(r, 20));
+    return { ...p!, teachingAdjustments: [...p!.teachingAdjustments, x] };
+  });
+  await Promise.all([slowAdd("a"), slowAdd("b")]);
+  expect((await loadProfile(dir))!.teachingAdjustments.sort()).toEqual(["a", "b"]);
+});
+
+test("SessionStore.all reuses unchanged sessions but sees changes and deletions made through another instance", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-cache-"));
+  const a = new SessionStore(dir), b = new SessionStore(dir);
+  await a.save(makeSession({ id: "s1", title: "Một" }));
+  await a.save(makeSession({ id: "s2", title: "Hai" }));
+  const first = await a.all();
+  expect((await a.all())[0]).toBe(first[0]);
+  await b.save(makeSession({ id: "s1", title: "Một (sửa thêm dài hơn)" }));
+  expect((await a.all()).find((s) => s.id === "s1")!.title).toBe("Một (sửa thêm dài hơn)");
+  await rm(join(dir, "sessions", "s2.json"));
+  expect((await a.all()).map((s) => s.id)).toEqual(["s1"]);
 });

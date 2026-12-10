@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
@@ -23,8 +23,14 @@ export async function writeJsonAtomic(path: string, value: unknown, mode?: numbe
 export async function writeTextAtomic(path: string, text: string, mode?: number): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, text, mode === undefined ? "utf8" : { encoding: "utf8", mode });
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, text, mode === undefined ? "utf8" : { encoding: "utf8", mode });
+    await rename(tmp, path);
+  } catch (e) {
+    // Ví dụ Obsidian/antivirus đang khóa file trên ổ Windows: không để lại file .tmp rác trong vault.
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
 }
 
 /** File thiếu → null; JSON hỏng hoặc sai schema → StoreError. */
@@ -41,4 +47,17 @@ export async function readJson<T>(path: string, schema: z.ZodType<T>): Promise<T
   } catch (e) {
     throw new StoreError(path, e);
   }
+}
+
+const fileLocks = new Map<string, Promise<unknown>>();
+/**
+ * Chạy fn khi không có thao tác nào khác đang giữ khóa của file này (trong tiến trình server).
+ * Dùng cho các file đọc-sửa-ghi từ nhiều nơi (settings.json, profile.json) để hai lần ghi không đè nhau.
+ */
+export function withFileLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  const run = (fileLocks.get(path) ?? Promise.resolve()).then(fn);
+  const tail = run.catch(() => {});
+  fileLocks.set(path, tail);
+  void tail.then(() => { if (fileLocks.get(path) === tail) fileLocks.delete(path); });
+  return run;
 }

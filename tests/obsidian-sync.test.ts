@@ -176,3 +176,21 @@ test("if none of the notes the app wrote can be found, nothing is marked for del
   expect(st.pendingDeletes).toEqual([]);
   expect(st.errors.join(" ")).toContain("bỏ qua việc phát hiện note bị xóa");
 });
+
+test("notes found without sync state (written by an older version) still let the learner remove a link later", async () => {
+  const t = await setup();
+  await rm(join(t.dir, "obsidian-sync.json"));
+  await t.sync.pull();
+  await edit(await t.pathOf(B.id), (x) => x.replace(/## Tiền đề\n- .*\n/, ""));
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.graph.load()).edges).toEqual([]);
+});
+
+test("an edit that cannot be applied is reported and the note is rewritten to match the graph", async () => {
+  const t = await setup();
+  await edit(await t.pathOf(C.id), (x) => x.replace(C.text, "   "));
+  const st = await t.sync.pull();
+  expect(st.errors.join(" ")).toContain("trống");
+  expect(await readFile(await t.pathOf(C.id), "utf8")).toContain(C.text);
+  expect((await t.graph.load()).claims.find((c) => c.id === C.id)!.text).toBe(C.text);
+});

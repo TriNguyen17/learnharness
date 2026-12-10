@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Session } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
@@ -38,6 +38,7 @@ export function summarize(s: Session): SessionSummary {
 /** Lưu mỗi session ở <dir>/sessions/<id>.json; dir là thư mục dữ liệu gốc. */
 export class SessionStore {
   private readonly root: string;
+  private readonly cache = new Map<string, { mtimeMs: number; size: number; session: Session }>();
   constructor(dir: string) {
     this.root = join(dir, "sessions");
   }
@@ -56,6 +57,10 @@ export class SessionStore {
     await writeJsonAtomic(this.file(s.id), s);
   }
 
+  /**
+   * Mọi buổi học. Mỗi lượt AI đều cần (tính độ tự tin so với thực tế…), nên file nào không đổi (cùng mtime, cùng cỡ)
+   * thì dùng lại bản đã đọc thay vì parse lại JSON. File hỏng thì bỏ qua, không làm hỏng cả danh sách.
+   */
   async all(): Promise<Session[]> {
     let names: string[];
     try {
@@ -63,17 +68,23 @@ export class SessionStore {
     } catch {
       return [];
     }
-    const out: Session[] = [];
-    for (const n of names) {
-      if (!n.endsWith(".json")) continue;
+    const files = names.filter((n) => n.endsWith(".json"));
+    const loaded = await Promise.all(files.map(async (n) => {
       try {
-        const s = await this.load(n.slice(0, -5));
-        if (s) out.push(s);
+        const st = await stat(join(this.root, n));
+        const hit = this.cache.get(n);
+        if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.session;
+        const session = await this.load(n.slice(0, -5));
+        if (session) this.cache.set(n, { mtimeMs: st.mtimeMs, size: st.size, session });
+        return session;
       } catch (e) {
         console.error(`Bỏ qua file buổi học không đọc được: ${n}`, (e as Error).message);
+        return null;
       }
-    }
-    return out;
+    }));
+    const present = new Set(files);
+    for (const k of this.cache.keys()) if (!present.has(k)) this.cache.delete(k);
+    return loaded.filter((x): x is Session => !!x);
   }
 
   async list(): Promise<SessionSummary[]> {
