@@ -85,16 +85,18 @@ export function relatedClaims(g: GraphData, query: string, subjectId: string | n
 export type Mastery = "solid" | "shaky" | "untested";
 /** Mức hiểu ước từ câu kiểm tra: ≥ 70% đúng là vững. */
 export const RECENT_KEEP = 10;
+/** Tỉ lệ đúng tối thiểu để coi là vững. */
+export const SOLID_RATIO = 0.7;
 /** Có từ 3 lần kiểm tra gần đây thì xét 5 lần gần nhất: sai từ lâu không kéo mãi, đúng từ lâu không che lần quên mới. */
 const RECENT_MIN = 3, RECENT_WINDOW = 5;
 export function mastery(c: Pick<Claim, "evidence">): Mastery {
   const recent = c.evidence.recent ?? [];
   if (recent.length >= RECENT_MIN) {
     const w = recent.slice(-RECENT_WINDOW);
-    return w.filter(Boolean).length / w.length >= 0.7 ? "solid" : "shaky";
+    return w.filter(Boolean).length / w.length >= SOLID_RATIO ? "solid" : "shaky";
   }
   if (!c.evidence.total) return "untested";
-  return c.evidence.correct / c.evidence.total >= 0.7 ? "solid" : "shaky";
+  return c.evidence.correct / c.evidence.total >= SOLID_RATIO ? "solid" : "shaky";
 }
 export const MASTERY_LABEL: Record<Mastery, string> = { solid: "vững", shaky: "chưa chắc", untested: "chưa kiểm" };
 

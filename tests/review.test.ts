@@ -9,7 +9,8 @@ import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
 import { reviewAccuracy, reviewSchedule } from "../shared/review";
 import type { Session, SessionEvent } from "../shared/schemas";
-import { answer, choiceQ, makeSession } from "./helpers";
+import { formatSourceSession } from "../server/agents/context";
+import { answer, choiceQ, makeSession, openQ } from "./helpers";
 
 const at = "2026-12-01T10:00:00.000Z";
 const graded = (id: string, correct: boolean, prompt = `Câu ${id}?`, extra: Parameters<typeof answer>[0] = {}): SessionEvent[] => [
@@ -31,7 +32,7 @@ test("reviewSchedule: a done session is due 1 day after it finished; not-done an
     makeSession({ id: "s2", phase: "teach", updatedAt: at }),
     done("p1", at, { kind: "profile" }),
   ], at);
-  expect(items).toEqual([{ sessionId: "s1", title: "Buổi s1", step: 0, lastAt: at, dueAt: day(at, 1), overdue: false, activeReviewId: null }]);
+  expect(items).toEqual([{ sessionId: "s1", title: "Buổi s1", step: 0, reviewsDone: 0, lastAt: at, dueAt: day(at, 1), overdue: false, activeReviewId: null }]);
 });
 
 test("reviewSchedule: good review (≥70%) advances to 3 then 7 days; a bad review steps back two levels; reviews without graded answers keep the step", () => {
@@ -113,4 +114,25 @@ test("a failed review after three good ones steps back two levels instead of sta
   const bad = review("r4", "s1", day(at, 27), 0, 3);
   expect(reviewSchedule([done("s1", at), r1, r2, r3], at)[0]).toMatchObject({ step: 3 });
   expect(reviewSchedule([done("s1", at), r1, r2, r3, bad], at)[0]).toMatchObject({ step: 1, dueAt: day(at, 30) });
+});
+
+test("passing reviews past the last interval do not pile up: one failed review after many good ones still steps back two levels", () => {
+  const good = [1, 4, 11, 27, 62, 97].map((d, i) => review(`g${i}`, "s1", day(at, d), 3, 0));
+  expect(reviewSchedule([done("s1", at), ...good], at)[0]).toMatchObject({ step: 4, reviewsDone: 6, dueAt: day(at, 132) });
+  const bad = review("b", "s1", day(at, 132), 0, 3);
+  expect(reviewSchedule([done("s1", at), ...good, bad], at)[0]).toMatchObject({ step: 2, reviewsDone: 7, dueAt: day(at, 139) });
+});
+
+test("the source session shows what the learner wrote for an open check they got wrong, not '(không chọn)'", () => {
+  const src = done("s1", at, {
+    events: [
+      { id: "q", at, type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "o1", prompt: "Vì sao cần lấy giới hạn?" }) },
+      { id: "a", at, type: "answer", answer: answer({ questionId: "o1", text: "Vì   tỉ số\nluôn bằng 0", confidence: 80 }), correct: false },
+      ...graded("c1", false, "Hệ số góc là gì?"),
+    ],
+  });
+  const out = formatSourceSession(src);
+  expect(out).toContain("- Vì sao cần lấy giới hạn? — đã viết: \"Vì tỉ số luôn bằng 0\", tự tin 80%");
+  expect(out).toMatch(/- Hệ số góc là gì\? — đã chọn: .+; đáp án đúng: /);
+  expect(out).not.toContain("(không chọn)");
 });

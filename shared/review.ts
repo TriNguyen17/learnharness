@@ -8,7 +8,10 @@ export const REVIEW_PASS = 70;
 export type ReviewItem = {
   sessionId: string;
   title: string;
+  /** Mốc khoảng cách hiện tại, chỉ số trong REVIEW_INTERVALS_DAYS (không vượt mốc cuối). */
   step: number;
+  /** Số buổi ôn đã xong của chuỗi này. */
+  reviewsDone: number;
   lastAt: string;
   dueAt: string;
   overdue: boolean;
@@ -40,17 +43,19 @@ export function reviewSchedule(sessions: Session[], now: string): ReviewItem[] {
     .map((root) => {
       const chain = sessions.filter((s) => s.reviewOf === root.id);
       const reviews = chain.filter((s) => s.phase === "done").sort((a, b) => doneAt(a).localeCompare(doneAt(b)));
+      const last = REVIEW_INTERVALS_DAYS.length - 1;
       let step = 0;
       let lastAt = doneAt(root);
       for (const r of reviews) {
         const acc = reviewAccuracy(r);
         // Ôn chưa đạt thì lùi 2 nấc chứ không về 1 ngày: một lần quên không xóa hết công đã ôn trước đó.
-        if (acc !== null) step = acc >= REVIEW_PASS ? step + 1 : Math.max(0, step - 2);
+        // Nấc dừng ở mốc cuối: ôn đạt thêm không cộng dồn, nên một lần ôn trượt luôn rút ngắn khoảng cách.
+        if (acc !== null) step = acc >= REVIEW_PASS ? Math.min(last, step + 1) : Math.max(0, step - 2);
         lastAt = doneAt(r);
       }
-      const dueAt = addDays(lastAt, REVIEW_INTERVALS_DAYS[Math.min(step, REVIEW_INTERVALS_DAYS.length - 1)]);
+      const dueAt = addDays(lastAt, REVIEW_INTERVALS_DAYS[step]);
       const active = chain.filter((s) => s.phase !== "done").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-      return { sessionId: root.id, title: root.title, step, lastAt, dueAt, overdue: dueAt < now, activeReviewId: active?.id ?? null };
+      return { sessionId: root.id, title: root.title, step, reviewsDone: reviews.length, lastAt, dueAt, overdue: dueAt < now, activeReviewId: active?.id ?? null };
     })
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
 }
