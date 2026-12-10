@@ -18,6 +18,7 @@ import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import { GraphStore } from "./store/graph";
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
+import { FocusInput, FocusStore } from "./store/focus";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
 import { MAX_IMPORT, listVaultNotes } from "./importer";
@@ -72,6 +73,7 @@ export function createApp(d: AppDeps): Hono {
   const voice = new VoiceRelay();
   const graphStore = new GraphStore(d.dir);
   const cards = new CardStore(d.dir);
+  const focus = new FocusStore(d.dir);
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
@@ -263,6 +265,8 @@ export function createApp(d: AppDeps): Hono {
     const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional() }));
     return c.json(await d.orch.importNotes(i));
   });
+  app.get("/api/focus", async (c) => c.json(await focus.all()));
+  app.post("/api/focus", async (c) => c.json(await focus.add(await body(c, FocusInput)), 201));
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
   app.post("/api/sessions/:id/graph", async (c) => c.json(await d.orch.extract(c.req.param("id")), 202));
   app.get("/api/subjects", async (c) => c.json({ subjects: (await subjects.load()).subjects }));

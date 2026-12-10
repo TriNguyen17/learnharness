@@ -37,6 +37,9 @@ export const Settings = z.strictObject({
     curriculum: ModelRef.default({ engine: "claude", model: "opus", effort: "high" }),
     illustrator: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
   }),
+  /** Phiên tập trung kiểu Pomodoro trong buổi học (Cirillo), giờ nghỉ cho chế độ lan tỏa (Oakley). */
+  focus: z.strictObject({ enabled: z.boolean(), workMinutes: z.number().int().min(5).max(120), breakMinutes: z.number().int().min(1).max(60) })
+    .default({ enabled: true, workMinutes: 25, breakMinutes: 5 }),
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
   enabledMethods: z.array(MethodId),
@@ -265,6 +268,8 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("coach"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
   ev({ type: z.literal("practice_end"), summary: z.string(), project: z.string() }),
   // Minh họa cho một bài giảng hoặc bài luyện: SVG đã lọc, hoặc HTML chạy trong iframe sandbox.
+  // Ý người học tự viết lại sau giờ nghỉ (chế độ lan tỏa).
+  ev({ type: z.literal("reflection"), text: z.string() }),
   ev({ type: z.literal("illustration"), forEventId: z.string(), kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() }),
 ]);
 export type SessionEvent = z.infer<typeof SessionEvent>;
@@ -346,6 +351,7 @@ export const LearnerInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("practice_solution") }),
   z.strictObject({ type: z.literal("practice_next") }),
   z.strictObject({ type: z.literal("practice_end") }),
+  z.strictObject({ type: z.literal("reflection"), text: z.string().max(4000) }),
 ]);
 export type LearnerInput = z.infer<typeof LearnerInput>;
 

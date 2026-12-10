@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
     illustrator: { engine: "claude", model: "sonnet", effort: "medium" },
   },
   reviewLectures: true,
+  focus: { enabled: true, workMinutes: 25, breakMinutes: 5 },
   enabledMethods: [...METHOD_IDS],
   knownMethods: [...METHOD_IDS],
   vaultPath: null,

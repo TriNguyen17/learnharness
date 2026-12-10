@@ -9,6 +9,7 @@ import { SubjectDialog, SubjectDot } from "../components/SubjectDialog";
 import { libraryChanged, useLibrary } from "../library";
 import { PlanPanel } from "../components/session/PlanPanel";
 import { PracticeDock, PracticePanel } from "../components/session/Practice";
+import { BreakOverlay, FocusRitual, FocusTimer, RecallPrompt, useFocus, type FocusState } from "../components/Focus";
 import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
@@ -50,7 +51,7 @@ function SubjectSelect({ s }: { s: Session }) {
   );
 }
 
-function Header({ s, calibration, connected }: { s: Session; calibration: Calibration | null; connected: boolean }) {
+function Header({ s, calibration, connected, focus }: { s: Session; calibration: Calibration | null; connected: boolean; focus: FocusState }) {
   const last = s.usage.at(-1);
   const gap = calibration?.gap ?? 0;
   return (
@@ -71,6 +72,7 @@ function Header({ s, calibration, connected }: { s: Session; calibration: Calibr
           {gap > 15 && <p className="mt-0.5 flex items-center justify-end gap-1 text-star"><TriangleAlert className="size-3" />Cảm giác hiểu chưa chắc là hiểu</p>}
         </div>
       ) : null}
+      {s.kind !== "profile" && s.phase !== "done" && <FocusTimer f={focus} />}
       {last && <p className="tabular w-28 text-right text-[11px] leading-relaxed text-faint" title={`Lượt cuối: ${last.model ?? ""} ${last.effort ?? ""}, ${Math.round(last.durationMs / 1000)}s`}>{(last.input + last.output).toLocaleString("vi-VN")} token<br />lượt cuối</p>}
     </header>
   );
@@ -136,6 +138,9 @@ function DonePanel({ s }: { s: Session }) {
 
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
   const { session: s, connected } = useSession(id);
+  const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
+  useEffect(() => { api.settings().then((x) => setFocusCfg(x.focus)).catch(() => {}); }, []);
+  const focus = useFocus(id, focusCfg, !!s && s.kind !== "profile" && s.phase !== "done" && !eventId);
   const [methods, setMethods] = useState(new Map<string, MethodCard>());
   const [calibration, setCalibration] = useState<Calibration | null>(null);
   const [busy, setBusy] = useState(false);
@@ -204,17 +209,20 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   return (
     <div className="flex">
       <div className="flex h-screen min-w-0 flex-1 flex-col">
-        <Header s={s} calibration={calibration} connected={connected} />
+        <Header s={s} calibration={calibration} connected={connected} focus={focus} />
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-10 py-8">
             <Transcript s={s} methods={methods} highlight={eventId} />
             {error && <ErrorNote message={error} />}
+            <RecallPrompt f={focus} onSave={(text) => send({ type: "reflection", text })} />
             {dock && <div className={running ? "" : "animate-rise"}>{dock}</div>}
             <div ref={bottom} className="h-4" />
           </div>
         </div>
       </div>
       {s.kind === "practice" ? <PracticePanel s={s} /> : <PlanPanel s={s} />}
+      <FocusRitual f={focus} />
+      <BreakOverlay f={focus} />
     </div>
   );
 }

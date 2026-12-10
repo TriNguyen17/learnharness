@@ -110,6 +110,16 @@ export function Settings() {
               <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
                 <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
               </Row>
+              <Row title="Phiên tập trung" hint="Mời bạn đặt ý định đầu buổi, chạy đồng hồ Pomodoro và nhắc nghỉ để não nối ý (chế độ lan tỏa).">
+                <div className="flex items-center gap-3 text-[13px]">
+                  <Switch checked={s.focus.enabled} onChange={() => update({ ...s, focus: { ...s.focus, enabled: !s.focus.enabled } })} label="Bật phiên tập trung" />
+                  <span className="text-muted">Học</span>
+                  <Input type="number" min={5} max={120} aria-label="Số phút học" className="h-8 w-16" value={s.focus.workMinutes} onChange={(e) => update({ ...s, focus: { ...s.focus, workMinutes: Math.max(5, Math.min(120, Number(e.target.value) || 25)) } })} />
+                  <span className="text-muted">phút, nghỉ</span>
+                  <Input type="number" min={1} max={60} aria-label="Số phút nghỉ" className="h-8 w-16" value={s.focus.breakMinutes} onChange={(e) => update({ ...s, focus: { ...s.focus, breakMinutes: Math.max(1, Math.min(60, Number(e.target.value) || 5)) } })} />
+                  <span className="text-muted">phút</span>
+                </div>
+              </Row>
               <Row title="Tắt ứng dụng" hint="Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh. Nút này tắt hẳn, kể cả phần chạy nền; nút nguồn ở góc dưới thanh bên cũng làm việc này.">
                 <Button variant="danger" onClick={requestShutdown}><Power />Tắt hẳn LearnHarness</Button>
               </Row>

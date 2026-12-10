@@ -107,6 +107,8 @@ export const api = {
     }
     return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", { paths: i.paths ?? [], subjectId: i.subjectId });
   },
+  logFocus: (i: { sessionId: string | null; minutes: number; intention: string }) => call<unknown>("POST", "/focus", i),
+  focus: () => call<{ at: string; minutes: number; sessionId: string | null; intention: string }[]>("GET", "/focus"),
   graph: () => call<GraphData>("GET", "/graph"),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),

@@ -131,6 +131,8 @@ export function Transcript({ s, methods, highlight }: { s: Session; methods: Met
     switch (e.type) {
       case "illustration":
         return null;
+      case "reflection":
+        return <div key={e.id} className="ml-auto max-w-[80%] rounded-xl rounded-br-md border border-good/30 px-4 py-2.5 text-[14px]"><span className="mb-0.5 block text-[11px] text-good">Bạn tự nhắc lại sau giờ nghỉ</span>{e.text}</div>;
       case "goal":
         return null;
       case "material_added":

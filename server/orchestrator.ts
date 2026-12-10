@@ -438,6 +438,13 @@ export class Orchestrator {
         });
         return this.start(next, "coach", "coach");
       }
+      case "reflection": {
+        const text = input.text.trim();
+        if (!text) throw new InputError("Hãy viết một ý trước khi lưu.");
+        const next = this.push(s, [{ type: "reflection", text }]);
+        await this.save(next);
+        return next;
+      }
       case "practice_next":
         if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
         return this.start(s, "coach", "exercise");

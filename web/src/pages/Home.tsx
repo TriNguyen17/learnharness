@@ -277,8 +277,13 @@ function SkyPanel({ sessions, subjects }: { sessions: SessionSummary[]; subjects
 const WEEKS = 34;
 
 function Activity({ sessions }: { sessions: SessionSummary[] }) {
+  const [focusLog, setFocusLog] = useState<{ at: string; minutes: number }[]>([]);
+  useEffect(() => { api.focus().then(setFocusLog).catch(() => {}); }, []);
   const count = new Map<string, number>();
   for (const s of sessions) for (const a of s.activity) { const k = dayKey(new Date(a)); count.set(k, (count.get(k) ?? 0) + 1); }
+  // Mỗi 5 phút tập trung tính như một lần trả lời.
+  for (const f of focusLog) { const k = dayKey(new Date(f.at)); count.set(k, (count.get(k) ?? 0) + Math.ceil(f.minutes / 5)); }
+  const week = focusLog.filter((f) => Date.now() - Date.parse(f.at) < 7 * DAY).reduce((n, f) => n + f.minutes, 0);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const offset = (today.getDay() + 6) % 7; // thứ Hai là hàng đầu
@@ -289,7 +294,7 @@ function Activity({ sessions }: { sessions: SessionSummary[] }) {
   const active = [...count.keys()].length;
   return (
     <Card>
-      <CardHeader icon={<ActivityIcon />} meta={<><span className="tabular text-text">{active}</span> ngày có học</>}><CardTitle>Nhịp học 8 tháng qua</CardTitle></CardHeader>
+      <CardHeader icon={<ActivityIcon />} meta={<><span className="tabular text-text">{active}</span> ngày có học{week > 0 && <>, <span className="tabular text-text">{week}</span> phút tập trung 7 ngày qua</>}</>}><CardTitle>Nhịp học 8 tháng qua</CardTitle></CardHeader>
       <CardContent>
         <div className="flex gap-2">
           <div className="grid grid-rows-[repeat(7,12px)] gap-[3px] text-[10px] leading-[12px] text-faint">
