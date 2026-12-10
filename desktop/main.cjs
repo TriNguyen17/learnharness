@@ -34,7 +34,9 @@ async function healthy() {
 /** Bật server trong WSL nếu chưa chạy, chờ tối đa 45 giây. */
 async function ensureServer() {
   if (await healthy()) return true;
-  spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  // Không dùng detached: tiến trình detached có console riêng nên Windows Terminal mở một tab cho nó.
+  // Không detached thì wsl.exe chạy ẩn hoàn toàn, và Windows tự dừng nó nếu app bị đóng đột ngột.
+  spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, stdio: "ignore" });
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 500));
     if (await healthy()) return true;
