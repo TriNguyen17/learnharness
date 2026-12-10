@@ -9,6 +9,8 @@ export const DEFAULT_SETTINGS: Settings = {
     prober: { engine: "claude", model: "sonnet", effort: "medium" },
     planner: { engine: "claude", model: "opus", effort: "high" },
     teacher: { engine: "claude", model: "opus", effort: "high" },
+    reader: { engine: "claude", model: "sonnet", effort: "medium" },
+    extractor: { engine: "claude", model: "sonnet", effort: "medium" },
   },
   enabledMethods: [...METHOD_IDS],
   vaultPath: null,

@@ -14,6 +14,7 @@ import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
+import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore } from "./store/subjects";
@@ -56,9 +57,10 @@ export type OrchestratorDeps = {
   newId?: () => string;
 };
 
-export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean };
+export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean; usage?: UsageEntry | null };
 
-const ROLES: Record<RoleName, Role<any>> = { profiler, prober, planner, teacher };
+/** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
+const ROLES: Partial<Record<RoleName, Role<any>>> = { profiler, prober, planner, teacher };
 const IDLE = { status: "idle", role: null, expect: null, error: null, startedAt: null } as const;
 export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server khởi động lại). Bấm Thử lại.";
 
@@ -134,6 +136,11 @@ export class Orchestrator {
     const next = await this.attach(s, m);
     await this.save(next);
     return next;
+  }
+
+  /** Lấy chữ từ một file; ảnh và PDF scan nhờ vai reader (Claude) chép lại. */
+  readMaterial(name: string, bytes: Uint8Array): Promise<MaterialInput> {
+    return readMaterial(name, bytes, { loadSettings: this.d.loadSettings, engineFor: this.d.engineFor });
   }
 
   /** Bỏ một tài liệu khỏi buổi (không được khi AI đang chạy lượt). */
@@ -312,6 +319,7 @@ export class Orchestrator {
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
       const calibration = computeCalibration(all);
       const role = ROLES[roleName];
+      if (!role) throw new Error(`Vai ${roleName} không chạy trong buổi học.`);
       const ctx: RoleContext = {
         session: s, profile, calibration, settings, expect, now: this.now(), newId: this.newId,
         materials: await loadMaterialTexts(this.d.dir, s.id, s.materials),
@@ -375,7 +383,7 @@ export class Orchestrator {
   private async attach(s: Session, m: MaterialInput): Promise<Session> {
     const meta: MaterialMeta = { id: this.newId(), name: m.name, kind: m.kind, chars: m.text.length, truncated: m.truncated, addedAt: this.now() };
     await saveMaterialText(this.d.dir, s.id, meta.id, m.text);
-    return this.push(s, [{ type: "material_added", material: meta }], { materials: [...s.materials, meta] });
+    return this.push(s, [{ type: "material_added", material: meta }], { materials: [...s.materials, meta], usage: m.usage ? [...s.usage, m.usage] : s.usage });
   }
 
   private push(s: Session, events: NewEvent[], patch: Partial<Session> = {}): Session {

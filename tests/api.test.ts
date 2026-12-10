@@ -146,9 +146,9 @@ test("POST /api/sessions multipart with a .md file creates a session with one ma
   const s = (await r.json()) as Session;
   expect(s.materials.map((m) => m.name)).toEqual(["chuong1.md"]);
   await t.orch.idle(s.id);
-  const bad = await t.app.request("/api/sessions", { method: "POST", body: form(goal, [{ name: "anh.png", data: "x" }]) });
+  const bad = await t.app.request("/api/sessions", { method: "POST", body: form(goal, [{ name: "chuong-trinh.exe", data: "x" }]) });
   expect(bad.status).toBe(400);
-  expect((await bad.json()).error).toContain(".png");
+  expect((await bad.json()).error).toContain(".exe");
   expect(await t.sessions.list()).toHaveLength(1);
 });
 
@@ -215,4 +215,17 @@ test("DELETE /api/sessions/:id/materials/:mid removes the material; unknown mate
   expect(del.status).toBe(200);
   expect((await del.json()).materials).toHaveLength(11);
   expect((await t.json("DELETE", `/api/sessions/${s.id}/materials/nope`)).status).toBe(404);
+});
+
+test("an image dropped into a session is transcribed by the reader role and its usage is recorded", async () => {
+  const t = await setup((req) => (req.role === "reader" ? { text: "Đề: tính $\\int x\\,dx$" } : { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  const f = new FormData();
+  f.append("file", new File([new Uint8Array([137, 80, 78, 71])], "de.png", { type: "image/png" }));
+  const r = await t.app.request(`/api/sessions/${s.id}/materials`, { method: "POST", body: f });
+  expect(r.status).toBe(201);
+  const after = await r.json();
+  expect(after.materials.at(-1)).toMatchObject({ name: "de.png", kind: "image" });
+  expect(after.usage.some((u: { role: string }) => u.role === "reader")).toBe(true);
 });

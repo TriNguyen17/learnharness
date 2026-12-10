@@ -29,6 +29,8 @@ npm run install-app
 
 Lệnh cuối build giao diện, tải Electron cho Windows (khoảng 110 MB, chỉ lần đầu) và cài app vào `%LOCALAPPDATA%\LearnHarness\app\LearnHarness.exe`, kèm shortcut **LearnHarness** trên Desktop và Start Menu. Bấm shortcut: app tự bật server trong WSL rồi mở trong cửa sổ riêng. Đóng cửa sổ (hoặc bấm nút nguồn ở góc dưới thanh bên) là tắt hẳn, không chạy nền.
 
+Tài liệu: kéo thả file hoặc cả thư mục vào bất cứ đâu trong cửa sổ app. App đọc .txt .md .pdf .docx .pptx .epub .html .csv .json .ipynb và file code ngay trên máy. Ảnh (.png .jpg .webp .gif, tối đa 5 MB) và PDF dạng scan (20 trang đầu) được gửi tới Claude để chép lại thành chữ một lần, tốn hạn mức theo số ảnh/trang.
+
 Nút mic: app mở một cửa sổ Chrome nhỏ để nghe (Chrome nhận giọng nói bằng máy chủ của Google), chữ nhận được tự điền vào app. Lần đầu Chrome sẽ hỏi quyền dùng micro.
 
 Cập nhật app sau khi sửa code: đóng app rồi chạy lại `npm run install-app`.

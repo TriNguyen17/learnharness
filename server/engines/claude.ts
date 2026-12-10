@@ -25,6 +25,25 @@ const limitError = (resetsAt?: number) => new EngineError(
   false,
 );
 
+/** Một tin nhắn người dùng gồm ảnh/PDF rồi tới chữ: dạng prompt nhiều phần của Agent SDK. */
+async function* withAttachments(text: string, files: { mediaType: string; data: string }[]) {
+  yield {
+    type: "user" as const,
+    session_id: "",
+    parent_tool_use_id: null,
+    message: {
+      role: "user" as const,
+      content: [
+        ...files.map((f) => ({
+          type: f.mediaType === "application/pdf" ? ("document" as const) : ("image" as const),
+          source: { type: "base64" as const, media_type: f.mediaType, data: f.data },
+        })),
+        { type: "text" as const, text },
+      ],
+    },
+  };
+}
+
 export class ClaudeEngine implements Engine {
   readonly id = "claude" as const;
   private readonly query: typeof sdkQuery;
@@ -46,7 +65,8 @@ export class ClaudeEngine implements Engine {
     let sawAuth = false, sawLimit = false, resetsAt: number | undefined;
     try {
       const stream = this.query({
-        prompt: req.prompt,
+        // Kiểu SDKUserMessage của SDK chặt hơn cần thiết (media_type là union); dữ liệu đã đúng dạng API.
+        prompt: req.attachments?.length ? (withAttachments(req.prompt, req.attachments) as never) : req.prompt,
         options: {
           model,
           ...(req.effort ? { effort: req.effort } : {}),

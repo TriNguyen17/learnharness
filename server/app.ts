@@ -9,6 +9,8 @@ import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session }
 import type { SessionHub } from "./hub";
 import { ACCEPTED_EXTENSIONS, MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, extractText } from "./materials";
 import { METHODS } from "./methods/catalog";
+import { StructuredOutputError } from "./engines/structured";
+import { EngineError } from "./engines/types";
 import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orchestrator } from "./orchestrator";
 import type { Status } from "./status";
 import { loadProfile, saveProfile } from "./store/profile";
@@ -55,16 +57,6 @@ class TooLarge extends Error {}
 
 const zodMessage = (e: z.ZodError) => e.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
 
-async function readFiles(files: File[]): Promise<MaterialInput[]> {
-  if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
-  const out: MaterialInput[] = [];
-  for (const f of files) {
-    if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
-    const r = await extractText(f.name, new Uint8Array(await f.arrayBuffer()));
-    out.push({ name: f.name, kind: r.kind, text: r.text, truncated: r.truncated });
-  }
-  return out;
-}
 
 const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is File => x instanceof File);
 
@@ -80,6 +72,8 @@ export function createApp(d: AppDeps): Hono {
     if (e instanceof SubjectInputError) return c.json({ error: e.message }, 400);
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
+    // Lỗi khi nhờ Claude đọc ảnh (hạn mức, đăng nhập, trả sai định dạng): báo rõ, không phải lỗi server.
+    if (e instanceof EngineError || e instanceof StructuredOutputError) return c.json({ error: `Claude chưa đọc được file: ${e.message}` }, 502);
     if (e instanceof z.ZodError) return c.json({ error: zodMessage(e) }, 400);
     if (e instanceof SyntaxError) return c.json({ error: "Dữ liệu gửi lên không phải JSON hợp lệ." }, 400);
     console.error(e);
@@ -148,6 +142,16 @@ export function createApp(d: AppDeps): Hono {
     return c.json((await store.list()).map((s) => ({ ...s, subjectId: subjectOf(s) })));
   });
   /** Tạo buổi trong môn đã chọn (orchestrator gán môn trước lượt AI đầu tiên). */
+  /** Đọc lần lượt các file; ảnh/PDF scan gọi Claude nên làm tuần tự để không dồn hạn mức. */
+  const readFiles = async (files: File[]): Promise<MaterialInput[]> => {
+    if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+    const out: MaterialInput[] = [];
+    for (const f of files) {
+      if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
+      out.push(await d.orch.readMaterial(f.name, new Uint8Array(await f.arrayBuffer())));
+    }
+    return out;
+  };
   const createIn = async (info: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
     return d.orch.createLearnSession({ ...info, materials });
   };

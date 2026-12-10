@@ -30,6 +30,8 @@ export const ROLE: Record<string, { label: string; hint: string }> = {
   prober: { label: "Đo hiểu biết", hint: "Dò xem bạn đã biết gì" },
   planner: { label: "Lập lộ trình", hint: "Chia chủ đề thành các bước" },
   teacher: { label: "Giảng dạy", hint: "Dạy từng bước, kiểm tra ngay" },
+  reader: { label: "Đọc ảnh", hint: "Chép lại ảnh và PDF scan bạn thả vào" },
+  extractor: { label: "Ghi đồ thị", hint: "Rút mệnh đề sau mỗi buổi để nối vào đồ thị" },
 };
 
 export function relTime(iso: string, now = Date.now()): string {

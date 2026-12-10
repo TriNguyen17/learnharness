@@ -7,7 +7,11 @@ const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
   prober: ["probe"],
   planner: ["plan"],
   teacher: ["teach", "wrapup"],
+  reader: [],
+  extractor: [],
 };
+/** Vai không dạy trực tiếp: không cần luật dạy chung trong shared.md. */
+const NO_SHARED = new Set<RoleName>(["reader", "extractor"]);
 
 const cache = new Map<string, string>();
 async function doc(name: string): Promise<string> {
@@ -26,7 +30,7 @@ export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Pr
     .map((id) => METHODS[id])
     .filter((c) => c && c.phases.some((p) => phases.includes(p)))
     .map(renderMethodCard);
-  const parts = [await doc("shared"), await doc(role)];
+  const parts = NO_SHARED.has(role) ? [await doc(role)] : [await doc("shared"), await doc(role)];
   if (cards.length) parts.push(`# Thẻ phương pháp đang bật\n\nDùng các phương pháp này khi hợp; ghi id của phương pháp vào trường \`method\`.\n\n${cards.join("\n\n")}`);
   return parts.join("\n\n");
 }

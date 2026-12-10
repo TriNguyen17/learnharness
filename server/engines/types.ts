@@ -11,6 +11,8 @@ export type EngineRequest = {
   model: string | null;
   effort: Effort | null;
   signal: AbortSignal;
+  /** Ảnh hoặc PDF gửi kèm (base64), đặt trước phần chữ của prompt. */
+  attachments?: { mediaType: string; data: string }[];
   meta: { sessionId: string; goalType: GoalType; currentNodeId: string | null; nextNodeId: string | null };
 };
 

@@ -7,7 +7,7 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
-export const RoleName = z.enum(["profiler", "prober", "planner", "teacher"]);
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor"]);
 export type RoleName = z.infer<typeof RoleName>;
 
 export const METHOD_IDS = [
@@ -21,7 +21,12 @@ export const GoalType = z.enum(["deep", "task", "review", "check"]);
 export type GoalType = z.infer<typeof GoalType>;
 
 export const Settings = z.strictObject({
-  roles: z.strictObject({ profiler: ModelRef, prober: ModelRef, planner: ModelRef, teacher: ModelRef }),
+  roles: z.strictObject({
+    profiler: ModelRef, prober: ModelRef, planner: ModelRef, teacher: ModelRef,
+    // Hai vai thêm sau: file cài đặt cũ chưa có thì dùng mặc định.
+    reader: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
+    extractor: ModelRef.default({ engine: "claude", model: "sonnet", effort: "medium" }),
+  }),
   enabledMethods: z.array(MethodId),
   vaultPath: z.string().nullable(),
 });
@@ -148,7 +153,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({

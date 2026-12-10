@@ -125,3 +125,21 @@ test("createEngineResolver returns a FakeEngine for every ref when LH_ENGINE=fak
   const real = createEngineResolver({});
   expect(real({ engine: "claude", model: "opus", effort: null })).toBeInstanceOf(ClaudeEngine);
 });
+
+test("ClaudeEngine sends attachments as image/document blocks before the text in one user message", async () => {
+  const q = fakeQuery([init, success({ text: "x" })]);
+  const tmpRoot = await mkdtemp(join(tmpdir(), "lh-ce-"));
+  await new ClaudeEngine({ query: q.fn, tmpRoot }).run(req({ prompt: "Chép lại", attachments: [{ mediaType: "image/png", data: "AAA" }, { mediaType: "application/pdf", data: "BBB" }] }));
+  const prompt = q.calls[0].prompt;
+  expect(typeof prompt).not.toBe("string");
+  const msgs: any[] = [];
+  for await (const m of prompt) msgs.push(m);
+  expect(msgs).toHaveLength(1);
+  expect(msgs[0].type).toBe("user");
+  expect(msgs[0].message.role).toBe("user");
+  expect(msgs[0].message.content).toEqual([
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+    { type: "document", source: { type: "base64", media_type: "application/pdf", data: "BBB" } },
+    { type: "text", text: "Chép lại" },
+  ]);
+});

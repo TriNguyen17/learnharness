@@ -19,7 +19,7 @@ const EFFORTS: { id: Effort; label: string }[] = [
   { id: "low", label: "low" }, { id: "medium", label: "medium" }, { id: "high", label: "high" },
   { id: "xhigh", label: "xhigh" }, { id: "max", label: "max (chậm, tốn hạn mức)" },
 ];
-const ROLES: RoleName[] = ["profiler", "prober", "planner", "teacher"];
+const ROLES: RoleName[] = ["profiler", "prober", "planner", "teacher", "reader", "extractor"];
 
 function StatusCard({ status }: { status: Status | null }) {
   if (!status) return <p className="text-sm text-muted">Đang kiểm tra Claude Code…</p>;
