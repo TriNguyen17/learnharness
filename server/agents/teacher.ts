@@ -1,4 +1,5 @@
 import { topoOrder } from "../../shared/plan";
+import { claimLine } from "../../shared/graph";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
@@ -94,6 +95,9 @@ export const teacher: Role<TeachTurn> = {
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       formatPlanStatus(s),
       node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
+      ctx.priorClaims?.length
+        ? `# Kiến thức cũ liên quan tới bước này\nMệnh đề người học đã học ở buổi khác, kèm mức hiểu. Nối bài giảng vào đây khi hợp; mệnh đề "chưa chắc" có thể là chỗ cần sửa trước.\n${ctx.priorClaims.map((c) => claimLine(c)).join("\n")}`
+        : "",
       formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
       formatSources(ctx.sources),
       earlierSteps(s),

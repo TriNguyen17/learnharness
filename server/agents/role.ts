@@ -25,6 +25,8 @@ export type RoleContext = {
   roadmap?: string | null;
   /** Nguồn đọc thêm đã kiểm link (buổi + môn). */
   sources?: Source[];
+  /** Mệnh đề đã học ở buổi khác, liên quan tới nút đang giảng (cho teacher), kèm ghi chú Obsidian của người học. */
+  priorClaims?: Claim[];
   /** Buổi luyện tập: mệnh đề đang luyện và tiền đề của chúng. */
   practice?: { claims: Claim[]; premises: Claim[] };
 };

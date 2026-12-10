@@ -147,6 +147,7 @@ export function createApp(d: AppDeps): Hono {
     const old = await loadProfile(d.dir);
     const p = LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() });
     await saveProfile(d.dir, p);
+    await d.orch.exportProfile(p);
     return c.json(p);
   });
   /** Số liệu hành vi + đề xuất chỉnh cách dạy và thử nghiệm mới (chưa lưu). */
@@ -166,6 +167,7 @@ export function createApp(d: AppDeps): Hono {
     delete raw.behavior;
     const next = applyAdaptation(profile, AdaptProposal.parse(raw), (await behavior()).finished);
     await saveProfile(d.dir, next);
+    await d.orch.exportProfile(next);
     return c.json(next);
   });
   app.post("/api/profile/interview", async (c) => c.json(await d.orch.createProfileSession(), 201));

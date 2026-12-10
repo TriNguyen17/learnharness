@@ -146,6 +146,13 @@ export class Orchestrator {
     await this.d.exporter.exportClaims(graph, ids, sessions).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
   }
 
+  /** Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Lỗi chỉ được ghi log. */
+  async exportProfile(p: LearnerProfile): Promise<void> {
+    if (!this.d.exporter) return;
+    const calibration = computeCalibration(await this.d.sessions.all());
+    await this.d.exporter.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
+  }
+
   /** GraphStore dùng chung với app và phần đồng bộ Obsidian, để mọi lần ghi đồ thị nối đuôi nhau. */
   get graphs(): GraphStore {
     return this.graph;
@@ -678,6 +685,14 @@ export class Orchestrator {
   }
 
   /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
+  /** Mệnh đề cũ gần với nút đang giảng (không tính mệnh đề của chính buổi này), để teacher nối bài với điều đã biết. */
+  private async priorFor(s: Session): Promise<GraphData["claims"]> {
+    const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
+    const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId);
+    const query = node ? `${node.title} ${node.summary}` : s.goal;
+    return relatedClaims(graph, query, subjectOf(s), 16).filter((c) => !c.sources.some((x) => x.sessionId === s.id)).slice(0, 8);
+  }
+
   private async relatedFor(s: Session): Promise<GraphData["claims"]> {
     const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
     const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
@@ -713,6 +728,7 @@ export class Orchestrator {
         source: s.reviewOf ? all.find((x) => x.id === s.reviewOf) ?? null : null,
         subjectMemory: roleName === "prober" || roleName === "planner" ? await this.memoryFor(s, all) : null,
         related: roleName === "extractor" ? await this.relatedFor(s) : undefined,
+        priorClaims: roleName === "teacher" ? await this.priorFor(s) : undefined,
         practice: roleName === "coach" ? await this.practiceFor(s) : undefined,
         roadmap: roleName === "planner" ? await this.roadmapFor(s, all) : undefined,
         sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.sourcesFor(s) : undefined,

@@ -116,6 +116,37 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   expect(answerEvents.every((e) => e.type === "answer" && e.correct === true || (e.type === "answer" && e.correct === null))).toBe(true);
 });
 
+test("teacher prompt lists related claims from other sessions with the learner's Obsidian note", async () => {
+  const t = await setup();
+  const claim = (id: string, text: string, sessionId: string, userNote: string | null) => ({
+    id, text, kind: "concept" as const, subjectId: null, sources: [{ sessionId, nodeId: null, eventId: null, note: null }],
+    evidence: { correct: 1, total: 2 }, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", userNote,
+  });
+  await new GraphStore(t.dir).change((g) => ({
+    graph: { ...g, claims: [claim("c1", "Tỉ số gia số đo độ dốc cát tuyến", "old", "hình cát tuyến xoay"), claim("c2", "Giới hạn tỉ số gia số là đạo hàm", "id1", null)] },
+    out: null,
+  }));
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut([{ id: "a", title: "Tỉ số gia số", summary: "độ dốc cát tuyến và giới hạn", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }]));
+  t.queues.teacher.push(predict("a"));
+  const s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  await step(t, s.id, { type: "plan_accept" });
+  const prompt = t.engine.calls.find((c) => c.role === "teacher")!.prompt;
+  expect(prompt).toContain("# Kiến thức cũ liên quan tới bước này");
+  expect(prompt).toContain('- Tỉ số gia số đo độ dốc cát tuyến (chưa chắc) — ghi chú của người học: "hình cát tuyến xoay"');
+  // Mệnh đề sinh ra từ chính buổi này không được liệt kê là kiến thức cũ.
+  expect(s.id).toBe("id1");
+  expect(prompt).not.toContain("Giới hạn tỉ số gia số là đạo hàm");
+});
+
+test("exportProfile writes the profile note through the exporter", async () => {
+  const t = await setup();
+  const p = { version: 1, updatedAt: "2026-12-10T10:00:00.000Z", interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null } as unknown as LearnerProfile;
+  await t.orch.exportProfile(p);
+  expect(t.exported.profiles).toEqual([p]);
+});
+
 test("teacher and coach turns stream drafts; other roles do not", async () => {
   const t = await setup();
   t.queues.prober.push(probeDone());

@@ -124,7 +124,7 @@ export function Settings() {
                   <span className="text-muted">phút</span>
                 </div>
               </Row>
-              <Row title="Tắt ứng dụng" hint="Đóng cửa sổ thì LearnHarness vẫn chạy nền để mở lại nhanh. Nút này tắt hẳn, kể cả phần chạy nền; nút nguồn ở góc dưới thanh bên cũng làm việc này.">
+              <Row title="Tắt ứng dụng" hint="Trong app desktop, đóng cửa sổ là tắt hẳn. Nút này dùng khi mở LearnHarness trong trình duyệt: nó tắt server chạy trong WSL. Nút nguồn ở góc dưới thanh bên cũng làm việc này.">
                 <Button variant="danger" onClick={requestShutdown}><Power />Tắt hẳn LearnHarness</Button>
               </Row>
             </div>
