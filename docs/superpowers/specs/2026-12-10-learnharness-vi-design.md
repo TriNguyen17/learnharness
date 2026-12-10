@@ -267,3 +267,67 @@ Phần này được ưu tiên hơn các mục trước nếu hai bên mâu thu�
   - Mỗi mệnh đề kiến thức là một note `LearnHarness/Kiến thức/...`. Note dùng `[[wikilink]]` để trỏ tới tiền đề và kết luận, và trỏ ngược về buổi học gốc. Nhờ vậy graph view của Obsidian chính là mind graph.
   - App đọc ghi chú bạn tự viết trong vault để nhập vào đồ thị.
   - Đồng bộ hai chiều đầy đủ (sửa note trong Obsidian thì đồ thị của app đổi theo) thuộc chặng sau.
+
+## Bổ sung 3 (10/12/2026): chỉ dùng Claude, tải tài liệu lên, kiểm tra mức độ
+
+Phần này được ưu tiên hơn mọi mục trước nếu hai bên mâu thuẫn.
+
+### Chỉ dùng Claude
+
+Người dùng đã hủy gói ChatGPT và yêu cầu không kết nối Codex. Vì vậy:
+- App chỉ có một engine là Claude, gọi qua Agent SDK bằng gói thuê bao.
+- Mọi vai trò đều dùng Claude, kể cả các vai ở chặng sau: Checker, Researcher và Extractor.
+- Giao diện `Engine` giữ nguyên để sau này thêm engine khác, ví dụ qua API key.
+- Tùy chọn cách ly lấy theo file kết quả spike `docs/superpowers/spikes/2026-12-10-engines.md`.
+
+**Effort mặc định:**
+
+| Vai trò | Model | Effort |
+|---|---|---|
+| profiler | sonnet | medium |
+| prober | opus | high |
+| planner | opus | xhigh |
+| teacher | opus | high |
+
+Đổi được trong Cài đặt. Không vai nào mặc định dùng `max`.
+
+### Tải tài liệu lên
+
+Bạn đang học dở một môn, một cuốn sách hay một khóa học ở nơi khác. Bạn tải file lên, và app dựa vào đó để hỏi, lập lộ trình và dạy.
+
+- **Định dạng nhận:** `.txt`, `.md`, `.pdf` (lấy chữ, không đọc ảnh scan) và `.docx`.
+- **Giới hạn:**
+  - mỗi file tối đa 20 MB;
+  - mỗi buổi tối đa 10 file;
+  - phần chữ lấy ra tối đa 400.000 ký tự mỗi file; phần dư bị cắt và được đánh dấu.
+- **Lúc tải:** khi tạo buổi học, hoặc bất cứ lúc nào trong buổi, miễn là không có lượt đang chạy. File mới được ghi vào bản ghi buổi học.
+- **Lưu:** chữ của tài liệu lưu riêng ở `materials/<sessionId>/<materialId>.txt` trong thư mục dữ liệu. Session chỉ giữ thông tin mô tả (tên, loại, số ký tự, có bị cắt không), để dữ liệu gửi qua SSE không phình to.
+- **Đưa vào prompt:**
+  - Tài liệu được chia thành đoạn khoảng 1.200 ký tự.
+  - Mỗi đoạn được chấm điểm theo số từ trùng với truy vấn. Các đoạn điểm cao nhất được giữ, sắp lại theo thứ tự trong tài liệu, trong một ngân sách ký tự.
+  - Ngân sách và truy vấn của từng vai:
+    - prober: 24.000 ký tự, truy vấn là mục tiêu và bối cảnh;
+    - planner: 24.000 ký tự, truy vấn là mục tiêu và tóm tắt probe;
+    - teacher: 8.000 ký tự, truy vấn là tiêu đề và tóm tắt của nút hiện tại.
+  - Tài liệu ngắn hơn ngân sách thì được đưa vào nguyên văn.
+- **Tài liệu có sẵn câu hỏi hoặc bài tập:** prober ưu tiên dùng chính các câu đó để kiểm tra bạn.
+
+### Kiểm tra mức độ
+
+Đây là kiểu mục tiêu thứ 4: "Kiểm tra mức độ" (`check`). Nó trả lời câu "mình đang ở mức nào rồi".
+
+1. **Probe** dò rộng rồi sâu, bám theo tài liệu nếu có. Tối đa 20 câu. Bạn có thể bấm "Đủ rồi" bất cứ lúc nào.
+2. **Kết thúc probe**, AI trả một bảng đánh giá:
+   - mức tổng thể, chọn một trong 4: "Mới bắt đầu", "Nắm cơ bản", "Khá vững", "Thành thạo";
+   - tóm tắt 2–4 câu;
+   - 2–15 chủ đề, mỗi chủ đề có trạng thái (vững / lung lay / hiểu sai / chưa biết) kèm bằng chứng lấy từ câu trả lời;
+   - nên học tiếp từ đâu;
+   - 1–5 bước gợi ý.
+
+   Đầu bảng hiện độ lệch tự tin của buổi.
+3. **Buổi học chuyển sang phase `report`** ("Kết quả kiểm tra"), với hai nút:
+   - "Học tiếp từ chỗ này": chuyển sang lập lộ trình, bắt đầu từ mép hiểu biết vừa đo;
+   - "Kết thúc": chuyển sang `done`.
+
+   Nếu bạn bấm "Đủ rồi" trong lúc probe, AI vẫn tổng hợp bảng đánh giá từ các câu đã trả lời.
+4. **Note Obsidian** của buổi học có thêm mục "Kết quả kiểm tra" và danh sách tài liệu.
