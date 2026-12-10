@@ -1,0 +1,95 @@
+import { Mic, Square, Volume2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { cn } from "../../lib/cn";
+import { speakableText } from "../../voice";
+
+type Recognition = {
+  lang: string; interimResults: boolean; continuous: boolean;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null;
+  start(): void; stop(): void;
+};
+type RecognitionCtor = new () => Recognition;
+
+const Ctor = (): RecognitionCtor | null => {
+  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+};
+
+const PRIVACY = "Âm thanh được gửi tới máy chủ nhận dạng giọng nói của trình duyệt (Google hoặc Microsoft), không qua LearnHarness.";
+
+/** Nút micro: nghe tiếng Việt và trả chữ đã nhận ra. Ẩn khi trình duyệt không hỗ trợ. */
+export function MicButton({ onText, label = "Nói thay vì gõ", disabled, className }: { onText: (text: string) => void; label?: string; disabled?: boolean; className?: string }) {
+  const [on, setOn] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rec = useRef<Recognition | null>(null);
+  const C = Ctor();
+  useEffect(() => () => rec.current?.stop(), []);
+  if (!C) return null;
+
+  const toggle = () => {
+    if (on) return rec.current?.stop();
+    const r = new C();
+    r.lang = "vi-VN";
+    r.interimResults = false;
+    r.continuous = false;
+    r.onresult = (e) => {
+      let text = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) text += e.results[i][0].transcript;
+      if (text.trim()) onText(text.trim());
+    };
+    r.onerror = (e) => setError(e.error === "not-allowed" ? "Trình duyệt chưa cho phép dùng micro." : e.error === "no-speech" ? "Chưa nghe thấy gì." : `Lỗi micro: ${e.error}`);
+    r.onend = () => setOn(false);
+    rec.current = r;
+    setError(null);
+    setOn(true);
+    r.start();
+  };
+
+  return (
+    <span className={cn("inline-flex items-center gap-2", className)}>
+      <button
+        type="button"
+        onClick={toggle}
+        disabled={disabled}
+        title={`${label}. ${PRIVACY}`}
+        aria-label={on ? "Dừng nghe" : label}
+        aria-pressed={on}
+        className={cn(
+          "inline-flex size-8 items-center justify-center rounded-full border transition-colors cursor-pointer disabled:opacity-40",
+          on ? "border-bad bg-bad/20 text-bad animate-pulse" : "border-line text-muted hover:border-muted hover:text-text",
+        )}
+      >
+        {on ? <Square className="size-3.5" /> : <Mic className="size-4" />}
+      </button>
+      {error && <span className="text-xs text-bad">{error}</span>}
+    </span>
+  );
+}
+
+/** Đọc to một đoạn Markdown bằng giọng tiếng Việt nếu máy có. */
+export function SpeakButton({ markdown }: { markdown: string }) {
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => () => { if (speaking) speechSynthesis.cancel(); }, [speaking]);
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const toggle = () => {
+    if (speaking) {
+      speechSynthesis.cancel();
+      return setSpeaking(false);
+    }
+    const u = new SpeechSynthesisUtterance(speakableText(markdown));
+    u.lang = "vi-VN";
+    const vi = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("vi"));
+    if (vi) u.voice = vi;
+    u.onend = () => setSpeaking(false);
+    u.onerror = () => setSpeaking(false);
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    setSpeaking(true);
+  };
+  return (
+    <button type="button" onClick={toggle} title={speaking ? "Dừng đọc" : "Đọc to"} aria-label={speaking ? "Dừng đọc" : "Đọc to"} className={cn("inline-flex size-7 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-text cursor-pointer", speaking && "text-nebula")}>
+      {speaking ? <Square className="size-3.5" /> : <Volume2 className="size-4" />}
+    </button>
+  );
+}

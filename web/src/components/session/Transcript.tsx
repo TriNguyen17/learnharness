@@ -1,0 +1,124 @@
+import { Check, Flag, MessageCircleQuestion, Paperclip, Sparkles, Star, X } from "lucide-react";
+import type { MethodCard } from "../../../../server/methods/catalog";
+import type { Question, QuestionRole, Session, SessionEvent } from "../../../../shared/schemas";
+import { cn } from "../../lib/cn";
+import { InlineMarkdown, Markdown } from "../Markdown";
+import { ReportCard } from "./ReportCard";
+import { ROLE_LABEL } from "./QuestionDock";
+import { SpeakButton } from "./Voice";
+
+type Methods = Map<string, MethodCard>;
+type AnswerEv = Extract<SessionEvent, { type: "answer" }>;
+const LETTER = "ABCDEF";
+
+function MethodBadge({ id, methods }: { id: string | null; methods: Methods }) {
+  const m = id ? methods.get(id) : null;
+  if (!m) return null;
+  return <span title={`${m.author}: ${m.idea}`} className="cursor-help rounded-full border border-nebula/40 bg-nebula-dim px-2 py-0.5 text-xs text-nebula">Phương pháp: {m.name}</span>;
+}
+
+function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; children: React.ReactNode; tone?: "muted" | "star" | "good" }) {
+  return (
+    <div className={cn("flex items-center gap-3 text-sm [&_svg]:size-4", tone === "star" ? "text-star" : tone === "good" ? "text-good" : "text-muted")}>
+      <span className="h-px flex-1 bg-line" />
+      {icon}
+      <span className="max-w-[60ch] text-center">{children}</span>
+      <span className="h-px flex-1 bg-line" />
+    </div>
+  );
+}
+
+function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: AnswerEv | null; methods: Methods }) {
+  const ans = a?.answer;
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-5">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-xs font-medium text-muted">{ROLE_LABEL[role]}</span>
+        <MethodBadge id={q.method} methods={methods} />
+      </div>
+      <p className="font-medium leading-relaxed"><InlineMarkdown>{q.prompt}</InlineMarkdown></p>
+      {!ans && <p className="mt-2 text-xs text-muted">Đã bỏ qua</p>}
+      {ans && (
+        <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            {a!.correct === true && <Check className="size-4 text-good" />}
+            {a!.correct === false && <X className="size-4 text-bad" />}
+            <span className={cn(a!.correct === true && "text-good", a!.correct === false && "text-bad")}>
+              {ans.dontKnow ? "Không biết" : q.kind === "choice" ? <>{LETTER[ans.choiceIndex ?? 0]}. <InlineMarkdown>{q.options?.[ans.choiceIndex ?? 0] ?? ""}</InlineMarkdown></> : null}
+            </span>
+            {ans.confidence !== null && <span className="text-xs text-muted">tự tin {ans.confidence}%</span>}
+          </div>
+          {q.kind === "open" && ans.text && <div className="rounded-lg bg-void/50 p-3"><Markdown className="text-[15px]">{ans.text}</Markdown></div>}
+          {ans.thinking && <p className="text-muted"><span className="text-xs">Suy nghĩ: </span>{ans.thinking}</p>}
+          {ans.readingNotes && <p className="text-muted"><span className="text-xs">Khi đọc: </span>{ans.readingNotes}</p>}
+          {a!.correct === false && q.correctIndex !== null && (
+            <p className="text-muted">Đáp án đúng: <span className="text-text">{LETTER[q.correctIndex]}. <InlineMarkdown>{q.options?.[q.correctIndex] ?? ""}</InlineMarkdown></span>{q.explanation && <> · <InlineMarkdown>{q.explanation}</InlineMarkdown></>}</p>
+          )}
+          {a!.correct === true && q.explanation && <p className="text-muted"><InlineMarkdown>{q.explanation}</InlineMarkdown></p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Transcript({ s, methods }: { s: Session; methods: Methods }) {
+  const answers = new Map<string, AnswerEv>();
+  for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
+  const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
+  const title = (id: string) => s.plan?.nodes.find((n) => n.id === id)?.title ?? id;
+
+  const items = s.events.map((e) => {
+    switch (e.type) {
+      case "goal":
+        return null;
+      case "material_added":
+        return <Divider key={e.id} icon={<Paperclip />}>Đã đính kèm {e.material.name}</Divider>;
+      case "question":
+        if (pendingIds.has(e.question.id) && !answers.has(e.question.id)) return null;
+        return <QA key={e.id} q={e.question} role={e.role} a={answers.get(e.question.id) ?? null} methods={methods} />;
+      case "explanation":
+        return (
+          <article key={e.id} className="relative rounded-2xl border border-nebula/25 bg-[linear-gradient(180deg,#8b7cf60d,transparent_120px)] p-6 pl-7">
+            <span className="absolute top-6 bottom-6 left-0 w-[3px] rounded-full bg-nebula" />
+            <div className="mb-1 flex items-center gap-2">
+              <span className="text-xs font-medium text-nebula">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
+              <MethodBadge id={e.method} methods={methods} />
+              <span className="ml-auto"><SpeakButton markdown={e.markdown} /></span>
+            </div>
+            <Markdown>{e.markdown}</Markdown>
+          </article>
+        );
+      case "feedback":
+        return <p key={e.id} className="border-l-2 border-good/60 pl-4 font-serif text-[15px] leading-relaxed text-text/90">{e.text}</p>;
+      case "plan":
+        return <Divider key={e.id} icon={<Sparkles />} tone="star">Lộ trình {e.nodes.length} bước đã sẵn sàng: {e.message}</Divider>;
+      case "plan_feedback":
+        return <div key={e.id} className="ml-auto max-w-[70%] rounded-2xl rounded-br-md bg-raised px-4 py-2.5 text-sm">{e.text}</div>;
+      case "plan_accepted":
+        return <Divider key={e.id} icon={<Flag />} tone="star">Bắt đầu học</Divider>;
+      case "probe_done":
+        return <Divider key={e.id} icon={<Check />}>{e.summary ?? (e.stoppedByLearner ? "Bạn đã dừng phần đo hiểu biết" : "Đã đo xong hiểu biết")}</Divider>;
+      case "node_done":
+        return <Divider key={e.id} icon={<Star />} tone="good">Xong bước: {title(e.nodeId)}</Divider>;
+      case "learner_questions":
+        return <Divider key={e.id} icon={<MessageCircleQuestion />}>Đã ghi {e.questionIds.length} câu hỏi của bạn</Divider>;
+      case "assessment":
+        return <ReportCard key={e.id} a={e.assessment} />;
+      case "finish":
+        return (
+          <div key={e.id} className="rounded-2xl border border-good/30 bg-[linear-gradient(160deg,#4fd1a512,transparent_55%)] p-6">
+            <p className="text-sm text-good">Tổng kết</p>
+            <p className="mt-2 font-serif text-[17px] leading-relaxed">{e.feedback}</p>
+            <div className="mt-4 grid grid-cols-2 gap-5 text-sm">
+              {e.gaps.length > 0 && <div><p className="text-xs text-muted">Chỗ còn hổng</p><ul className="mt-1 list-disc pl-4">{e.gaps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}
+              {e.nextSteps.length > 0 && <div><p className="text-xs text-muted">Bước tiếp</p><ul className="mt-1 list-disc pl-4">{e.nextSteps.map((g) => <li key={g}><InlineMarkdown>{g}</InlineMarkdown></li>)}</ul></div>}
+            </div>
+          </div>
+        );
+      case "profile_done":
+        return <Divider key={e.id} icon={<Check />} tone="good">Hồ sơ đã lưu. <a href="#/profile" className="underline">Xem hồ sơ</a></Divider>;
+    }
+  });
+
+  return <div className="flex flex-col gap-5">{items}</div>;
+}

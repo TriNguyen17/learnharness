@@ -1,6 +1,156 @@
+import { CalendarClock, CheckCircle2, Hand, Loader2, Map as MapIcon, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { ReviewItem } from "../../../shared/review";
+import type { MethodCard } from "../../../server/methods/catalog";
+import type { Answer, Calibration, LearnerInput, Session } from "../../../shared/schemas";
+import { api } from "../api";
+import { ErrorNote } from "../components/ErrorNote";
+import { PlanPanel } from "../components/session/PlanPanel";
+import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
+import { ReportCard } from "../components/session/ReportCard";
+import { Transcript } from "../components/session/Transcript";
+import { TurnStatus } from "../components/session/TurnStatus";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Textarea } from "../components/ui/field";
+import { GOAL_TYPE, PHASE, dueLabel } from "../labels";
+import { go } from "../router";
 import { useSession } from "../useSession";
 
+function Header({ s, calibration, connected }: { s: Session; calibration: Calibration | null; connected: boolean }) {
+  const last = s.usage.at(-1);
+  const gap = calibration?.gap ?? 0;
+  return (
+    <header className="flex items-center gap-4 border-b border-line px-10 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2.5">
+          <h1 className="truncate text-xl font-bold tracking-tight">{s.title}</h1>
+          <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
+          {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
+          {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
+        </div>
+        {s.kind === "learn" && s.goal !== s.title && <p className="mt-0.5 truncate text-sm text-muted">{s.goal}</p>}
+      </div>
+      {calibration?.answered ? (
+        <div className="text-right text-xs text-muted">
+          <p>Tự tin TB <span className="font-semibold text-nebula">{calibration.avgConfidence}%</span> · đúng <span className="font-semibold text-good">{calibration.accuracy}%</span></p>
+          {gap > 15 && <p className="mt-0.5 flex items-center justify-end gap-1 text-star"><TriangleAlert className="size-3" />Cảm giác hiểu chưa chắc là hiểu</p>}
+        </div>
+      ) : null}
+      {last && <p className="w-28 text-right text-xs text-muted" title={`Lượt cuối: ${last.model ?? ""} ${last.effort ?? ""}, ${Math.round(last.durationMs / 1000)}s`}>{(last.input + last.output).toLocaleString("vi-VN")} token<br />lượt cuối</p>}
+    </header>
+  );
+}
+
+function PlanReview({ onAccept, onRevise, busy }: { onAccept: () => void; onRevise: (t: string) => void; busy: boolean }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center gap-2"><MapIcon className="size-4 text-star" /><p className="font-medium">Lộ trình ở cột bên phải. Bạn thấy hợp lý chưa?</p></div>
+      <Textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Muốn sửa gì thì viết ở đây, ví dụ: bỏ bớt phần lịch sử, thêm ví dụ về lập trình" />
+      <div className="flex justify-end gap-3">
+        <Button disabled={!text.trim() || busy} onClick={() => onRevise(text.trim())}><PencilLine />Yêu cầu sửa</Button>
+        <Button variant="primary" size="lg" disabled={busy} onClick={onAccept}><CheckCircle2 />Duyệt lộ trình và bắt đầu</Button>
+      </div>
+    </div>
+  );
+}
+
+function DonePanel({ s }: { s: Session }) {
+  const [item, setItem] = useState<ReviewItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (s.kind !== "learn") return;
+    api.reviews().then((all) => setItem(all.find((i) => i.sessionId === (s.reviewOf ?? s.id)) ?? null)).catch(() => {});
+  }, [s.id, s.kind, s.reviewOf, s.phase]);
+  if (s.kind === "profile") {
+    return <div className="flex items-center justify-between"><p>Đã xong phỏng vấn. AI sẽ dùng hồ sơ này từ buổi học tới.</p><Button variant="primary" onClick={() => go("/profile")}>Xem hồ sơ</Button></div>;
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-4">
+        <CalendarClock className="size-5 text-star" />
+        <p className="flex-1">{item ? <>Ôn lại lần tới: <span className="font-semibold">{new Date(item.dueAt).toLocaleDateString("vi-VN")}</span> <span className="text-muted">({dueLabel(item.dueAt)})</span></> : "Buổi học đã hoàn thành."}</p>
+        <Button variant="primary" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { go(`/s/${(await api.review(s.id)).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
+        }}>{busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}Ôn lại buổi này</Button>
+      </div>
+      <ErrorNote message={error} />
+    </div>
+  );
+}
+
 export function SessionPage({ id }: { id: string }) {
-  const { session } = useSession(id);
-  return <div className="px-12 py-12 text-muted">{session ? session.title : "Đang tải…"}</div>;
+  const { session: s, connected } = useSession(id);
+  const [methods, setMethods] = useState(new Map<string, MethodCard>());
+  const [calibration, setCalibration] = useState<Calibration | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const answered = s?.events.filter((e) => e.type === "answer").length ?? 0;
+
+  useEffect(() => { api.methods().then((ms) => setMethods(new Map(ms.map((m) => [m.id, m])))).catch(() => {}); }, []);
+  useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [s?.events.length, s?.turn.status]);
+
+  if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
+
+  const send = async (input: LearnerInput) => {
+    setBusy(true);
+    setError(null);
+    try { await api.input(s.id, input); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const answer = (a: Answer[]) => send({ type: "answers", answers: a });
+  const running = s.turn.status === "running";
+
+  let dock: React.ReactNode = null;
+  if (s.turn.status !== "idle") {
+    dock = <TurnStatus turn={s.turn} busy={busy} onAbort={() => void api.abort(s.id)} onRetry={() => send({ type: "retry" })} />;
+  } else if (s.pending) {
+    const p = s.pending;
+    dock = (
+      <div className="rounded-2xl border border-star/30 bg-surface p-6 shadow-[0_0_60px_-30px_var(--color-star)]">
+        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
+        {(p.role === "probe" || p.role === "profile") && (
+          <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
+            <span>{p.role === "probe" ? "Đủ để AI hiểu bạn đang ở đâu rồi?" : "Muốn dừng phỏng vấn ở đây?"}</span>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" })}><Hand />Đủ rồi</Button>
+          </div>
+        )}
+      </div>
+    );
+  } else if (s.phase === "plan" && s.plan && !s.planAccepted) {
+    dock = <div className="rounded-2xl border border-star/30 bg-surface p-6"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
+  } else if (s.phase === "report" && s.assessment) {
+    dock = (
+      <div className="flex flex-col gap-4">
+        {!s.events.some((e) => e.type === "assessment") && <ReportCard a={s.assessment} />}
+        <div className="flex justify-end gap-3">
+          <Button disabled={busy} onClick={() => send({ type: "end_session" })}>Kết thúc</Button>
+          <Button variant="primary" size="lg" disabled={busy} onClick={() => send({ type: "continue_learning" })}>Học tiếp từ chỗ này</Button>
+        </div>
+      </div>
+    );
+  } else if (s.phase === "done") {
+    dock = <div className="rounded-2xl border border-good/30 bg-surface p-6"><DonePanel s={s} /></div>;
+  }
+
+  return (
+    <div className="flex">
+      <div className="flex h-screen min-w-0 flex-1 flex-col">
+        <Header s={s} calibration={calibration} connected={connected} />
+        <div className="flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-10 py-8">
+            <Transcript s={s} methods={methods} />
+            {error && <ErrorNote message={error} />}
+            {dock && <div className={running ? "" : "animate-rise"}>{dock}</div>}
+            <div ref={bottom} className="h-4" />
+          </div>
+        </div>
+      </div>
+      <PlanPanel s={s} />
+    </div>
+  );
 }

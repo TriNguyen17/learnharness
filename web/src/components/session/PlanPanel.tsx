@@ -1,0 +1,151 @@
+import { Check, FileText, Loader2, Paperclip } from "lucide-react";
+import { useRef, useState } from "react";
+import { topoOrder } from "../../../../shared/plan";
+import type { PlanNode, Session } from "../../../../shared/schemas";
+import { api } from "../../api";
+import { cn } from "../../lib/cn";
+import { InlineMarkdown } from "../Markdown";
+
+type Status = "done" | "current" | "todo";
+const statusOf = (s: Session, id: string): Status => (s.completedNodeIds.includes(id) ? "done" : s.currentNodeId === id ? "current" : "todo");
+
+/** Lộ trình vẽ thành chòm sao: hàng theo độ sâu phụ thuộc, nút đã học sáng, nút đang học vàng. */
+export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: string) => Status }) {
+  const depth = new Map<string, number>();
+  for (const id of topoOrder(nodes)) {
+    const n = nodes.find((x) => x.id === id)!;
+    depth.set(id, Math.max(0, ...n.dependsOn.map((d) => (depth.get(d) ?? 0) + 1)));
+  }
+  const rows: string[][] = [];
+  for (const n of nodes) (rows[depth.get(n.id) ?? 0] ??= []).push(n.id);
+  const W = 312, rowH = 58, pad = 22;
+  const H = rows.length * rowH + pad;
+  const pos = new Map<string, { x: number; y: number }>();
+  rows.forEach((row, r) => row.forEach((id, i) => {
+    const jitter = ((id.charCodeAt(0) * 37 + id.length * 11) % 17) - 8;
+    // Hàng một nút thì so le trái/phải để chuỗi tuần tự trông như chòm sao, không phải một cột thẳng.
+    const zig = row.length === 1 ? (r % 2 === 0 ? -1 : 1) * Math.min(70, 18 + r * 14) : 0;
+    pos.set(id, { x: ((i + 1) * W) / (row.length + 1) + jitter + zig, y: pad + r * rowH });
+  }));
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Sơ đồ lộ trình">
+      <defs>
+        <radialGradient id="glow"><stop offset="0" stopColor="#f5c451" stopOpacity=".55" /><stop offset="1" stopColor="#f5c451" stopOpacity="0" /></radialGradient>
+      </defs>
+      {nodes.flatMap((n) => n.dependsOn.map((d) => {
+        const a = pos.get(d), b = pos.get(n.id);
+        if (!a || !b) return null;
+        const lit = status(d) === "done" && status(n.id) !== "todo";
+        return <line key={`${d}-${n.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={lit ? "#f5c451" : "#3a4254"} strokeOpacity={lit ? 0.6 : 1} strokeWidth={1} strokeDasharray={lit ? undefined : "3 4"} />;
+      }))}
+      {nodes.map((n) => {
+        const p = pos.get(n.id)!, st = status(n.id);
+        return (
+          <g key={n.id}>
+            <title>{`${n.title}\n${n.summary}`}</title>
+            {st === "current" && <circle cx={p.x} cy={p.y} r={18} fill="url(#glow)"><animate attributeName="r" values="14;20;14" dur="3s" repeatCount="indefinite" /></circle>}
+            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#f5c451" : st === "done" ? "#e9ecf3" : "#0d1017"} stroke={st === "todo" ? "#5b6478" : "none"} strokeWidth={1.2} />
+            <text x={p.x} y={p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#8c95a8" : "#e9ecf3"} fontFamily="Be Vietnam Pro, sans-serif">
+              {n.title.length > 24 ? `${n.title.slice(0, 23)}…` : n.title}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="border-b border-line px-5 py-4">
+      <h3 className="mb-2 text-xs font-medium text-muted">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function MaterialsPanel({ s }: { s: Session }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const disabled = busy || s.turn.status === "running" || s.phase === "done" || s.kind !== "learn" || s.materials.length >= 10;
+  return (
+    <Section title={`Tài liệu (${s.materials.length}/10)`}>
+      {s.materials.length > 0 && (
+        <ul className="mb-3 flex flex-col gap-1.5">
+          {s.materials.map((m) => (
+            <li key={m.id} className="flex items-start gap-2 text-sm">
+              <FileText className="mt-0.5 size-3.5 shrink-0 text-muted" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{m.name}</span>
+                <span className="text-xs text-muted">{m.chars.toLocaleString("vi-VN")} ký tự{m.truncated ? ", đã cắt bớt" : ""}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" disabled={disabled} onClick={() => input.current?.click()} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text disabled:opacity-40 cursor-pointer disabled:cursor-default">
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
+        Đính kèm tài liệu
+      </button>
+      <input ref={input} type="file" accept=".txt,.md,.markdown,.pdf,.docx" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        if (f.size > 20 * 1024 * 1024) return setError(`File ${f.name} lớn hơn 20 MB.`);
+        setBusy(true);
+        setError(null);
+        try { await api.addMaterial(s.id, f); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+      }} />
+      {error && <p className="mt-2 text-xs text-bad">{error}</p>}
+    </Section>
+  );
+}
+
+export function PlanPanel({ s }: { s: Session }) {
+  const plan = s.plan;
+  const open = s.openQuestions.filter((q) => q.status !== "answered");
+  const order = plan ? topoOrder(plan.nodes) : [];
+  return (
+    <aside className="flex h-screen w-[360px] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface/60">
+      {plan ? (
+        <>
+          <Section title="Bức tranh lớn"><p className="font-serif text-[15px] leading-relaxed"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
+          <Section title={`Lộ trình · ${s.completedNodeIds.length}/${plan.nodes.length} bước`}>
+            <PlanMap nodes={plan.nodes} status={(id) => statusOf(s, id)} />
+            <ol className="mt-3 flex flex-col gap-1">
+              {order.map((id, i) => {
+                const n = plan.nodes.find((x) => x.id === id)!, st = statusOf(s, id);
+                return (
+                  <li key={id} className={cn("flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm", st === "current" && "bg-star-dim")}>
+                    <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold", st === "done" ? "bg-good/20 text-good" : st === "current" ? "bg-star text-void" : "border border-line text-muted")}>
+                      {st === "done" ? <Check className="size-3" /> : i + 1}
+                    </span>
+                    <span className={cn(st === "todo" && "text-muted")} title={n.summary}>{n.title}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </Section>
+          <Section title="Học cách học chủ đề này">
+            <dl className="flex flex-col gap-2 text-sm">
+              <div><dt className="text-xs text-muted">Vì sao học</dt><dd>{plan.metalearning.why}</dd></div>
+              {plan.metalearning.concepts.length > 0 && <div><dt className="text-xs text-muted">Khái niệm cần hiểu</dt><dd><InlineMarkdown>{plan.metalearning.concepts.join("; ")}</InlineMarkdown></dd></div>}
+              {plan.metalearning.facts.length > 0 && <div><dt className="text-xs text-muted">Điều cần nhớ</dt><dd><InlineMarkdown>{plan.metalearning.facts.join("; ")}</InlineMarkdown></dd></div>}
+              {plan.metalearning.procedures.length > 0 && <div><dt className="text-xs text-muted">Kỹ năng cần luyện</dt><dd><InlineMarkdown>{plan.metalearning.procedures.join("; ")}</InlineMarkdown></dd></div>}
+              <div><dt className="text-xs text-muted">Cách học</dt><dd>{plan.metalearning.how}</dd></div>
+            </dl>
+          </Section>
+        </>
+      ) : (
+        <Section title="Lộ trình"><p className="text-sm text-muted">{s.kind === "profile" ? "Buổi phỏng vấn không có lộ trình." : "Lộ trình sẽ hiện ở đây sau khi AI đo xong hiểu biết của bạn."}</p></Section>
+      )}
+      <Section title={`Câu hỏi đang mở (${open.length})`}>
+        {open.length ? (
+          <ul className="flex flex-col gap-1.5 text-sm">{open.map((q) => <li key={q.id} className="flex gap-2"><span className="text-nebula">?</span><span className={cn(q.status === "parked" && "text-muted")}>{q.text}{q.status === "parked" ? " (để sau)" : ""}</span></li>)}</ul>
+        ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}
+      </Section>
+      {s.kind === "learn" && <MaterialsPanel s={s} />}
+    </aside>
+  );
+}
