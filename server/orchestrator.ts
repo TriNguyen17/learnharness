@@ -12,14 +12,15 @@ import { questionCount, type Role, type RoleContext } from "./agents/role";
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
-import type { Draft, SessionHub } from "./hub";
+import type { SessionHub } from "./hub";
+import type { Draft } from "../shared/draft";
 import { draftText } from "../shared/draft";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { MASTERY_LABEL, claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { claimLine, mastery, relatedClaims, type GraphData } from "../shared/graph";
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -59,7 +60,8 @@ export interface Exporter {
   exportSession(s: Session): Promise<void>;
   /** Phần "Ghi chú của tôi" người học viết trong note của từng buổi (id buổi → chữ). */
   sessionNotes?(): Promise<Record<string, string>>;
-  exportClaims?(g: GraphData, ids: string[], sessions: Map<string, { title: string; createdAt: string }>): Promise<void>;
+  /** Ghi note của các mệnh đề (và hàng xóm để link hai chiều đúng); exporter tự đọc đồ thị mới nhất. */
+  exportClaims?(ids: string[]): Promise<void>;
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
 }
 
@@ -88,9 +90,10 @@ const DRAFT_MS = 120;
 
 /** Gom JSON dở thành chữ nháp, gửi tối đa mỗi DRAFT_MS một lần và chỉ khi chữ đổi; stop() hủy lần gửi đang chờ. */
 export function draftSink(send: (d: Draft) => void, startedAt: string | null, ms = DRAFT_MS) {
-  let last: string | null = null, pending: string | null = null, at = 0, timer: ReturnType<typeof setTimeout> | null = null;
+  let last: string | null = null, pendingJson = "", at = 0, timer: ReturnType<typeof setTimeout> | null = null;
   const flush = () => {
     timer = null;
+    const pending = draftText(pendingJson);
     if (pending === null || pending === last) return;
     last = pending;
     at = Date.now();
@@ -98,9 +101,8 @@ export function draftSink(send: (d: Draft) => void, startedAt: string | null, ms
   };
   return {
     push(json: string) {
-      const text = draftText(json);
-      if (text === null) return;
-      pending = text;
+      // Chỉ giữ JSON mới nhất; đọc chữ ra lúc gửi (tối đa mỗi ms một lần), không phải ở mỗi mẩu JSON tới.
+      pendingJson = json;
       if (timer) return;
       const wait = ms - (Date.now() - at);
       if (wait <= 0) flush();
@@ -140,12 +142,29 @@ export class Orchestrator {
     return (await this.d.exporter?.sessionNotes?.().catch(() => ({}))) ?? {};
   }
 
-  /** Ghi lại note Obsidian của các mệnh đề (và hàng xóm), ví dụ sau khi mức hiểu đổi. Lỗi chỉ được ghi log. */
-  async exportClaimIds(ids: string[]): Promise<void> {
+  /** Ghi lại note Obsidian của các mệnh đề (và hàng xóm) sau khi đồ thị đổi. Chạy nền, không chặn người học; lỗi chỉ ghi log. */
+  private exportClaimIds(ids: string[]): void {
     if (!ids.length || !this.d.exporter?.exportClaims) return;
-    const [graph, all] = await Promise.all([this.graph.load(), this.d.sessions.all()]);
-    const sessions = new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]));
-    await this.d.exporter.exportClaims(graph, ids, sessions).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+    void this.d.exporter.exportClaims(ids).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+  }
+
+  /**
+   * Một lần kiểm tra mệnh đề (bài luyện, ôn thẻ): cộng vào bằng chứng (đúng/tổng) rồi ghi lại note Obsidian.
+   * Mọi thay đổi mức hiểu đi qua đây để không quên bước nào.
+   */
+  async recordEvidence(claimIds: string[], correct: boolean): Promise<void> {
+    if (!claimIds.length) return;
+    const now = this.now();
+    await this.graph.change((g) => ({
+      graph: {
+        ...g,
+        claims: g.claims.map((c) => (claimIds.includes(c.id)
+          ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1 }, updatedAt: now }
+          : c)),
+      },
+      out: null,
+    }));
+    this.exportClaimIds(claimIds);
   }
 
   /** Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Lỗi chỉ được ghi log. */
@@ -156,13 +175,8 @@ export class Orchestrator {
   }
 
   /** GraphStore dùng chung với app và phần đồng bộ Obsidian, để mọi lần ghi đồ thị nối đuôi nhau. */
-  get graphs(): GraphStore {
-    return this.graph;
-  }
-
-  /** Một GraphStore dùng chung để các lần ghi đồ thị nối đuôi nhau. */
   private graphStore?: GraphStore;
-  private get graph(): GraphStore {
+  get graph(): GraphStore {
     return (this.graphStore ??= this.d.graph ?? new GraphStore(this.d.dir));
   }
 
@@ -292,36 +306,33 @@ export class Orchestrator {
     }
   }
 
-  /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng hoặc bài luyện trong buổi. */
-  /** Vẽ minh họa cho một bài giảng/bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
+  /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng/bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
   async illustrate(id: string, eventId: string): Promise<Session> {
-    {
-      const s = await this.get(id);
-      const ev = s.events.find((e) => e.id === eventId);
-      if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
-      const settings = await this.d.loadSettings();
-      const ref = settings.roles.illustrator;
-      const engine = this.d.engineFor(ref);
-      const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
-      const res = await runStructured(engine, {
-        role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
-        prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
-        model: ref.model, effort: ref.effort, signal: new AbortController().signal,
-        meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
-      }, Illustration, (o) => (o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []));
-      const o = res.output;
-      const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
-      const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
-      await this.idle(id);
-      const release = this.lock(id);
-      try {
-        const cur = await this.get(id);
-        const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
-        await this.save(next);
-        return next;
-      } finally {
-        release();
-      }
+    const s = await this.get(id);
+    const ev = s.events.find((e) => e.id === eventId);
+    if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
+    const settings = await this.d.loadSettings();
+    const ref = settings.roles.illustrator;
+    const engine = this.d.engineFor(ref);
+    const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
+    const res = await runStructured(engine, {
+      role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
+      prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
+      model: ref.model, effort: ref.effort, signal: new AbortController().signal,
+      meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
+    }, Illustration, (o) => (o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []));
+    const o = res.output;
+    const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
+    const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
+    await this.idle(id);
+    const release = this.lock(id);
+    try {
+      const cur = await this.get(id);
+      const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
     }
   }
 
@@ -401,7 +412,7 @@ export class Orchestrator {
     const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor });
     let added = 0;
     const touched = new Set<string>();
-    const graph = await this.graph.change((g) => {
+    await this.graph.change((g) => {
       let cur = g;
       for (const x of extractions) {
         const r = mergeExtraction(cur, x, subjectId, this.now(), () => this.newId());
@@ -414,8 +425,7 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
-    const all = await this.d.sessions.all();
-    await this.d.exporter?.exportClaims?.(graph, [...touched], new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]))).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+    this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
 
@@ -692,23 +702,7 @@ export class Orchestrator {
     return { claims: g.claims.filter((c) => ids.has(c.id)), premises: g.claims.filter((c) => pre.has(c.id)).slice(0, 15) };
   }
 
-  /** Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra. */
-  private async recordPractice(r: { claimIds: string[]; correct: boolean }): Promise<void> {
-    const now = this.now();
-    await this.graph.change((g) => ({
-      graph: {
-        ...g,
-        claims: g.claims.map((c) => (r.claimIds.includes(c.id)
-          ? { ...c, evidence: { correct: c.evidence.correct + (r.correct ? 1 : 0), total: c.evidence.total + 1 }, updatedAt: now }
-          : c)),
-      },
-      out: null,
-    }));
-    // Mức hiểu trong note Obsidian của các mệnh đề này vừa đổi.
-    await this.exportClaimIds(r.claimIds);
-  }
 
-  /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
   /** Mệnh đề cũ gần với nút đang giảng (không tính mệnh đề của chính buổi này), để teacher nối bài với điều đã biết. */
   private async priorFor(s: Session): Promise<GraphData["claims"]> {
     const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
@@ -717,6 +711,7 @@ export class Orchestrator {
     return relatedClaims(graph, query, subjectOf(s), 16).filter((c) => !c.sources.some((x) => x.sessionId === s.id)).slice(0, 8);
   }
 
+  /** Mệnh đề cũ gần với buổi này, để extractor nối vào thay vì tạo trùng. */
   private async relatedFor(s: Session): Promise<GraphData["claims"]> {
     const [graph, subjectOf] = await Promise.all([this.graph.load(), this.subjects.resolver()]);
     const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
@@ -727,12 +722,11 @@ export class Orchestrator {
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
   private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[]): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
-    const { graph, touched } = await this.graph.change((g) => {
+    const { touched } = await this.graph.change((g) => {
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
       return { graph: r.graph, out: r };
     });
-    const sessions = new Map(all.map((a) => [a.id, { title: a.title, createdAt: a.createdAt }]));
-    await this.d.exporter?.exportClaims?.(graph, touched, sessions).catch((e) => console.error("Xuất mệnh đề sang Obsidian lỗi:", e));
+    this.exportClaimIds(touched);
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
@@ -780,7 +774,8 @@ export class Orchestrator {
       }
       if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);
       if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
-      if (result.practiceResult) await this.recordPractice(result.practiceResult);
+      // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
+      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt;
       const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
@@ -826,7 +821,8 @@ export class Orchestrator {
   private async save(s: Session): Promise<void> {
     await this.d.sessions.save(s);
     this.d.hub.publish(s);
-    if (this.d.exporter) await this.d.exporter.exportSession(s).catch((e) => console.error("Xuất buổi học sang Obsidian lỗi:", e));
+    // Chạy nền: ghi note không được làm chậm lượt học (vault trên ổ Windows có thể chậm).
+    if (this.d.exporter) void this.d.exporter.exportSession(s).catch((e) => console.error("Xuất buổi học sang Obsidian lỗi:", e));
   }
 
   private async attach(s: Session, m: MaterialInput): Promise<Session> {

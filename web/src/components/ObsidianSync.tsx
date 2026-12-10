@@ -6,23 +6,31 @@ import { relTime } from "../labels";
 import { ErrorNote } from "./ErrorNote";
 import { Button } from "./ui/button";
 
-/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. */
-export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
+/** Trạng thái đồng bộ (tải lại khi dep đổi) và run() cho một thao tác trả trạng thái mới, kèm busy/lỗi. */
+function useSyncStatus(dep?: unknown) {
   const [st, setSt] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.obsidianSync().then(setSt).catch((e) => setError((e as Error).message)); }, [vaultSet]);
-  const now = async () => {
+  useEffect(() => { api.obsidianSync().then(setSt).catch((e) => setError((e as Error).message)); }, [dep]);
+  const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
     setBusy(true);
     setError(null);
     try {
-      setSt(await api.obsidianSyncNow());
+      setSt(await fn());
+      after?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  return { st, busy, error, run };
+}
+
+/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. */
+export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
+  const { st, busy, error, run } = useSyncStatus(vaultSet);
+  const now = () => run(api.obsidianSyncNow);
   if (!vaultSet) return <p className="text-[13px] text-muted">Nhập đường dẫn vault ở trên để bật.</p>;
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
@@ -39,24 +47,10 @@ export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
 
 /** Trang Đồ thị: mệnh đề có note bị xóa trong Obsidian; xóa hẳn khỏi đồ thị hoặc ghi lại note. */
 export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
-  const [st, setSt] = useState<SyncStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.obsidianSync().then(setSt).catch(() => {}); }, []);
+  const { st, busy, error, run } = useSyncStatus();
   const items = st?.pendingDeletes ?? [];
   if (!items.length) return null;
-  const act = async (action: "delete" | "restore") => {
-    setBusy(true);
-    setError(null);
-    try {
-      setSt(await api.obsidianDeletions(items.map((x) => x.id), action));
-      onChanged();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const act = (action: "delete" | "restore") => run(() => api.obsidianDeletions(items.map((x) => x.id), action), onChanged);
   return (
     <div role="status" className="mx-6 mb-3 flex items-start gap-4 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
       <div className="min-w-0 flex-1">

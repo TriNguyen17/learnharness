@@ -10,7 +10,7 @@ import { writeTextAtomic } from "./store/files";
 export const NOTES = "## Ghi chú của tôi";
 export const DIR = "LearnHarness";
 export const SESSIONS = "Buổi học";
-const PROFILE_FILE = "Hồ sơ của tôi.md";
+export const PROFILE_FILE = "Hồ sơ của tôi.md";
 
 const LEVEL = { beginner: "Mới bắt đầu", basic: "Cơ bản", solid: "Vững", advanced: "Nâng cao" } as const;
 const TOPIC = { solid: "vững", shaky: "lung lay", misconception: "hiểu sai", unknown: "chưa biết" } as const;
@@ -179,34 +179,4 @@ export async function writeManaged(path: string, render: (existing: string | nul
   const text = render(existing);
   await writeTextAtomic(path, text);
   return text;
-}
-
-export class ObsidianExporter implements Exporter {
-  constructor(private readonly vaultPath: () => Promise<string | null>) {}
-
-  async exportSession(s: Session): Promise<void> {
-    const vault = await this.vaultPath();
-    if (!vault || s.kind !== "learn") return;
-    const dir = join(vault, DIR, SESSIONS);
-    await mkdir(dir, { recursive: true });
-    await writeManaged(join(dir, noteFileName(s.title, s.createdAt, s.id)), (ex) => renderSessionNote(s, ex));
-  }
-
-  /** Ghi note cho các mệnh đề vừa thêm hoặc đổi, và các mệnh đề nối với chúng (để link hai chiều đúng). */
-  async exportClaims(g: GraphData, ids: string[], sessions: Map<string, { title: string; createdAt: string }>): Promise<void> {
-    const vault = await this.vaultPath();
-    if (!vault || !ids.length) return;
-    const dir = join(vault, DIR, KNOWLEDGE);
-    await mkdir(dir, { recursive: true });
-    const want = new Set(ids);
-    for (const e of g.edges) if (want.has(e.from) || want.has(e.to)) { want.add(e.from); want.add(e.to); }
-    for (const c of g.claims) if (want.has(c.id)) await writeManaged(join(dir, claimFileName(c)), (ex) => renderClaimNote(c, g, sessions, ex));
-  }
-
-  async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
-    const vault = await this.vaultPath();
-    if (!vault) return;
-    await mkdir(join(vault, DIR), { recursive: true });
-    await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
-  }
 }

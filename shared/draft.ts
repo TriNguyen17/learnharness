@@ -4,6 +4,9 @@
  */
 export const DRAFT_FIELDS = ["markdown", "feedback", "prompt"] as const;
 
+/** Chữ AI đang viết dở của lượt đang chạy (bắt đầu lúc startedAt); server gửi qua SSE, không lưu xuống đĩa. */
+export type Draft = { startedAt: string | null; text: string };
+
 const ESC: Record<string, string> = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
 
 /** Đọc một chuỗi JSON bắt đầu sau dấu nháy mở. Chuỗi chưa đóng thì trả phần đã đọc được, bỏ escape còn dở. */

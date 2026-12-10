@@ -1,58 +1,57 @@
+import type { Draft } from "../shared/draft";
 import type { Session } from "../shared/schemas";
 
-type Listener = (s: Session) => void;
-/** Chữ AI đang viết dở của lượt đang chạy (bắt đầu lúc startedAt). Không lưu xuống đĩa. */
-export type Draft = { startedAt: string | null; text: string };
-type DraftListener = (d: Draft) => void;
+export type { Draft };
 
-/** Phát session mới cho người nghe (SSE) và giữ AbortController của lượt đang chạy. */
-export class SessionHub {
-  private readonly listeners = new Map<string, Set<Listener>>();
-  private readonly controllers = new Map<string, AbortController>();
-  private readonly draftListeners = new Map<string, Set<DraftListener>>();
+/** Người nghe theo id; id "*" nghe mọi id. Lỗi của một người nghe không chặn người khác. */
+class Listeners<T> {
+  private readonly byId = new Map<string, Set<(v: T) => void>>();
 
-  /** id "*" nghe mọi session. Trả hàm hủy đăng ký. */
-  subscribe(id: string, fn: Listener): () => void {
-    let set = this.listeners.get(id);
-    if (!set) this.listeners.set(id, (set = new Set()));
+  on(id: string, fn: (v: T) => void): () => void {
+    let set = this.byId.get(id);
+    if (!set) this.byId.set(id, (set = new Set()));
     set.add(fn);
     return () => {
       set.delete(fn);
-      if (!set.size) this.listeners.delete(id);
+      if (!set.size) this.byId.delete(id);
     };
   }
 
-  publish(s: Session): void {
-    for (const key of [s.id, "*"]) {
-      for (const fn of this.listeners.get(key) ?? []) {
+  emit(ids: string[], v: T): void {
+    for (const id of ids) {
+      for (const fn of this.byId.get(id) ?? []) {
         try {
-          fn(s);
+          fn(v);
         } catch (e) {
           console.error("hub listener lỗi:", e);
         }
       }
     }
   }
+}
+
+/** Phát session mới cho người nghe (SSE) và giữ AbortController của lượt đang chạy. */
+export class SessionHub {
+  private readonly sessions = new Listeners<Session>();
+  private readonly drafts = new Listeners<Draft>();
+  private readonly controllers = new Map<string, AbortController>();
+
+  /** id "*" nghe mọi session. Trả hàm hủy đăng ký. */
+  subscribe(id: string, fn: (s: Session) => void): () => void {
+    return this.sessions.on(id, fn);
+  }
+
+  publish(s: Session): void {
+    this.sessions.emit([s.id, "*"], s);
+  }
 
   /** Nghe bản nháp của một session. Trả hàm hủy đăng ký. */
-  subscribeDraft(id: string, fn: DraftListener): () => void {
-    let set = this.draftListeners.get(id);
-    if (!set) this.draftListeners.set(id, (set = new Set()));
-    set.add(fn);
-    return () => {
-      set.delete(fn);
-      if (!set.size) this.draftListeners.delete(id);
-    };
+  subscribeDraft(id: string, fn: (d: Draft) => void): () => void {
+    return this.drafts.on(id, fn);
   }
 
   publishDraft(id: string, d: Draft): void {
-    for (const fn of this.draftListeners.get(id) ?? []) {
-      try {
-        fn(d);
-      } catch (e) {
-        console.error("hub draft listener lỗi:", e);
-      }
-    }
+    this.drafts.emit([id], d);
   }
 
   setController(id: string, c: AbortController): void {

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
+import type { Draft } from "../../shared/draft";
 import type { Session } from "../../shared/schemas";
 
-/** Chữ AI đang viết dở của lượt đang chạy; mất khi lượt xong (bản lưu thay vào) hoặc lượt khác bắt đầu. */
-export type Draft = { startedAt: string | null; text: string };
+// Bản nháp mất khi lượt xong (bản lưu thay vào) hoặc lượt khác bắt đầu.
 
 const stillRunning = (s: Session, d: Draft) => s.turn.status === "running" && s.turn.startedAt === d.startedAt;
 

@@ -2,9 +2,19 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { ObsidianExporter, noteFileName, renderProfileNote, renderSessionNote } from "../server/obsidian";
+import { noteFileName, renderProfileNote, renderSessionNote } from "../server/obsidian";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
+import { ObsidianSync } from "../server/obsidian-sync";
+import { CardStore } from "../server/store/cards";
+import { GraphStore } from "../server/store/graph";
+
+/** ObsidianSync với kho dữ liệu tạm, chỉ để ghi note (không có mệnh đề). */
+async function syncFor(vault: string | null): Promise<ObsidianSync> {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync-data-"));
+  return new ObsidianSync({ dir, graph: new GraphStore(dir), cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map() });
+}
+
 
 const at = "2026-12-10T08:00:00.000Z";
 const full = (): Session => makeSession({
@@ -52,7 +62,7 @@ test("re-render keeps everything from '## Ghi chú của tôi' down; appends an 
 
 test("exportSession writes under LearnHarness/Buổi học/ and refuses a file without lh_managed: true", async () => {
   const vault = await mkdtemp(join(tmpdir(), "lh-vault-"));
-  const ex = new ObsidianExporter(async () => vault);
+  const ex = await syncFor(vault);
   await ex.exportSession(full());
   const dir = join(vault, "LearnHarness", "Buổi học");
   expect(await readdir(dir)).toEqual(["2026-12-10 - Đạo hàm (s1).md"]);
@@ -66,7 +76,7 @@ test("exportSession writes under LearnHarness/Buổi học/ and refuses a file w
 });
 
 test("exporter does nothing when vaultPath is null", async () => {
-  const ex = new ObsidianExporter(async () => null);
+  const ex = await syncFor(null);
   await ex.exportSession(full());
   await ex.exportProfile({ version: 1, updatedAt: at, interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null }, { answered: 0, avgConfidence: null, accuracy: null, gap: null });
 });

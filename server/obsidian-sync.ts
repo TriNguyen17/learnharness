@@ -10,8 +10,8 @@ import { z } from "zod";
 import { wouldCycle, type Edge, type GraphData } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
-  DIR, KNOWLEDGE, NOTES, ObsidianExporter, SESSIONS,
-  claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderSessionNote, writeManaged,
+  DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
+  claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, writeManaged,
 } from "./obsidian";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
@@ -34,7 +34,7 @@ const StateFile = z.strictObject({
   errors: z.array(z.string()).default([]),
 });
 type State = z.infer<typeof StateFile>;
-const emptyState = (): State => ({ version: 1, vaultPath: null, claims: {}, sessions: {}, sessionNotes: {}, pendingDeletes: [], lastSync: null, errors: [] });
+const emptyState = (): State => StateFile.parse({ version: 1 });
 
 export const MAX_CLAIM_TEXT = 500;
 export const SYNC_FILE = "obsidian-sync.json";
@@ -42,6 +42,13 @@ const hash = (t: string) => createHash("sha1").update(t).digest("hex");
 type SessionMeta = Map<string, { title: string; createdAt: string }>;
 
 const ID = /^[A-Za-z0-9_-]+$/;
+
+/** lh_id trong frontmatter của note do app tạo; null nếu thiếu hoặc không phải id hợp lệ. */
+export function frontmatterId(raw: string): string | null {
+  const fm = raw.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
+  const id = fm?.[1].match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
+  return id && ID.test(id) ? id : null;
+}
 
 export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; conclusions: string[]; note: string };
 
@@ -55,13 +62,10 @@ function linkTargets(lines: string[]): string[] {
 /** Đọc ngược một note mệnh đề do renderClaimNote tạo (có thể đã bị người học sửa). */
 export function parseClaimNote(raw: string): ParsedClaimNote {
   const t = raw.replace(/\r\n/g, "\n");
-  const fm = t.match(/^---\n([\s\S]*?)\n---\n?/);
-  const rawId = fm?.[1].match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
-  const id = rawId && ID.test(rawId) ? rawId : null;
+  const fm = t.match(/^---\n[\s\S]*?\n---\n?/);
   const body = fm ? t.slice(fm[0].length) : t;
   const ni = body.indexOf(NOTES);
   const main = ni >= 0 ? body.slice(0, ni) : body;
-  const note = ni >= 0 ? body.slice(ni + NOTES.length).trim() : "";
   const text: string[] = [];
   const sections = new Map<string, string[]>();
   let section: string | null = null;
@@ -77,11 +81,11 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
     else text.push(line);
   }
   return {
-    id,
+    id: frontmatterId(t),
     text: text.join(" ").replace(/\s+/g, " ").trim(),
     premises: linkTargets(sections.get("Tiền đề") ?? []),
     conclusions: linkTargets(sections.get("Dẫn tới") ?? []),
-    note,
+    note: userNotesOf(body),
   };
 }
 
@@ -159,11 +163,46 @@ export function applyClaimNote(
   return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors };
 }
 
+/**
+ * Ghi note do app quản lý vào dir/file. Tên file đổi (tiêu đề hoặc câu mệnh đề đổi) thì mang nội dung cũ sang
+ * để giữ phần ghi chú của người học, rồi xóa file cũ (chỉ khi đó là note của app).
+ */
+async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string): Promise<{ text: string; mtime: number }> {
+  const old = prevFile && prevFile !== file ? await readOrNull(join(dir, prevFile)) : null;
+  const carry = old !== null && isManaged(old) ? old : null;
+  const path = join(dir, file);
+  const text = await writeManaged(path, (ex) => render(ex ?? carry));
+  if (carry !== null) await unlink(join(dir, prevFile!)).catch(() => {});
+  return { text, mtime: (await stat(path)).mtimeMs };
+}
+
+/**
+ * Note .md trong dir có mtime khác lần trước (theo entries). Vault trên /mnt/c chậm, nên stat và đọc song song từng loạt.
+ * same: id của note không đổi; changed: note của app có thay đổi (đã đọc nội dung).
+ */
+async function scanNotes(dir: string, listing: string[], entries: Record<string, { file: string; mtime: number }>) {
+  const byFile = new Map(Object.entries(entries).map(([id, e]) => [e.file, id]));
+  const same: string[] = [];
+  const changed: { file: string; mtime: number; raw: string }[] = [];
+  const files = listing.filter((f) => f.endsWith(".md"));
+  for (let i = 0; i < files.length; i += 16) {
+    await Promise.all(files.slice(i, i + 16).map(async (file) => {
+      const path = join(dir, file);
+      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
+      if (mtime === null) return;
+      const known = byFile.get(file);
+      if (known && entries[known].mtime === mtime) return void same.push(known);
+      const raw = await readOrNull(path);
+      if (raw !== null && isManaged(raw)) changed.push({ file, mtime, raw });
+    }));
+  }
+  return { same, changed };
+}
+
 export type SyncStatus = { enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[] };
 
 export class ObsidianSync implements Exporter {
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly profiles: ObsidianExporter;
 
   constructor(private readonly d: {
     dir: string;
@@ -173,9 +212,7 @@ export class ObsidianSync implements Exporter {
     /** Tiêu đề và ngày tạo của mọi buổi học, để dựng link tới note buổi học. */
     sessions: () => Promise<SessionMeta>;
     now?: () => string;
-  }) {
-    this.profiles = new ObsidianExporter(d.vaultPath);
-  }
+  }) {}
 
   private now(): string {
     return this.d.now?.() ?? new Date().toISOString();
@@ -203,8 +240,11 @@ export class ObsidianSync implements Exporter {
     return r;
   }
 
-  exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
-    return this.profiles.exportProfile(p, c);
+  async exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
+    const vault = await this.d.vaultPath();
+    if (!vault) return;
+    await mkdir(join(vault, DIR), { recursive: true });
+    await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
   }
 
   async sessionNotes(): Promise<Record<string, string>> {
@@ -219,30 +259,24 @@ export class ObsidianSync implements Exporter {
       const dir = join(vault, DIR, SESSIONS);
       await mkdir(dir, { recursive: true });
       const file = noteFileName(s.title, s.createdAt, s.id);
-      const path = join(dir, file);
-      const prev = st.sessions[s.id];
-      // Tiêu đề đổi thì tên file đổi: mang phần ghi chú sang file mới rồi xóa file cũ.
-      const old = prev && prev.file !== file ? await readOrNull(join(dir, prev.file)) : null;
-      const carry = old !== null && isManaged(old) ? old : null;
-      const text = await writeManaged(path, (ex) => renderSessionNote(s, ex ?? carry));
-      if (carry !== null) await unlink(join(dir, prev!.file)).catch(() => {});
+      const { text, mtime } = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex));
       const note = userNotesOf(text);
       if (note) st.sessionNotes[s.id] = note;
       else delete st.sessionNotes[s.id];
-      st.sessions[s.id] = { file, hash: hash(text), mtime: (await stat(path)).mtimeMs, pre: [], post: [] };
+      st.sessions[s.id] = { file, hash: hash(text), mtime, pre: [], post: [] };
       await this.save(st);
     });
   }
 
   /** Trước khi ghi đè, kéo các chỗ người học vừa sửa về; rồi ghi note của các mệnh đề và hàng xóm. */
-  exportClaims(_g: GraphData, ids: string[], sessions: SessionMeta): Promise<void> {
+  exportClaims(ids: string[]): Promise<void> {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
       if (!vault || !ids.length) return;
       const st = await this.loadFor(vault);
       const errors: string[] = [];
       const pulled = await this.pullClaims(vault, st, errors);
-      await this.writeClaims(vault, st, [...ids, ...pulled], sessions, errors);
+      await this.writeClaims(vault, st, [...ids, ...pulled], await this.d.sessions(), errors);
       if (errors.length) st.errors = errors;
       await this.save(st);
     });
@@ -325,22 +359,11 @@ export class ObsidianSync implements Exporter {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT" || Object.keys(st.claims).length) errors.push(`Không đọc được thư mục ${dir}: ${(e as Error).message}`);
       return [];
     }
-    const files = listing.filter((f) => f.endsWith(".md"));
-    const byFile = new Map(Object.entries(st.claims).map(([id, e]) => [e.file, id]));
-    const seen = new Set<string>();
+    const { same, changed } = await scanNotes(dir, listing, st.claims);
+    const seen = new Set(same);
     const edited: { parsed: ParsedClaimNote; mtime: number; last: { pre: string[]; post: string[] } }[] = [];
     const firstSeen: ParsedClaimNote[] = [];
-    for (const file of files) {
-      const path = join(dir, file);
-      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
-      if (mtime === null) continue;
-      const known = byFile.get(file);
-      if (known && st.claims[known].mtime === mtime) {
-        seen.add(known);
-        continue;
-      }
-      const raw = await readOrNull(path);
-      if (raw === null || !isManaged(raw)) continue;
+    for (const { file, mtime, raw } of changed) {
       const parsed = parseClaimNote(raw);
       if (!parsed.id) continue;
       seen.add(parsed.id);
@@ -354,7 +377,8 @@ export class ObsidianSync implements Exporter {
     // Note sửa sau cùng thắng khi hai note nói khác nhau về cùng một cạnh.
     edited.sort((a, b) => a.mtime - b.mtime);
     const now = this.now();
-    const touched = await this.d.graph.change((g) => {
+    // Không có note nào đổi thì không ghi lại graph.json (lần quét mỗi phút thường là vậy).
+    const touched = !edited.length && !firstSeen.length ? [] : await this.d.graph.change((g) => {
       let graph = g;
       const out = new Set<string>();
       for (const { parsed, last } of edited) {
@@ -388,17 +412,10 @@ export class ObsidianSync implements Exporter {
 
   private async pullSessions(vault: string, st: State): Promise<void> {
     const dir = join(vault, DIR, SESSIONS);
-    const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".md"));
-    const byFile = new Map(Object.entries(st.sessions).map(([id, e]) => [e.file, id]));
-    for (const file of files) {
-      const path = join(dir, file);
-      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
-      const known = byFile.get(file);
-      if (mtime === null || (known && st.sessions[known].mtime === mtime)) continue;
-      const raw = await readOrNull(path);
-      if (raw === null || !isManaged(raw)) continue;
-      const id = raw.replace(/\r\n/g, "\n").match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
-      if (!id || !ID.test(id)) continue;
+    const { changed } = await scanNotes(dir, await readdir(dir).catch(() => []), st.sessions);
+    for (const { file, mtime, raw } of changed) {
+      const id = frontmatterId(raw);
+      if (!id) continue;
       const note = userNotesOf(raw);
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
@@ -420,15 +437,10 @@ export class ObsidianSync implements Exporter {
     for (const c of g.claims) {
       if (!want.has(c.id) || (skipPending && st.pendingDeletes.includes(c.id))) continue;
       const file = claimFileName(c);
-      const path = join(dir, file);
-      const prev = st.claims[c.id];
       try {
-        const old = prev && prev.file !== file ? await readOrNull(join(dir, prev.file)) : null;
-        const carry = old !== null && isManaged(old) ? old : null;
-        const text = await writeManaged(path, (ex) => renderClaimNote(c, g, sessions, ex ?? carry));
-        if (carry !== null) await unlink(join(dir, prev!.file)).catch(() => {});
+        const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex));
         st.claims[c.id] = {
-          file, hash: hash(text), mtime: (await stat(path)).mtimeMs,
+          file, hash: hash(text), mtime,
           pre: g.edges.filter((e) => e.to === c.id).map((e) => e.from), post: g.edges.filter((e) => e.from === c.id).map((e) => e.to),
         };
       } catch (e) {

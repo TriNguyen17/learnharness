@@ -23,7 +23,7 @@ import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
 import { MAX_IMPORT, listVaultNotes } from "./importer";
-import { SubjectInput, SubjectInputError, SubjectNotFound, SubjectStore } from "./store/subjects";
+import { SubjectInput, SubjectInputError, SubjectNotFound } from "./store/subjects";
 import { loadSettings, saveSettings } from "./store/settings";
 
 export type AppDeps = {
@@ -76,7 +76,7 @@ export function createApp(d: AppDeps): Hono {
   const store = new SessionStore(d.dir);
   const subjects = d.orch.subjects;
   const voice = new VoiceRelay();
-  const graphStore = d.orch.graphs;
+  const graphStore = d.orch.graph;
   const cards = d.cards ?? new CardStore(d.dir);
   const focus = new FocusStore(d.dir);
 
@@ -251,13 +251,7 @@ export function createApp(d: AppDeps): Hono {
     const { rating } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }));
     const card = await cards.review(c.req.param("id"), rating);
     // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa.
-    if (card.claimId) {
-      await graphStore.change((g) => ({
-        graph: { ...g, claims: g.claims.map((x) => (x.id === card.claimId ? { ...x, evidence: { correct: x.evidence.correct + (rating >= 3 ? 1 : 0), total: x.evidence.total + 1 } } : x)) },
-        out: null,
-      }));
-      await d.orch.exportClaimIds([card.claimId]);
-    }
+    if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3);
     return c.json(card);
   });
   app.post("/api/cards/feedback", async (c) => {
@@ -348,34 +342,30 @@ export function createApp(d: AppDeps): Hono {
     const id = c.req.param("id");
     if (!(await store.load(id))) throw new NotFoundError();
     return streamSSE(c, async (stream) => {
-      const send = (s: Session) => stream.writeSSE({ event: "session", data: JSON.stringify(s) }).catch(() => {});
-      // Đăng ký nghe trước rồi mới đọc, để không lỡ lần publish xảy ra giữa hai bước; gửi theo thứ tự updatedAt.
-      let ready = false;
+      // Mọi lần ghi (session đầu tiên, bản publish, bản nháp) đi qua một chuỗi promise nên giữ đúng thứ tự.
+      // Đăng ký nghe trước rồi mới đọc, để không lỡ lần publish xảy ra giữa hai bước; session cũ hơn bản đã gửi thì bỏ.
+      let chain = Promise.resolve();
       let lastAt = "";
-      const queued: Session[] = [];
-      const off = d.hub.subscribe(id, (s) => {
-        if (!ready) return void queued.push(s);
-        if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; void send(s); }
-      });
-      // Bản nháp chỉ gửi sau khi đã gửi session đầu tiên, để client biết lượt nào đang chạy.
-      const offDraft = d.hub.subscribeDraft(id, (dr) => {
-        if (ready) void stream.writeSSE({ event: "draft", data: JSON.stringify(dr) }).catch(() => {});
-      });
+      const write = (event: string, data: unknown) => {
+        chain = chain.then(() => stream.writeSSE({ event, data: JSON.stringify(data) })).catch(() => {});
+      };
+      const sendSession = (s: Session) => {
+        chain = chain.then(async () => {
+          if (s.updatedAt < lastAt) return;
+          lastAt = s.updatedAt;
+          await stream.writeSSE({ event: "session", data: JSON.stringify(s) });
+        }).catch(() => {});
+      };
+      const off = d.hub.subscribe(id, sendSession);
+      // Bản nháp tới trước session đầu tiên thì client tự bỏ qua (chưa biết lượt nào đang chạy).
+      const offDraft = d.hub.subscribeDraft(id, (dr) => write("draft", dr));
       const first = await store.load(id);
+      if (first) sendSession(first);
       const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
       const closed = new Promise<void>((resolve) => {
         stream.onAbort(resolve);
         c.req.raw.signal.addEventListener("abort", () => resolve());
       });
-      // Bản publish tới trong lúc đang gửi vẫn vào queued: gửi tiếp tới khi hết rồi mới chuyển sang gửi trực tiếp.
-      let batch: (Session | null)[] = [first, ...queued.splice(0)];
-      while (batch.length) {
-        for (const s of batch.filter((x): x is Session => !!x).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
-          if (s.updatedAt >= lastAt) { lastAt = s.updatedAt; await send(s); }
-        }
-        batch = queued.splice(0);
-      }
-      ready = true;
       await closed;
       clearInterval(ping);
       off();

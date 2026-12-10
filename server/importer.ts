@@ -1,7 +1,7 @@
 // Nhập ghi chú người học tự viết (vault Obsidian hoặc file .md/.txt thả vào) thành mệnh đề trong đồ thị.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { MASTERY_LABEL, mastery, relatedClaims, type GraphData } from "../shared/graph";
+import { claimLine, relatedClaims, type GraphData } from "../shared/graph";
 import { ExtractTurn, type ModelRef, type Settings } from "../shared/schemas";
 import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
@@ -72,7 +72,7 @@ export async function extractNotes(
     const related = relatedClaims(graph, batch.map((n) => n.text).join(" ").slice(0, 8000), subjectId, 60);
     const prompt = [
       `# Ghi chú của người học (nhãn trong ngoặc vuông)\n${batch.map((n, i) => `## [n${i + 1}] ${n.path}\n${n.text}`).join("\n\n")}`,
-      related.length ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${related.map((c) => `- [${c.id}] ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}` : "# Mệnh đề đã có trong đồ thị\n(chưa có mệnh đề liên quan)",
+      related.length ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${related.map((c) => claimLine(c, true)).join("\n")}` : "# Mệnh đề đã có trong đồ thị\n(chưa có mệnh đề liên quan)",
       "# Việc cần làm lượt này\nĐây là ghi chú người học tự viết, không phải buổi học. Rút mệnh đề nguyên tử từ các ghi chú theo hướng dẫn vai trò; `nodeId` là nhãn của ghi chú chứa mệnh đề đó (n1, n2…). Chỉ ghi điều có trong ghi chú.",
     ].join("\n\n");
     const oldIds = new Set(related.map((c) => c.id));

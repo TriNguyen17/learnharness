@@ -9,7 +9,6 @@ import { teacher } from "../server/agents/teacher";
 import { childEnv } from "../server/engines/claude";
 import { FakeEngine } from "../server/engines/fake";
 import { SessionHub } from "../server/hub";
-import { ObsidianExporter } from "../server/obsidian";
 import { ConflictError, Orchestrator } from "../server/orchestrator";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
@@ -18,6 +17,16 @@ import { reviewAccuracy } from "../shared/review";
 import type { Session, SessionEvent } from "../shared/schemas";
 import { parseChoice } from "../web/src/voice";
 import { answer, choiceQ, makeSession } from "./helpers";
+import { ObsidianSync } from "../server/obsidian-sync";
+import { CardStore } from "../server/store/cards";
+import { GraphStore } from "../server/store/graph";
+
+/** ObsidianSync với kho dữ liệu tạm, chỉ để ghi note (không có mệnh đề). */
+async function syncFor(vault: string | null): Promise<ObsidianSync> {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync-data-"));
+  return new ObsidianSync({ dir, graph: new GraphStore(dir), cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map() });
+}
+
 
 const at = "2026-12-10T08:00:00.000Z";
 const probeAsk = { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
@@ -94,7 +103,7 @@ test("planner prompt after stop_probe lists the probe answers given so far", () 
 
 test("two sessions with the same title on the same day get separate Obsidian notes", async () => {
   const vault = await mkdtemp(join(tmpdir(), "lh-vault2-"));
-  const ex = new ObsidianExporter(async () => vault);
+  const ex = await syncFor(vault);
   await ex.exportSession(makeSession({ id: "aaaaaaaa1", title: "Ôn lại: X" }));
   await ex.exportSession(makeSession({ id: "bbbbbbbb2", title: "Ôn lại: X" }));
   expect((await readdir(join(vault, "LearnHarness", "Buổi học"))).sort()).toHaveLength(2);

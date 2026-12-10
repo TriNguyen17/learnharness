@@ -1,5 +1,5 @@
 // Vai extractor: sau khi buổi học xong, rút mệnh đề nguyên tử và chuỗi suy luận để nối vào đồ thị tri thức chung.
-import { MASTERY_LABEL, mastery } from "../../shared/graph";
+import { claimLine } from "../../shared/graph";
 import { ExtractTurn } from "../../shared/schemas";
 import type { Extraction } from "../graph";
 import { join, questionAnswers, type Role } from "./role";
@@ -39,7 +39,7 @@ export const extractor: Role<ExtractTurn> = {
         : "",
       finish ? `# Tổng kết\n${finish.feedback}${finish.gaps.length ? `\nCòn hổng: ${finish.gaps.join("; ")}` : ""}` : "",
       ctx.related?.length
-        ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${ctx.related.map((c) => `- [${c.id}] ${c.text} (${MASTERY_LABEL[mastery(c)]})`).join("\n")}`
+        ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${ctx.related.map((c) => claimLine(c, true)).join("\n")}`
         : "# Mệnh đề đã có trong đồ thị\n(chưa có mệnh đề liên quan)",
       `# Việc cần làm lượt này\nRút tối đa ${MAX_CLAIMS} mệnh đề nguyên tử từ buổi học, nối chúng với nhau và với mệnh đề đã có, theo hướng dẫn vai trò.`,
     ]);

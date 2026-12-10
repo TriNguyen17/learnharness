@@ -37,7 +37,7 @@ async function setup(g: GraphData = { version: 1, claims: [A, B, C], edges: [{ f
   const kdir = join(vault, "LearnHarness", "Kiến thức");
   const fileOf = async (id: string) => (await readdir(kdir)).find((f) => f.includes(`(${id.slice(0, 6)})`));
   const pathOf = async (id: string) => join(kdir, (await fileOf(id))!);
-  await sync.exportClaims(await graph.load(), [A.id, B.id, C.id], sessions);
+  await sync.exportClaims([A.id, B.id, C.id]);
   return { dir, vault, graph, cards, sync, kdir, fileOf, pathOf, sessions };
 }
 
@@ -90,7 +90,7 @@ test("an app export right after the learner edits a note pulls the edit first in
   await edit(await t.pathOf(C.id), (x) => x.replace(C.text, "Vận tốc tức thời là đạo hàm của vị trí"));
   // Ví dụ: buổi luyện tập vừa đổi mức hiểu của C.
   await t.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.id === C.id ? { ...c, evidence: { correct: 1, total: 1 } } : c)) }, out: null }));
-  await t.sync.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  await t.sync.exportClaims([C.id]);
   const c = (await t.graph.load()).claims.find((x) => x.id === C.id)!;
   expect(c.text).toBe("Vận tốc tức thời là đạo hàm của vị trí");
   const note = await readFile(await t.pathOf(C.id), "utf8");
@@ -107,7 +107,7 @@ test("a deleted note waits for confirmation; delete removes the claim, its edges
   expect(st.pendingDeletes.map((x) => x.id).sort()).toEqual([A.id, C.id]);
   expect((await t.graph.load()).claims).toHaveLength(3);
   // Lần quét sau không ghi lại note đang chờ xóa.
-  await t.sync.exportClaims(await t.graph.load(), [B.id], t.sessions);
+  await t.sync.exportClaims([B.id]);
   expect(await t.fileOf(A.id)).toBeUndefined();
 
   st = await t.sync.resolveDeletes([A.id], "delete");
@@ -152,7 +152,7 @@ test("an edge the app adds after a note was written survives the learner editing
   // Người học chỉ viết ghi chú ở note của B; trước lần quét, buổi học mới thêm cạnh C → B.
   await edit(await t.pathOf(B.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nghi chú mới\n"));
   await t.graph.change((g) => ({ graph: { ...g, edges: [...g.edges, { from: C.id, to: B.id }] }, out: null }));
-  await t.sync.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  await t.sync.exportClaims([C.id]);
   const g = await t.graph.load();
   expect(g.edges).toContainEqual({ from: C.id, to: B.id });
   expect(g.edges).toContainEqual({ from: A.id, to: B.id });
@@ -163,7 +163,7 @@ test("switching to another vault does not report the old vault's notes as delete
   const t = await setup();
   const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
   const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => other, sessions: async () => t.sessions });
-  await sync2.exportClaims(await t.graph.load(), [C.id], t.sessions);
+  await sync2.exportClaims([C.id]);
   const st = await sync2.pull();
   expect(st.pendingDeletes).toEqual([]);
   expect((await readdir(join(other, "LearnHarness", "Kiến thức"))).length).toBe(1);
