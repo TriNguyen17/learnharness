@@ -1,0 +1,208 @@
+import { topoOrder } from "../../shared/plan";
+import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
+import { selectExcerpts } from "../materials";
+import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion } from "./context";
+import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
+
+export const MAX_MARKDOWN = 4000;
+const MATERIAL_BUDGET = 8000;
+
+/** Nút kế tiếp: nút đầu tiên theo topoOrder chưa xong và khác nút hiện tại. */
+export function nextNodeId(s: Session): string | null {
+  if (!s.plan) return null;
+  return topoOrder(s.plan.nodes).find((id) => id !== s.currentNodeId && !s.completedNodeIds.includes(id)) ?? null;
+}
+
+function checkQuestion(q: Parameters<typeof checkGradedChoice>[0], label: string): string[] {
+  return q.kind === "choice" ? checkGradedChoice(q, label) : checkOpen(q, label);
+}
+
+function checkUpdates(s: Session, updates: QuestionUpdate[]): string[] {
+  const open = new Set(s.openQuestions.filter((q) => q.status === "open").map((q) => q.id));
+  return updates.filter((u) => !open.has(u.id)).map((u) => `questionUpdates: id "${u.id}" không phải câu hỏi đang mở.`);
+}
+
+function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQuestion[] {
+  const m = new Map(updates.map((u) => [u.id, u.status]));
+  return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
+}
+
+const TASKS: Record<string, (ctx: RoleContext) => string> = {
+  predict: (ctx) => `Đưa câu đoán (kind 'predict') cho nút hiện tại "${ctx.session.currentNodeId}", trước khi giảng.`,
+  explain: () => "Người học vừa đoán. Giảng một bước (kind 'explain', isRepair: false) dựa trên câu đoán và suy nghĩ của họ, kèm câu kiểm tra.",
+  explain_or_advance: (ctx) => {
+    const next = nextNodeId(ctx.session);
+    return [
+      "Người học vừa trả lời câu kiểm tra.",
+      "- Nếu họ chưa nắm (sai, hoặc đúng mà suy nghĩ cho thấy hiểu sai): kind 'explain' với isRepair: true, giảng một bước nhỏ hơn từ góc khác, kèm câu kiểm tra mới.",
+      `- Nếu họ đã nắm: kind 'advance' với completedNodeId: ${ctx.session.currentNodeId}, nextNodeId: ${next ?? "null"}${next ? ", kèm nextPredict là câu đoán cho nút đó" : ", nextPredict: null (đây là nút cuối)"}.`,
+    ].join("\n");
+  },
+  explain_back: () => "Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method 'feynman') xin người học giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo.",
+  finish: () => "Tổng kết (kind 'finish'): đóng vai người nghe chưa biết gì, chỉ ra bước bị bỏ qua (gaps), góp ý bước tiếp (nextSteps) và ghi nhận điều làm tốt (feedback).",
+};
+
+/** Diễn biến nguyên văn của nút hiện tại (hoặc phần tổng kết khi đã hết nút). */
+function currentNodeLog(s: Session): string {
+  const answers = new Map<string, Extract<Session["events"][number], { type: "answer" }>>();
+  for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
+  const nodeId = s.currentNodeId;
+  const lines: string[] = [];
+  for (const e of s.events) {
+    const mine = nodeId
+      ? ("nodeId" in e && e.nodeId === nodeId)
+      : (e.type === "question" && e.role === "explain_back");
+    if (!mine) continue;
+    if (e.type === "question") {
+      const a = answers.get(e.question.id);
+      const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu giải thích lại", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
+      lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
+    } else if (e.type === "explanation") {
+      lines.push(`## Bài giảng${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
+    } else if (e.type === "feedback") {
+      lines.push(`## Nhận xét\n${e.text}`);
+    }
+  }
+  return lines.length ? `# Diễn biến ở ${nodeId ? `nút hiện tại (${nodeId})` : "phần tổng kết"}\n${lines.join("\n\n")}` : "";
+}
+
+/** Các nút trước chỉ giữ tóm tắt 1 dòng (stepSummary cuối cùng của mỗi nút). */
+function earlierSteps(s: Session): string {
+  const last = new Map<string, string>();
+  for (const e of s.events) if (e.type === "explanation" && e.nodeId !== s.currentNodeId) last.set(e.nodeId, e.stepSummary);
+  if (!last.size) return "";
+  return `# Các bước đã học\n${[...last].map(([id, sum]) => `- ${id}: ${sum}`).join("\n")}`;
+}
+
+export const teacher: Role<TeachTurn> = {
+  name: "teacher",
+  schema: TeachTurn,
+
+  prompt(ctx) {
+    const s = ctx.session;
+    const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
+    const query = node ? `${node.title} ${node.summary}` : s.goal;
+    return join([
+      goalSection(s),
+      ctx.profile ? formatProfile(ctx.profile, ctx.calibration) : formatCalibration(ctx.calibration),
+      s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
+      formatPlanStatus(s),
+      node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
+      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
+      earlierSteps(s),
+      currentNodeLog(s),
+      formatOpenQuestions(s),
+      `# Việc cần làm lượt này\n${(TASKS[ctx.expect] ?? TASKS.finish)(ctx)}`,
+    ]);
+  },
+
+  check(ctx, out) {
+    const s = ctx.session;
+    const a = out.action;
+    const allowed: Record<string, string[]> = {
+      predict: ["predict"], explain: ["explain"], explain_or_advance: ["explain", "advance"], explain_back: ["explain_back"], finish: ["finish"],
+    };
+    if (!(allowed[ctx.expect] ?? []).includes(a.kind)) {
+      return [`Lượt này chỉ được dùng kind: ${(allowed[ctx.expect] ?? []).join(" hoặc ")} (đang là '${a.kind}').`];
+    }
+    const errs: string[] = [];
+    switch (a.kind) {
+      case "predict":
+        if (a.nodeId !== s.currentNodeId) errs.push(`nodeId phải là nút hiện tại "${s.currentNodeId}".`);
+        errs.push(...checkQuestion(a.question, "question"));
+        break;
+      case "explain":
+        if (a.nodeId !== s.currentNodeId) errs.push(`nodeId phải là nút hiện tại "${s.currentNodeId}".`);
+        if (ctx.expect === "explain" && a.isRepair) errs.push("Bài giảng đầu tiên của nút phải có isRepair: false.");
+        if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
+        if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
+        if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
+        errs.push(...checkQuestion(a.check, "check"), ...checkUpdates(s, a.questionUpdates));
+        break;
+      case "advance": {
+        const next = nextNodeId(s);
+        if (a.completedNodeId !== s.currentNodeId) errs.push(`completedNodeId phải là nút hiện tại "${s.currentNodeId}".`);
+        if (a.nextNodeId !== next) errs.push(`nextNodeId phải là ${next === null ? "null (đây là nút cuối)" : `"${next}"`}.`);
+        if (next && !a.nextPredict) errs.push("Cần nextPredict là câu đoán cho nút kế tiếp.");
+        if (!next && a.nextPredict) errs.push("Nút cuối: nextPredict phải là null.");
+        if (a.nextPredict) errs.push(...checkQuestion(a.nextPredict, "nextPredict"));
+        if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
+        errs.push(...checkUpdates(s, a.questionUpdates));
+        break;
+      }
+      case "explain_back":
+        if (a.question.kind !== "open") errs.push("Câu giải thích lại phải là câu mở (kind 'open').");
+        else errs.push(...checkOpen(a.question, "question"));
+        break;
+      case "finish":
+        if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
+        break;
+    }
+    return errs;
+  },
+
+  apply(ctx, out) {
+    const s = ctx.session;
+    const a = out.action;
+    const lm = { learnerModel: out.learnerModel };
+    switch (a.kind) {
+      case "predict": {
+        const question = { ...a.question, id: ctx.newId() };
+        return {
+          session: withEvents(ctx, s, [{ type: "question", role: "predict", nodeId: a.nodeId, dimension: null, question }], {
+            ...lm, pending: { role: "predict", nodeId: a.nodeId, questions: [question] },
+          }),
+          next: null,
+        };
+      }
+      case "explain": {
+        const check = { ...a.check, id: ctx.newId() };
+        return {
+          session: withEvents(ctx, s, [
+            { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method },
+            { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
+          ], { ...lm, openQuestions: applyUpdates(s.openQuestions, a.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
+          next: null,
+        };
+      }
+      case "advance": {
+        const completed = [...s.completedNodeIds, a.completedNodeId];
+        const events: NewEvent[] = [
+          { type: "feedback", nodeId: a.completedNodeId, text: a.feedback },
+          { type: "node_done", nodeId: a.completedNodeId },
+        ];
+        const openQuestions = applyUpdates(s.openQuestions, a.questionUpdates);
+        if (a.nextNodeId && a.nextPredict) {
+          const question = { ...a.nextPredict, id: ctx.newId() };
+          events.push({ type: "question", role: "predict", nodeId: a.nextNodeId, dimension: null, question });
+          return {
+            session: withEvents(ctx, s, events, {
+              ...lm, openQuestions, completedNodeIds: completed, currentNodeId: a.nextNodeId,
+              pending: { role: "predict", nodeId: a.nextNodeId, questions: [question] },
+            }),
+            next: null,
+          };
+        }
+        const feynman = ctx.settings.enabledMethods.includes("feynman");
+        return {
+          session: withEvents(ctx, s, events, { ...lm, openQuestions, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
+          next: { role: "teacher", expect: feynman ? "explain_back" : "finish" },
+        };
+      }
+      case "explain_back": {
+        const question = { ...a.question, id: ctx.newId() };
+        return {
+          session: withEvents(ctx, s, [{ type: "question", role: "explain_back", nodeId: null, dimension: null, question }], {
+            ...lm, phase: "wrapup", pending: { role: "explain_back", nodeId: null, questions: [question] },
+          }),
+          next: null,
+        };
+      }
+      case "finish":
+        return {
+          session: withEvents(ctx, s, [{ type: "finish", feedback: a.feedback, gaps: a.gaps, nextSteps: a.nextSteps }], { ...lm, phase: "done", pending: null }),
+          next: null,
+        };
+    }
+  },
+};

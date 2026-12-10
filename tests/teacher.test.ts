@@ -1,0 +1,171 @@
+import { beforeEach, expect, test } from "vitest";
+import type { RoleContext } from "../server/agents/role";
+import { teacher } from "../server/agents/teacher";
+import { DEFAULT_SETTINGS } from "../server/store/settings";
+import { METHOD_IDS, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
+import { answer, choiceQ, makeSession, openQ } from "./helpers";
+
+let n = 0;
+beforeEach(() => { n = 0; });
+const at = "2026-12-10T08:00:00.000Z";
+const node = (id: string, dependsOn: string[] = [], title = `Nút ${id}`): PlanNode => ({ id, title, summary: `Tóm tắt ${id}`, dependsOn });
+const nodes = [node("a"), node("b", ["a"]), node("c", ["b"])];
+const plan = (ns: PlanNode[] = nodes) => ({ message: "m", bigPicture: "Hộp đen đạo hàm", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: ns });
+const teachSession = (over: Partial<Session> = {}): Session =>
+  makeSession({ phase: "teach", plan: plan(), planAccepted: true, currentNodeId: "a", ...over });
+const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<RoleContext> = {}): RoleContext => ({
+  session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
+  expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
+});
+const turn = (action: TeachAction): TeachTurn => ({ learnerModel: "lm mới", action });
+const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", check: choiceQ(), questionUpdates: [], ...over,
+});
+const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
+  kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), questionUpdates: [], ...over,
+});
+
+test("expect predict: only kind predict on currentNodeId; choice needs 3–5 options and valid correctIndex; open (invention) allowed", () => {
+  const c = ctx(teachSession(), "predict");
+  expect(teacher.check(c, turn({ kind: "predict", nodeId: "a", question: choiceQ() }))).toEqual([]);
+  expect(teacher.check(c, turn({ kind: "predict", nodeId: "a", question: openQ({ method: "invention" }) }))).toEqual([]);
+  expect(teacher.check(c, turn({ kind: "predict", nodeId: "b", question: choiceQ() })).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn({ kind: "predict", nodeId: "a", question: choiceQ({ options: ["1", "2"], correctIndex: 0 }) })).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn({ kind: "predict", nodeId: "a", question: choiceQ({ correctIndex: 7 }) })).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain())).length).toBeGreaterThan(0);
+});
+
+test("expect explain: only kind explain with isRepair false, markdown ≤ 4000 chars, valid check question", () => {
+  const c = ctx(teachSession(), "explain");
+  expect(teacher.check(c, turn(explain()))).toEqual([]);
+  expect(teacher.check(c, turn(explain({ isRepair: true }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain({ markdown: "x".repeat(4001) }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain({ check: choiceQ({ correctIndex: null }) }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain({ nodeId: "c" }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(advance())).length).toBeGreaterThan(0);
+});
+
+test("expect explain_or_advance: advance must complete the current node and name the next topo node with nextPredict; on the last node nextNodeId and nextPredict are null", () => {
+  const c = ctx(teachSession(), "explain_or_advance");
+  expect(teacher.check(c, turn(advance()))).toEqual([]);
+  expect(teacher.check(c, turn(explain({ isRepair: true })))).toEqual([]);
+  expect(teacher.check(c, turn(advance({ nextNodeId: "c" }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(advance({ completedNodeId: "b" }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(advance({ nextPredict: null }))).length).toBeGreaterThan(0);
+  const last = ctx(teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] }), "explain_or_advance");
+  expect(teacher.check(last, turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null })))).toEqual([]);
+  expect(teacher.check(last, turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: choiceQ() }))).length).toBeGreaterThan(0);
+});
+
+test("questionUpdates with unknown or non-open ids are rejected", () => {
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }, { id: "oq2", text: "Cũ", status: "answered", askedAt: at }] });
+  const c = ctx(s, "explain");
+  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "oq1", status: "answered" }] })))).toEqual([]);
+  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "zz", status: "answered" }] }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain({ questionUpdates: [{ id: "oq2", status: "parked" }] }))).length).toBeGreaterThan(0);
+});
+
+test("apply predict: question event role 'predict', pending role 'predict'", () => {
+  const r = teacher.apply(ctx(teachSession(), "predict"), turn({ kind: "predict", nodeId: "a", question: choiceQ({ id: "zz" }) }));
+  expect(r.session.events.at(-1)).toMatchObject({ type: "question", role: "predict", nodeId: "a", question: { id: "id1" } });
+  expect(r.session.pending).toMatchObject({ role: "predict", nodeId: "a" });
+  expect(r.session.learnerModel).toBe("lm mới");
+  expect(r.next).toBeNull();
+});
+
+test("apply explain: explanation event, check question event, pending role 'check'; questionUpdates change openQuestions status", () => {
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }] });
+  const r = teacher.apply(ctx(s, "explain"), turn(explain({ questionUpdates: [{ id: "oq1", status: "answered" }] })));
+  const [e1, e2] = r.session.events.slice(-2);
+  expect(e1).toMatchObject({ type: "explanation", nodeId: "a", markdown: "Giảng **a**", stepSummary: "Đã học a", method: "intuition", isRepair: false });
+  expect(e2).toMatchObject({ type: "question", role: "check", nodeId: "a" });
+  expect(r.session.pending?.role).toBe("check");
+  expect(r.session.openQuestions[0].status).toBe("answered");
+  expect(s.openQuestions[0].status).toBe("open");
+});
+
+test("apply advance (not last): node_done event, completedNodeIds grows, currentNodeId = next, pending predict", () => {
+  const r = teacher.apply(ctx(teachSession(), "explain_or_advance"), turn(advance()));
+  const types = r.session.events.map((e) => e.type);
+  expect(types).toEqual(["feedback", "node_done", "question"]);
+  expect(r.session.completedNodeIds).toEqual(["a"]);
+  expect(r.session.currentNodeId).toBe("b");
+  expect(r.session.pending).toMatchObject({ role: "predict", nodeId: "b" });
+  expect(r.next).toBeNull();
+});
+
+test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when feynman enabled, teacher/finish when disabled", () => {
+  const s = teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] });
+  const last = turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null }));
+  const r = teacher.apply(ctx(s, "explain_or_advance"), last);
+  expect(r.session.phase).toBe("wrapup");
+  expect(r.session.currentNodeId).toBeNull();
+  expect(r.session.completedNodeIds).toEqual(["a", "b", "c"]);
+  expect(r.session.pending).toBeNull();
+  expect(r.next).toEqual({ role: "teacher", expect: "explain_back" });
+  const noFeynman = { ...DEFAULT_SETTINGS, enabledMethods: METHOD_IDS.filter((m) => m !== "feynman") };
+  expect(teacher.apply(ctx(s, "explain_or_advance", { settings: noFeynman }), last).next).toEqual({ role: "teacher", expect: "finish" });
+});
+
+test("apply explain_back: pending role 'explain_back'; apply finish: phase 'done' and finish event", () => {
+  const s = teachSession({ phase: "wrapup", currentNodeId: null, completedNodeIds: ["a", "b", "c"] });
+  const r = teacher.apply(ctx(s, "explain_back"), turn({ kind: "explain_back", question: openQ({ method: "feynman" }) }));
+  expect(r.session.pending).toMatchObject({ role: "explain_back", nodeId: null });
+  expect(r.session.events.at(-1)).toMatchObject({ type: "question", role: "explain_back" });
+  const f = teacher.apply(ctx(r.session, "finish"), turn({ kind: "finish", feedback: "Tốt", gaps: ["thiếu bước"], nextSteps: ["làm bài"] }));
+  expect(f.session.phase).toBe("done");
+  expect(f.session.pending).toBeNull();
+  expect(f.session.events.at(-1)).toMatchObject({ type: "finish", gaps: ["thiếu bước"], nextSteps: ["làm bài"] });
+});
+
+const q = (id: string, nodeId: string, role: "predict" | "check", prompt: string): SessionEvent => ({ id: `e-${id}`, at, type: "question", role, nodeId, dimension: null, question: choiceQ({ id, prompt }) });
+const a = (qid: string, thinking: string): SessionEvent => ({ id: `a-${qid}`, at, type: "answer", answer: answer({ questionId: qid, choiceIndex: 1, confidence: 80, thinking }), correct: true });
+const ex = (id: string, nodeId: string, markdown: string, stepSummary: string): SessionEvent => ({ id, at, type: "explanation", nodeId, markdown, isRepair: false, stepSummary, method: null });
+
+test("prompt includes current-node events verbatim, earlier nodes only as stepSummary lines, open questions, calibration and the instruction for ctx.expect", () => {
+  const s = teachSession({
+    currentNodeId: "b", completedNodeIds: ["a"],
+    openQuestions: [{ id: "oq1", text: "Tại sao chia cho h?", status: "open", askedAt: at }],
+    events: [
+      q("p1", "a", "predict", "Đoán về A?"), a("p1", "nghĩ về A"), ex("x1", "a", "BÀI GIẢNG A DÀI", "Tóm: A là độ dốc"),
+      q("p2", "b", "predict", "Đoán về B?"), a("p2", "nghĩ về B"),
+    ],
+  });
+  const p = teacher.prompt(ctx(s, "explain"));
+  expect(p).toContain("Đoán về B?");
+  expect(p).toContain("nghĩ về B");
+  expect(p).toContain("Tóm: A là độ dốc");
+  expect(p).not.toContain("BÀI GIẢNG A DÀI");
+  expect(p).not.toContain("Đoán về A?");
+  expect(p).toContain("Tại sao chia cho h?");
+  expect(p).toContain("oq1");
+  expect(p).toContain("tự tin trung bình 90%");
+  expect(p).toContain("# Việc cần làm lượt này");
+  expect(p).toContain("kind 'explain'");
+  expect(teacher.prompt(ctx(s, "explain_or_advance"))).toContain("nextNodeId: c");
+});
+
+function longSession(): Session {
+  const ns = Array.from({ length: 15 }, (_, i) => node(`n${i}`, i ? [`n${i - 1}`] : []));
+  const events: SessionEvent[] = [];
+  ns.forEach((nd, i) => {
+    events.push(q(`p${i}`, nd.id, "predict", "Đoán ".repeat(60)), a(`p${i}`, "suy nghĩ ".repeat(60)));
+    events.push(ex(`x${i}`, nd.id, "Giảng ".repeat(400), `Tóm tắt bước ${i} `.repeat(3)));
+    events.push(q(`c${i}`, nd.id, "check", "Kiểm tra ".repeat(60)), a(`c${i}`, "nghĩ tiếp ".repeat(60)));
+    events.push({ id: `f${i}`, at, type: "feedback", nodeId: nd.id, text: "Nhận xét ".repeat(40) });
+  });
+  return teachSession({ plan: plan(ns), currentNodeId: "n14", completedNodeIds: ns.slice(0, 14).map((x) => x.id), events });
+}
+
+test("teacher prompt stays under 24000 chars for 15 nodes × 6 events each", () => {
+  expect(teacher.prompt(ctx(longSession(), "explain_or_advance")).length).toBeLessThan(24_000);
+});
+
+test("teacher prompt with a 200000-char material stays under 34000 chars and contains the excerpt about the current node", () => {
+  const s = longSession();
+  const filler = Array.from({ length: 250 }, (_, i) => `Đoạn ${i}: chuyện lịch sử không liên quan, kể dài dòng về nhiều thứ khác nhau. `.repeat(10)).join("\n\n");
+  const text = `${filler.slice(0, 100_000)}\n\nNút n14 nói về quy tắc chuỗi: đạo hàm hàm hợp bằng tích các đạo hàm.\n\n${filler.slice(0, 100_000)}`;
+  const p = teacher.prompt(ctx(s, "explain_or_advance", { materials: [{ meta: { id: "m", name: "sach.md", kind: "text", chars: text.length, truncated: false, addedAt: at }, text }] }));
+  expect(p.length).toBeLessThan(34_000);
+  expect(p).toContain("quy tắc chuỗi: đạo hàm hàm hợp");
+});
