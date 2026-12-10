@@ -1,7 +1,7 @@
 // Engine dùng API key qua thư viện pi-ai (MIT). Hiện mở cho Google Gemini; thêm hãng khác là thêm một mục vào PI_ENGINES.
 import { getModels, streamSimple, type Context, type ImageContent, type Model, type TextContent, type ThinkingLevel } from "@mariozechner/pi-ai";
 import type { Effort } from "../../shared/schemas";
-import { EngineError, safeDraft, type Engine, type EngineRequest, type EngineResult } from "./types";
+import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
 
 /** Engine của app → hãng trong pi-ai, model mặc định, và tên hiển thị. */
 export const PI_ENGINES = {
@@ -46,6 +46,8 @@ export class PiAiEngine implements Engine {
   private readonly apiKey: () => Promise<string | null>;
   private readonly resolveModel: (id: string) => Model<any> | undefined;
   private readonly stream: typeof streamSimple;
+  private readonly idleMs: number;
+  private readonly totalMs: number;
 
   constructor(opts: {
     engine: PiEngineId;
@@ -53,7 +55,11 @@ export class PiAiEngine implements Engine {
     /** Test truyền model của provider giả. */
     resolveModel?: (id: string) => Model<any> | undefined;
     stream?: typeof streamSimple;
+    idleMs?: number;
+    totalMs?: number;
   }) {
+    this.idleMs = opts.idleMs ?? IDLE_MS;
+    this.totalMs = opts.totalMs ?? TOTAL_MS;
     this.id = opts.engine;
     this.apiKey = opts.apiKey;
     this.resolveModel = opts.resolveModel ?? ((id) => getModels(PI_ENGINES[opts.engine].provider).find((m) => m.id === id));
@@ -84,16 +90,30 @@ export class PiAiEngine implements Engine {
       tools: [{ name: TOOL, description: "Gửi câu trả lời cho lượt này.", parameters: req.schema as never }],
     };
     const started = Date.now();
-    const s = this.stream(model, context, { apiKey, signal: req.signal, ...(req.effort ? { reasoning: REASONING[req.effort] } : {}) });
-    for await (const ev of s) {
-      if (req.onDraft && ev.type === "toolcall_delta") {
-        const block = ev.partial.content[ev.contentIndex];
-        // Tham số đang viết dở đã được pi-ai đọc thành object; chuyển lại JSON để dùng chung cách đọc bản nháp với Claude.
-        if (block?.type === "toolCall" && block.name === TOOL) safeDraft(req.onDraft, JSON.stringify(block.arguments ?? {}));
+    // AbortController riêng: dừng khi người học bấm Dừng, hoặc khi model treo quá lâu.
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+    const dog = watchdog(ac, this.idleMs, this.totalMs);
+    let m;
+    try {
+      const s = this.stream(model, context, { apiKey, signal: ac.signal, ...(req.effort ? { reasoning: REASONING[req.effort] } : {}) });
+      for await (const ev of s) {
+        dog.poke();
+        if (req.onDraft && ev.type === "toolcall_delta") {
+          const block = ev.partial.content[ev.contentIndex];
+          // Tham số đang viết dở đã được pi-ai đọc thành object; chuyển lại JSON để dùng chung cách đọc bản nháp với Claude.
+          if (block?.type === "toolCall" && block.name === TOOL) safeDraft(req.onDraft, JSON.stringify(block.arguments ?? {}));
+        }
       }
+      m = await s.result();
+    } finally {
+      dog.stop();
+      req.signal.removeEventListener("abort", onAbort);
     }
-    const m = await s.result();
-    if (m.stopReason === "aborted" || req.signal.aborted) throw new EngineError("Đã dừng.", true);
+    if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+    if (dog.reason) throw dog.error(label);
+    if (m.stopReason === "aborted") throw new EngineError("Đã dừng.", true);
     if (m.stopReason === "error") throw errorOf(m.errorMessage, label);
     const call = m.content.find((b) => b.type === "toolCall" && b.name === TOOL);
     const text = m.content.filter((b): b is TextContent => b.type === "text").map((b) => b.text).join("\n");

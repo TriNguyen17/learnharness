@@ -62,6 +62,11 @@ export class SessionHub {
     return this.controllers.get(id);
   }
 
+  /** Lúc tắt server: dừng mọi lượt đang chạy (kéo theo tiến trình Claude Code con). */
+  abortAll(): void {
+    for (const c of this.controllers.values()) c.abort();
+  }
+
   clear(id: string): void {
     this.controllers.delete(id);
   }

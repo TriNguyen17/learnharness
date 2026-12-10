@@ -269,6 +269,37 @@ test("two invalid outputs → turn error with Vietnamese message; retry reruns t
   expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", expect: "ask_or_done" });
 });
 
+test("Stop works right after start and between chained turns: the next turn never calls the model", async () => {
+  // Ngay sau khi tạo buổi, trước lượt đầu tiên.
+  let t = await setup();
+  t.queues.prober.push(probeAsk());
+  let s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await t.orch.abort(s0.id);
+  await t.orch.idle(s0.id);
+  expect((await t.sessions.load(s0.id))!.turn).toMatchObject({ status: "error", error: "Đã dừng." });
+  expect(t.engine.calls.filter((c) => c.role === "prober")).toHaveLength(0);
+
+  // Giữa hai lượt nối tiếp: dò xong → lập lộ trình chạy luôn; bấm Dừng đúng lúc chuyển lượt.
+  t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  const id = s0.id;
+  t.hub.subscribe(id, (s) => { if (s.turn.status === "running" && s.turn.role === "planner") void t.orch.abort(id); });
+  await t.orch.idle(id);
+  expect((await t.sessions.load(id))!.turn).toMatchObject({ status: "error", role: "planner", error: "Đã dừng." });
+  expect(t.engine.calls.filter((c) => c.role === "planner")).toHaveLength(0);
+});
+
+test("stopAll (server shutdown) stops running turns and waits for their error state to be saved", async () => {
+  const t = await setup();
+  t.queues.prober.push((req: EngineRequest) => new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true)))));
+  const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
+  await new Promise((r) => setTimeout(r, 5));
+  await t.orch.stopAll(1000);
+  expect((await t.sessions.load(s0.id))!.turn).toMatchObject({ status: "error", error: "Đã dừng." });
+});
+
 test("abort → turn error 'Đã dừng.'; retry afterwards succeeds", async () => {
   const t = await setup();
   t.queues.prober.push((req: EngineRequest) => new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true)))));

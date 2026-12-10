@@ -2,7 +2,7 @@ import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EngineError, safeDraft, type Engine, type EngineRequest, type EngineResult } from "./types";
+import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
 
 /** Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai. */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
@@ -49,9 +49,14 @@ export class ClaudeEngine implements Engine {
   private readonly query: typeof sdkQuery;
   private readonly tmpRoot: string | undefined;
 
-  constructor(opts: { query?: typeof sdkQuery; tmpRoot?: string } = {}) {
+  private readonly idleMs: number;
+  private readonly totalMs: number;
+
+  constructor(opts: { query?: typeof sdkQuery; tmpRoot?: string; idleMs?: number; totalMs?: number } = {}) {
     this.query = opts.query ?? sdkQuery;
     this.tmpRoot = opts.tmpRoot;
+    this.idleMs = opts.idleMs ?? IDLE_MS;
+    this.totalMs = opts.totalMs ?? TOTAL_MS;
   }
 
   async run(req: EngineRequest): Promise<EngineResult> {
@@ -59,6 +64,8 @@ export class ClaudeEngine implements Engine {
     const started = Date.now();
     const cwd = await mkdtemp(join(this.tmpRoot ?? tmpdir(), "lh-"));
     const ac = new AbortController();
+    // Tiến trình Claude Code treo (mạng chập chờn…) thì không được khóa buổi học mãi.
+    const dog = watchdog(ac, this.idleMs, this.totalMs);
     const onAbort = () => ac.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
     const model = req.model ?? "sonnet";
@@ -89,6 +96,7 @@ export class ClaudeEngine implements Engine {
       // JSON kết quả tới qua tool StructuredOutput; partial_json của nó được cộng dồn để hiện chữ dần.
       let draftIndex = -1, draft = "";
       for await (const m of stream as AsyncIterable<any>) {
+        dog.poke();
         if (m.type === "stream_event") {
           const ev = m.event;
           if (ev?.type === "content_block_start") {
@@ -136,14 +144,17 @@ export class ClaudeEngine implements Engine {
         throw new EngineError(`Claude: ${m.subtype}`, m.subtype === "error_max_structured_output_retries");
       }
       if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+      if (dog.reason) throw dog.error("Claude");
       if (sawAuth) throw authError();
       if (sawLimit) throw limitError(resetsAt);
       throw new EngineError("Claude Code kết thúc mà không trả kết quả.", true);
     } catch (e) {
       if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+      if (dog.reason) throw dog.error("Claude");
       if (e instanceof EngineError) throw e;
       throw new EngineError(`Không chạy được Claude Code: ${(e as Error)?.message ?? e}`, true);
     } finally {
+      dog.stop();
       req.signal.removeEventListener("abort", onAbort);
       await rm(cwd, { recursive: true, force: true });
     }

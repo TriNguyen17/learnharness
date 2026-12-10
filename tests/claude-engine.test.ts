@@ -174,3 +174,22 @@ test("ClaudeEngine streams StructuredOutput partial_json to onDraft only when as
   const r3 = await new ClaudeEngine({ query: q3.fn }).run(req({ onDraft: () => { throw new Error("ui hỏng"); } }));
   expect(r3.output).toEqual({ markdown: "abc" });
 });
+
+test("ClaudeEngine stops a turn when Claude Code goes silent for too long, with a retryable Vietnamese error", async () => {
+  const silent = (opts: any) => (async function* () {
+    yield init;
+    await new Promise<void>((resolve) => opts.abortController.signal.addEventListener("abort", () => resolve()));
+    throw new Error("aborted by SDK");
+  })();
+  const t0 = Date.now();
+  const e = await new ClaudeEngine({ query: fakeQuery(silent).fn, idleMs: 40, totalMs: 5000 }).run(req()).catch((x) => x);
+  expect(e).toBeInstanceOf(EngineError);
+  expect(e.message).toContain("không phản hồi");
+  expect(e.retryable).toBe(true);
+  expect(Date.now() - t0).toBeLessThan(2000);
+  // Người học bấm Dừng vẫn báo "Đã dừng." chứ không phải hết giờ.
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 20);
+  const stopped = await new ClaudeEngine({ query: fakeQuery(silent).fn, idleMs: 5000, totalMs: 5000 }).run(req({ signal: ac.signal })).catch((x) => x);
+  expect(stopped.message).toBe("Đã dừng.");
+});

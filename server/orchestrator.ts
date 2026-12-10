@@ -324,8 +324,8 @@ export class Orchestrator {
     const o = res.output;
     const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
     const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
-    await this.idle(id);
-    const release = this.lock(id);
+    // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
+    const release = await this.lockWhenFree(id);
     try {
       const cur = await this.get(id);
       const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
@@ -343,8 +343,8 @@ export class Orchestrator {
     const [settings, file, subjectOf] = await Promise.all([this.d.loadSettings(), this.subjects.load(), this.subjects.resolver()]);
     const sub = file.subjects.find((x) => x.id === subjectOf(s0));
     const { sources, usage } = await research({ goal: s0.goal, context: s0.context, steps: (s0.plan?.nodes ?? []).map((n) => n.title), subject: sub ? `${sub.name}${sub.field ? ` (${sub.field})` : ""}` : null }, { settings, engineFor: this.d.engineFor });
-    await this.idle(id);
-    const release = this.lock(id);
+    // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
+    const release = await this.lockWhenFree(id);
     try {
       const s = await this.get(id);
       const next = this.patch(s, { sources, usage: [...s.usage, usage] });
@@ -552,6 +552,12 @@ export class Orchestrator {
     this.d.hub.controller(id)?.abort();
   }
 
+  /** Lúc tắt server: dừng mọi lượt và chờ chúng lưu trạng thái, tối đa ms. */
+  async stopAll(ms: number): Promise<void> {
+    this.d.hub.abortAll();
+    await Promise.race([Promise.allSettled([...this.running.values()]), new Promise((r) => setTimeout(r, ms))]);
+  }
+
   async idle(id: string): Promise<void> {
     while (this.running.has(id)) await this.running.get(id);
   }
@@ -613,18 +619,39 @@ export class Orchestrator {
 
   /** Lưu session với lượt đang chạy rồi chạy lượt đó ở nền. */
   private async start(s: Session, role: RoleName, expect: Expect): Promise<Session> {
+    // Một AbortController cho cả chuỗi lượt, đăng ký trước khi báo "đang chạy": bấm Dừng lúc nào cũng có tác dụng,
+    // kể cả trước lượt đầu hay giữa hai lượt nối tiếp (dò → lập lộ trình, kết thúc → ghi đồ thị).
+    const controller = new AbortController();
+    this.d.hub.setController(s.id, controller);
     const next: Session = { ...s, updatedAt: this.now(), turn: { status: "running", role, expect, error: null, startedAt: this.now() } };
-    await this.save(next);
-    const job = this.loop(next.id, role, expect)
+    try {
+      await this.save(next);
+    } catch (e) {
+      this.d.hub.clear(s.id);
+      throw e;
+    }
+    const job = this.loop(next.id, role, expect, controller)
       .catch((e) => console.error(`Lượt của buổi ${next.id} lỗi ngoài dự kiến:`, e))
-      .finally(() => this.running.delete(next.id));
+      .finally(() => {
+        this.running.delete(next.id);
+        if (this.d.hub.controller(next.id) === controller) this.d.hub.clear(next.id);
+      });
     this.running.set(next.id, job);
     return next;
   }
 
-  private async loop(id: string, role: RoleName, expect: Expect): Promise<void> {
+  private async loop(id: string, role: RoleName, expect: Expect, controller: AbortController): Promise<void> {
     let cur: { role: RoleName; expect: Expect } | null = { role, expect };
-    while (cur) cur = await this.turn(id, cur.role, cur.expect);
+    while (cur) cur = await this.turn(id, cur.role, cur.expect, controller);
+  }
+
+  /** Chờ tới khi buổi rảnh (không có lượt chạy, không có thao tác giữ khóa) rồi lấy khóa. */
+  private async lockWhenFree(id: string): Promise<() => void> {
+    for (;;) {
+      await this.idle(id);
+      if (!this.locked.has(id) && !this.running.has(id)) return this.lock(id);
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 
   /** Tài liệu của buổi cộng kho tài liệu của môn chứa buổi đó. */
@@ -730,12 +757,11 @@ export class Orchestrator {
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
-  private async turn(id: string, roleName: RoleName, expect: Expect): Promise<{ role: RoleName; expect: Expect } | null> {
-    const controller = new AbortController();
-    this.d.hub.setController(id, controller);
+  private async turn(id: string, roleName: RoleName, expect: Expect, controller: AbortController): Promise<{ role: RoleName; expect: Expect } | null> {
     let s = await this.get(id);
     let draft: ReturnType<typeof draftSink> | null = null;
     try {
+      if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
       const calibration = computeCalibration(all);
       const role = ROLES[roleName];
@@ -807,8 +833,6 @@ export class Orchestrator {
         console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
       }
       return null;
-    } finally {
-      this.d.hub.clear(id);
     }
   }
 

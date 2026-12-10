@@ -47,7 +47,7 @@ async function setup(out: unknown) {
   const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { engine, sessions, json };
+  return { engine, sessions, json, orch };
 }
 
 test("illustrate an explanation: sanitized SVG is stored as an illustration event tied to it, with usage", async () => {
@@ -84,4 +84,19 @@ test("while an illustration is being drawn the learner can still act on the sess
   expect((await drawing).status).toBe(201);
   const s = (await t.sessions.load("s1"))!;
   expect(s.events.map((e) => e.type)).toEqual(["explanation", "reflection", "illustration"]);
+});
+
+test("an illustration finishing while another request holds the session lock waits its turn instead of failing", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const t = await setup(gate.then(() => ({ kind: "svg", title: "T", caption: "c", content: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' })));
+  const drawing = t.json("POST", "/api/sessions/s1/illustrate", { eventId: "ex1" });
+  await new Promise((r) => setTimeout(r, 20));
+  // Giả lập một thao tác khác đang giữ khóa đúng lúc AI vẽ xong.
+  const locked = (t.orch as unknown as { locked: Set<string> }).locked;
+  locked.add("s1");
+  release();
+  setTimeout(() => locked.delete("s1"), 120);
+  expect((await drawing).status).toBe(201);
+  expect((await t.sessions.load("s1"))!.events.at(-1)!.type).toBe("illustration");
 });

@@ -39,16 +39,28 @@ const orch = new Orchestrator({
   exporter: sync,
 });
 
+/**
+ * Tắt êm: dừng các lượt AI (tiến trình Claude Code con thoát theo), chờ chúng lưu trạng thái và chờ hàng đợi ghi
+ * Obsidian xả xong, tối đa 2 giây, rồi mới thoát.
+ */
+let stopping = false;
+async function shutdown(reason: string): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  console.log(reason);
+  await Promise.race([Promise.allSettled([orch.stopAll(1500), sync.flush()]), new Promise((r) => setTimeout(r, 2000))]);
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("Nhận SIGTERM, đang tắt."));
+process.on("SIGINT", () => void shutdown("Nhận SIGINT, đang tắt."));
+
 const recovered = await orch.recover();
 if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đoạn.`);
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
   orch, dir, hub, staticDir, sync, cards, keys, status: () => getStatus(execRunner),
-  onShutdown: () => {
-    console.log("Đã nhận lệnh tắt từ giao diện.");
-    process.exit(0);
-  },
+  onShutdown: () => void shutdown("Đã nhận lệnh tắt từ giao diện."),
 });
 
 // Vault trên ổ Windows không báo thay đổi file (không có inotify), nên quét định kỳ; chỉ đọc file có mtime đổi.
