@@ -1,0 +1,261 @@
+// Mọi kiểu dữ liệu dùng chung giữa server và web. Object do model trả về dùng z.strictObject.
+import { z } from "zod";
+
+export const EngineId = z.enum(["claude"]);
+export type EngineId = z.infer<typeof EngineId>;
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export type Effort = z.infer<typeof Effort>;
+export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
+export type ModelRef = z.infer<typeof ModelRef>;
+export const RoleName = z.enum(["profiler", "prober", "planner", "teacher"]);
+export type RoleName = z.infer<typeof RoleName>;
+
+export const METHOD_IDS = [
+  "metalearning", "big_picture", "intuition", "invention", "socratic", "feynman", "retrieval",
+  "elaboration", "mastery", "dual_coding", "confusion_compass", "plain_language", "reflection", "pareto",
+] as const;
+export const MethodId = z.enum(METHOD_IDS);
+export type MethodId = z.infer<typeof MethodId>;
+
+export const GoalType = z.enum(["deep", "task", "review", "check"]);
+export type GoalType = z.infer<typeof GoalType>;
+
+export const Settings = z.strictObject({
+  roles: z.strictObject({ profiler: ModelRef, prober: ModelRef, planner: ModelRef, teacher: ModelRef }),
+  enabledMethods: z.array(MethodId),
+  vaultPath: z.string().nullable(),
+});
+export type Settings = z.infer<typeof Settings>;
+
+export const Question = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["choice", "open"]),
+  prompt: z.string(),
+  options: z.array(z.string()).nullable(),
+  correctIndex: z.number().int().nullable(),
+  explanation: z.string().nullable(),
+  method: MethodId.nullable(),
+});
+export type Question = z.infer<typeof Question>;
+
+export const Answer = z.strictObject({
+  questionId: z.string(),
+  choiceIndex: z.number().int().nullable(),
+  dontKnow: z.boolean(),
+  text: z.string().nullable(),
+  confidence: z.number().nullable(),
+  thinking: z.string(),
+  readingNotes: z.string().nullable(),
+  myQuestions: z.array(z.string()),
+});
+export type Answer = z.infer<typeof Answer>;
+
+export const PROFILE_DIMENSIONS = [
+  "goals", "background", "approach", "difficulty", "metacognition", "pace", "representation", "personality", "tone", "ai_habits",
+] as const;
+export const ProfileDimension = z.enum(PROFILE_DIMENSIONS);
+export type ProfileDimension = z.infer<typeof ProfileDimension>;
+
+export const TopicStatus = z.enum(["solid", "shaky", "misconception", "unknown"]);
+export type TopicStatus = z.infer<typeof TopicStatus>;
+export const Assessment = z.strictObject({
+  level: z.enum(["beginner", "basic", "solid", "advanced"]),
+  summary: z.string(),
+  topics: z.array(z.strictObject({ name: z.string(), status: TopicStatus, evidence: z.string() })),
+  continueFrom: z.string(),
+  suggestions: z.array(z.string()),
+});
+export type Assessment = z.infer<typeof Assessment>;
+
+export const ProbeTurn = z.strictObject({
+  learnerModel: z.string(),
+  action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("ask"), questions: z.array(Question) }),
+    z.strictObject({ kind: z.literal("done"), summary: z.string(), assessment: Assessment.nullable() }),
+  ]),
+});
+export type ProbeTurn = z.infer<typeof ProbeTurn>;
+
+export const MaterialMeta = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(["text", "pdf", "docx"]),
+  chars: z.number().int(),
+  truncated: z.boolean(),
+  addedAt: z.string(),
+});
+export type MaterialMeta = z.infer<typeof MaterialMeta>;
+
+export const PlanNode = z.strictObject({ id: z.string(), title: z.string(), summary: z.string(), dependsOn: z.array(z.string()) });
+export type PlanNode = z.infer<typeof PlanNode>;
+export const Metalearning = z.strictObject({
+  why: z.string(),
+  concepts: z.array(z.string()),
+  facts: z.array(z.string()),
+  procedures: z.array(z.string()),
+  how: z.string(),
+});
+export type Metalearning = z.infer<typeof Metalearning>;
+export const PlanTurn = z.strictObject({
+  learnerModel: z.string(),
+  message: z.string(),
+  bigPicture: z.string(),
+  metalearning: Metalearning,
+  nodes: z.array(PlanNode),
+});
+export type PlanTurn = z.infer<typeof PlanTurn>;
+
+export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]) });
+export type QuestionUpdate = z.infer<typeof QuestionUpdate>;
+
+export const TeachAction = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
+  z.strictObject({
+    kind: z.literal("explain"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
+    method: MethodId.nullable(), check: Question, questionUpdates: z.array(QuestionUpdate),
+  }),
+  z.strictObject({
+    kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
+    nextPredict: Question.nullable(), questionUpdates: z.array(QuestionUpdate),
+  }),
+  z.strictObject({ kind: z.literal("explain_back"), question: Question }),
+  z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+]);
+export type TeachAction = z.infer<typeof TeachAction>;
+export const TeachTurn = z.strictObject({ learnerModel: z.string(), action: TeachAction });
+export type TeachTurn = z.infer<typeof TeachTurn>;
+
+export const Trait = z.strictObject({
+  dimension: ProfileDimension,
+  label: z.string(),
+  value: z.string(),
+  evidence: z.string(),
+  confidence: z.enum(["low", "medium", "high"]),
+});
+export type Trait = z.infer<typeof Trait>;
+export const ProfileSynthesis = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
+export type ProfileSynthesis = z.infer<typeof ProfileSynthesis>;
+export const ProfileTurn = z.strictObject({
+  notes: z.string(),
+  action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("ask"), dimension: ProfileDimension, questions: z.array(Question) }),
+    z.strictObject({ kind: z.literal("done"), profile: ProfileSynthesis }),
+  ]),
+});
+export type ProfileTurn = z.infer<typeof ProfileTurn>;
+
+export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "wrapup", "done"]);
+export type Phase = z.infer<typeof Phase>;
+export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
+export type QuestionRole = z.infer<typeof QuestionRole>;
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish"]);
+export type Expect = z.infer<typeof Expect>;
+
+export const OpenQuestion = z.strictObject({
+  id: z.string(),
+  text: z.string(),
+  status: z.enum(["open", "answered", "parked"]),
+  askedAt: z.string(),
+});
+export type OpenQuestion = z.infer<typeof OpenQuestion>;
+
+const ev = <T extends z.ZodRawShape>(shape: T) => z.strictObject({ id: z.string(), at: z.string(), ...shape });
+export const SessionEvent = z.discriminatedUnion("type", [
+  ev({ type: z.literal("goal"), goal: z.string(), context: z.string(), goalType: GoalType }),
+  ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question }),
+  ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable() }),
+  ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),
+  ev({
+    type: z.literal("explanation"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
+    method: MethodId.nullable(),
+  }),
+  ev({ type: z.literal("feedback"), nodeId: z.string().nullable(), text: z.string() }),
+  ev({ type: z.literal("plan"), message: z.string(), bigPicture: z.string(), metalearning: Metalearning, nodes: z.array(PlanNode) }),
+  ev({ type: z.literal("plan_feedback"), text: z.string() }),
+  ev({ type: z.literal("plan_accepted") }),
+  ev({ type: z.literal("probe_done"), summary: z.string().nullable(), stoppedByLearner: z.boolean() }),
+  ev({ type: z.literal("node_done"), nodeId: z.string() }),
+  ev({ type: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+  ev({ type: z.literal("profile_done"), stoppedByLearner: z.boolean() }),
+  ev({ type: z.literal("assessment"), assessment: Assessment }),
+  ev({ type: z.literal("material_added"), material: MaterialMeta }),
+]);
+export type SessionEvent = z.infer<typeof SessionEvent>;
+/** Một event chưa gắn id/at, dùng khi tạo event mới. */
+export type NewEvent = SessionEvent extends infer E ? (E extends SessionEvent ? Omit<E, "id" | "at"> : never) : never;
+
+export const TurnState = z.strictObject({
+  status: z.enum(["idle", "running", "error"]),
+  role: RoleName.nullable(),
+  expect: Expect.nullable(),
+  error: z.string().nullable(),
+  startedAt: z.string().nullable(),
+});
+export type TurnState = z.infer<typeof TurnState>;
+
+export const UsageEntry = z.strictObject({
+  at: z.string(),
+  role: RoleName,
+  engine: z.union([EngineId, z.literal("fake")]),
+  model: z.string().nullable(),
+  effort: Effort.nullable(),
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  durationMs: z.number(),
+});
+export type UsageEntry = z.infer<typeof UsageEntry>;
+
+export const SessionPlan = z.strictObject({ message: z.string(), bigPicture: z.string(), metalearning: Metalearning, nodes: z.array(PlanNode) });
+export type SessionPlan = z.infer<typeof SessionPlan>;
+
+export const Session = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["learn", "profile"]),
+  title: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  goal: z.string(),
+  context: z.string(),
+  goalType: GoalType,
+  phase: Phase,
+  learnerModel: z.string(),
+  probeSummary: z.string().nullable(),
+  materials: z.array(MaterialMeta),
+  assessment: Assessment.nullable(),
+  plan: SessionPlan.nullable(),
+  planAccepted: z.boolean(),
+  currentNodeId: z.string().nullable(),
+  completedNodeIds: z.array(z.string()),
+  pending: z.strictObject({ role: QuestionRole, nodeId: z.string().nullable(), questions: z.array(Question) }).nullable(),
+  openQuestions: z.array(OpenQuestion),
+  events: z.array(SessionEvent),
+  turn: TurnState,
+  usage: z.array(UsageEntry),
+});
+export type Session = z.infer<typeof Session>;
+
+export const LearnerInput = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("answers"), answers: z.array(Answer) }),
+  z.strictObject({ type: z.literal("stop_probe") }),
+  z.strictObject({ type: z.literal("stop_interview") }),
+  z.strictObject({ type: z.literal("plan_accept") }),
+  z.strictObject({ type: z.literal("plan_revise"), feedback: z.string() }),
+  z.strictObject({ type: z.literal("retry") }),
+  z.strictObject({ type: z.literal("continue_learning") }),
+  z.strictObject({ type: z.literal("end_session") }),
+]);
+export type LearnerInput = z.infer<typeof LearnerInput>;
+
+export const LearnerProfile = z.strictObject({
+  version: z.literal(1),
+  updatedAt: z.string(),
+  interviewSessionId: z.string().nullable(),
+  summary: z.string(),
+  traits: z.array(Trait),
+  teachingAdjustments: z.array(z.string()),
+});
+export type LearnerProfile = z.infer<typeof LearnerProfile>;
+
+export type Calibration = { answered: number; avgConfidence: number | null; accuracy: number | null; gap: number | null };

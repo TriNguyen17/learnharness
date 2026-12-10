@@ -1,0 +1,61 @@
+import type { PlanNode } from "./schemas";
+
+const ID_RE = /^[a-z0-9_-]{1,40}$/;
+
+/** Lỗi của một lộ trình (tiếng Việt). Mảng rỗng nghĩa là hợp lệ. */
+export function validatePlan(nodes: PlanNode[]): string[] {
+  const errors: string[] = [];
+  if (nodes.length < 2) errors.push(`Lộ trình cần ít nhất 2 nút (đang có ${nodes.length}).`);
+  if (nodes.length > 20) errors.push(`Lộ trình tối đa 20 nút (đang có ${nodes.length}).`);
+  const ids = new Set<string>();
+  for (const n of nodes) {
+    if (!ID_RE.test(n.id)) errors.push(`Id nút "${n.id}" không khớp ^[a-z0-9_-]{1,40}$.`);
+    if (ids.has(n.id)) errors.push(`Id nút "${n.id}" bị trùng.`);
+    ids.add(n.id);
+  }
+  for (const n of nodes) {
+    for (const d of n.dependsOn) {
+      if (d === n.id) errors.push(`Nút "${n.id}" phụ thuộc chính nó.`);
+      else if (!ids.has(d)) errors.push(`Nút "${n.id}" phụ thuộc nút không tồn tại "${d}".`);
+    }
+  }
+  if (errors.length === 0) {
+    const order = topoOrder(nodes);
+    if (order.length < nodes.length) {
+      const stuck = nodes.filter((n) => !order.includes(n.id)).map((n) => n.id);
+      errors.push(`Lộ trình có vòng phụ thuộc giữa các nút: ${stuck.join(", ")}.`);
+    }
+  }
+  return errors;
+}
+
+/** Thứ tự học (Kahn); khi hòa thì nút đứng trước trong mảng đi trước. Nút nằm trong vòng bị bỏ qua. */
+export function topoOrder(nodes: PlanNode[]): string[] {
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const indeg = new Map(nodes.map((n) => [n.id, n.dependsOn.filter((d) => index.has(d) && d !== n.id).length]));
+  const done = new Set<string>();
+  const out: string[] = [];
+  for (;;) {
+    const ready = nodes.find((n) => !done.has(n.id) && indeg.get(n.id) === 0);
+    if (!ready) return out;
+    done.add(ready.id);
+    out.push(ready.id);
+    for (const n of nodes) {
+      if (n.dependsOn.includes(ready.id) && n.id !== ready.id) indeg.set(n.id, (indeg.get(n.id) ?? 0) - 1);
+    }
+  }
+}
+
+export type NodeStatus = "done" | "current" | "todo";
+
+/** Sơ đồ Mermaid do app tự sinh từ JSON, không để model tự viết. */
+export function planToMermaid(nodes: PlanNode[], status: Record<string, NodeStatus>): string {
+  const lines = ["graph TD"];
+  for (const n of nodes) lines.push(`  ${n.id}["${n.title.replace(/"/g, "'")}"]`);
+  for (const n of nodes) for (const d of n.dependsOn) lines.push(`  ${d} --> ${n.id}`);
+  lines.push("  classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d");
+  lines.push("  classDef current fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#1e3a8a");
+  lines.push("  classDef todo fill:#f8fafc,stroke:#94a3b8,color:#334155");
+  for (const n of nodes) lines.push(`  class ${n.id} ${status[n.id] ?? "todo"}`);
+  return lines.join("\n");
+}
