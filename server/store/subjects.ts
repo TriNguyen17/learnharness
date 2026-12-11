@@ -110,19 +110,31 @@ export class SubjectStore {
     await deleteAllMaterials(this.dir, subjectOwner(id)).catch((e) => console.error(`Không xóa được kho tài liệu của môn ${id}:`, e));
   }
 
-  /** Thêm tài liệu vào kho môn: ghi chữ trước, rồi ghi thông tin mô tả. */
+  /**
+   * Thêm tài liệu vào kho môn: ghi chữ trước, rồi ghi thông tin mô tả. Môn và số file được xét lại trong khóa, vì môn có
+   * thể bị xóa, hay một lần tải khác lấy mất chỗ cuối, trong lúc ghi chữ. Khi đó bỏ file chữ vừa ghi; môn đã xóa thì bỏ
+   * cả thư mục mà lần ghi này vừa tạo lại.
+   */
   async addMaterial(subjectId: string, m: { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean }): Promise<Subject> {
+    const full = () => new SubjectInputError(`Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file.`);
     const sub = (await this.load()).subjects.find((s) => s.id === subjectId);
     if (!sub) throw new SubjectNotFound();
-    if (sub.materials.length >= MAX_SUBJECT_MATERIALS) throw new SubjectInputError(`Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file.`);
+    if (sub.materials.length >= MAX_SUBJECT_MATERIALS) throw full();
     const meta: MaterialMeta = { id: randomUUID().replace(/-/g, "").slice(0, 16), name: m.name, kind: m.kind, chars: m.text.length, truncated: m.truncated, addedAt: new Date().toISOString() };
-    await saveMaterialText(this.dir, subjectOwner(subjectId), meta.id, m.text);
-    return this.change((f) => {
-      const s = f.subjects.find((x) => x.id === subjectId);
-      if (!s) throw new SubjectNotFound();
-      s.materials.push(meta);
-      return s;
-    });
+    const owner = subjectOwner(subjectId);
+    await saveMaterialText(this.dir, owner, meta.id, m.text);
+    try {
+      return await this.change((f) => {
+        const s = f.subjects.find((x) => x.id === subjectId);
+        if (!s) throw new SubjectNotFound();
+        if (s.materials.length >= MAX_SUBJECT_MATERIALS) throw full();
+        s.materials.push(meta);
+        return s;
+      });
+    } catch (e) {
+      await (e instanceof SubjectNotFound ? deleteAllMaterials(this.dir, owner) : deleteMaterialText(this.dir, owner, meta.id)).catch(() => {});
+      throw e;
+    }
   }
 
   async removeMaterial(subjectId: string, materialId: string): Promise<Subject> {
