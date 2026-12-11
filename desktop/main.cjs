@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer } = require("./lib.cjs");
+const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -11,6 +11,7 @@ const stateFile = path.join(app.getPath("userData"), "window.json");
 
 app.setName("LearnHarness");
 app.setAppUserModelId("LearnHarness");
+lockRendererNetwork(app);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;

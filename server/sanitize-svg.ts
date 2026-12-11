@@ -51,9 +51,17 @@ export function sanitizeSvg(input: string): string | null {
   return result.startsWith("<svg") && result.length <= MAX_ILLUSTRATION ? result : null;
 }
 
-/** Demo tương tác chạy trong iframe sandbox; CSP chặn mọi kết nối mạng và tài nguyên ngoài. */
+/**
+ * Script chạy trước demo: CSP không chặn WebRTC (Chromium chưa có chỉ thị nào cho nó), nên gỡ RTCPeerConnection khỏi
+ * trang demo. Demo vẫn lách được bằng một khung con srcdoc có script riêng; lớp chặn đủ nằm ở app desktop
+ * (lockRendererNetwork trong desktop/lib.cjs). Lớp này che trường hợp thường gặp, kể cả khi mở app bằng trình duyệt.
+ */
+export const NO_WEBRTC = `<script>for(const k of ["RTCPeerConnection","webkitRTCPeerConnection"])try{delete window[k]}catch(e){}</script>`;
+
+/** Demo tương tác chạy trong iframe sandbox; CSP chặn fetch, tải tài nguyên ngoài và chuyển trang, NO_WEBRTC gỡ WebRTC. */
 export function wrapInteractive(html: string): string {
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+  const dns = `<meta http-equiv="x-dns-prefetch-control" content="off">`;
   const base = `<style>html,body{margin:0;background:#0d0f13;color:#bfc4cd;font:14px system-ui,sans-serif}</style>`;
-  return `<!doctype html><html><head><meta charset="utf-8">${csp}${base}</head><body>${html.replace(/<meta[^>]*http-equiv[^>]*>/gi, "")}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${csp}${dns}${NO_WEBRTC}${base}</head><body>${html.replace(/<meta[^>]*http-equiv[^>]*>/gi, "")}</body></html>`;
 }

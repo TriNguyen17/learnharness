@@ -61,4 +61,19 @@ async function stopServer(base, f = fetch, { waitMs = 4000, everyMs = 150 } = {}
   return false;
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer };
+/**
+ * Khóa mạng của cửa sổ app: trang chỉ nói chuyện với server trên máy này (loopback); việc cần Internet (AI, tìm nguồn,
+ * kiểm link) do server làm, link ngoài mở bằng trình duyệt mặc định. Demo do AI viết chạy trong iframe sandbox, nhưng
+ * CSP không chặn được WebRTC (gói STUN qua UDP, TURN qua TCP mang dữ liệu trong tên đăng nhập), kể cả khi demo tự tạo
+ * khung con. Nên khóa ở tầng trình duyệt: mọi kết nối không phải loopback đi qua một proxy không có thật (thất bại),
+ * và WebRTC không được gửi UDP ngoài proxy. Phải gọi trước khi app sẵn sàng.
+ */
+const DEAD_PROXY = "http://127.0.0.1:9";
+const WEBRTC_POLICY = "disable_non_proxied_udp";
+function lockRendererNetwork(app) {
+  app.commandLine.appendSwitch("proxy-server", DEAD_PROXY);
+  app.commandLine.appendSwitch("proxy-bypass-list", "127.0.0.1;localhost;[::1]");
+  app.on("web-contents-created", (_e, wc) => wc.setWebRTCIPHandlingPolicy(WEBRTC_POLICY));
+}
+
+module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork };

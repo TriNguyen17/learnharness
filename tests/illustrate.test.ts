@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { sanitizeSvg, wrapInteractive } from "../server/sanitize-svg";
+import { NO_WEBRTC, sanitizeSvg, wrapInteractive } from "../server/sanitize-svg";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -34,6 +34,9 @@ test("wrapInteractive adds a CSP that blocks all network access", () => {
   expect(html).toContain("Content-Security-Policy");
   expect(html).toContain("default-src 'none'");
   expect(html).not.toContain("connect-src *");
+  // WebRTC bị gỡ trước khi script của demo chạy.
+  expect(html.indexOf(NO_WEBRTC)).toBeGreaterThan(-1);
+  expect(html.indexOf(NO_WEBRTC)).toBeLessThan(html.indexOf("<script>1</script>"));
 });
 
 async function setup(out: unknown) {
