@@ -5,7 +5,7 @@ import type { GoalType } from "../../../shared/schemas";
 import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
 import { suggestSubject } from "../../../shared/subjects";
-import { ACCEPT_ATTR, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";
+import { MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";
 import { useDropTarget, usePending } from "../drop";
 import { SessionTable } from "../components/SessionTable";
 import { SubjectPicker } from "../components/SubjectPicker";
@@ -142,7 +142,7 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
           <Paperclip />
           Tài liệu
         </Button>
-        <input ref={fileInput} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
       </div>
       {goalType === "check" && files.length === 0 && (
         <p className="-mt-2 text-sm text-muted">Tải tài liệu bạn đang học dở lên, app sẽ hỏi để biết bạn đang ở đâu.</p>

@@ -170,7 +170,7 @@ export type ProbeTurn = z.infer<typeof ProbeTurn>;
 export const MaterialMeta = z.strictObject({
   id: z.string(),
   name: z.string(),
-  kind: z.enum(["text", "pdf", "docx", "slides", "ebook", "web", "code", "notebook", "image", "scan"]),
+  kind: z.enum(["text", "pdf", "docx", "document", "slides", "sheet", "ebook", "web", "code", "notebook", "image", "scan", "archive"]),
   chars: z.number().int(),
   truncated: z.boolean(),
   addedAt: z.string(),

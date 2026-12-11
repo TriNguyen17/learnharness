@@ -1,6 +1,6 @@
 import { FileText, Library, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS } from "../../../shared/filetypes";
+import { KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS } from "../../../shared/filetypes";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
 import { useDropTarget, useUploader } from "../drop";
@@ -62,7 +62,7 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
           {up.busy ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
           {room === 0 ? `Kho đã đủ ${MAX_SUBJECT_MATERIALS} file` : "Chọn file hoặc thả file, thư mục vào trang này"}
         </button>
-        <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { pick([...(e.target.files ?? [])]); e.target.value = ""; }} />
+        <input ref={input} type="file" multiple hidden onChange={(e) => { pick([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {error && <p className="text-xs text-bad">{error}</p>}
       </CardContent>
     </Card>

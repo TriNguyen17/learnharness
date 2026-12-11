@@ -1,22 +1,22 @@
-// Đọc tài liệu: file chữ lấy chữ ngay trên máy; ảnh và PDF scan nhờ Claude chép lại một lần.
+// Đọc tài liệu: định dạng xác định theo nội dung; tài liệu có chữ thì lấy chữ ngay trong app; ảnh và PDF scan nhờ Claude
+// chép lại một lần (ảnh Claude không nhận thì đổi sang JPEG trước, xem image.ts).
 import { createHash } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
-import { extOf, fileKind } from "../shared/filetypes";
+import type { MaterialKind } from "../shared/filetypes";
 import type { ModelRef, Settings, UsageEntry } from "../shared/schemas";
 import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
-import { MAX_MATERIAL_CHARS, MaterialError, extractText } from "./materials";
+import { prepareImage } from "./image";
+import { MAX_MATERIAL_CHARS, MaterialError, detectFormat, extractText } from "./materials";
 import { readJson, writeJsonAtomic } from "./store/files";
 
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_SCAN_PAGES = 20;
-const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
-export type ReadMaterial = { name: string; kind: ReturnType<typeof fileKind> & string; text: string; truncated: boolean; usage: UsageEntry | null };
+export type ReadMaterial = { name: string; kind: MaterialKind; text: string; truncated: boolean; usage: UsageEntry | null };
 export type ReaderDeps = {
   loadSettings: () => Promise<Settings>; engineFor: (ref: ModelRef) => Engine; signal?: AbortSignal;
   /** Thư mục lưu chữ đã chép theo mã băm của file: thả lại đúng file đó (ví dụ thử lại sau lỗi) thì không tốn token lần nữa. */
@@ -63,19 +63,32 @@ async function transcribe(name: string, file: { mediaType: string; data: string 
   return { text: res.output.text.trim(), usage };
 }
 
+const base64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+
 /** Một file người học thả vào: trả chữ để lưu làm tài liệu, kèm lượt dùng Claude nếu có. */
 export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDeps): Promise<ReadMaterial> {
-  const kind = fileKind(name);
-  if (kind === "image") {
-    if (bytes.length > MAX_IMAGE_BYTES) throw new MaterialError(`Ảnh ${name} lớn hơn 5 MB.`);
-    const r = await transcribeCached(name, { mediaType: MIME[extOf(name)], data: Buffer.from(bytes).toString("base64") }, bytes, "", d);
+  const det = await detectFormat(name, bytes);
+  if (det.kind === "image") {
+    let img: Awaited<ReturnType<typeof prepareImage>>;
+    try {
+      img = await prepareImage(bytes, det.format, MAX_SCAN_PAGES);
+    } catch (e) {
+      throw new MaterialError(`Không đọc được ${det.label} ${name}: ${(e as Error).message}`);
+    }
+    if (img.type === "pdf") {
+      // TIFF nhiều trang (bản scan): gửi như một PDF scan gồm các trang đầu.
+      const note = img.total > img.pages ? ` Đây là ${img.pages} trang đầu của bản scan ${img.total} trang.` : ` Đây là bản scan ${img.total} trang.`;
+      const r = await transcribeCached(name, { mediaType: "application/pdf", data: base64(img.data) }, bytes, note, d);
+      return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: img.total > img.pages, usage: r.usage };
+    }
+    const r = await transcribeCached(name, { mediaType: img.mediaType, data: base64(img.data) }, bytes, "", d);
     return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: false, usage: r.usage };
   }
   try {
-    const r = await extractText(name, bytes);
+    const r = await extractText(name, bytes, { signal: d.signal, detected: det });
     return { name, ...r, usage: null };
   } catch (e) {
-    if (kind !== "pdf" || !(e instanceof MaterialError) || !/Không lấy được chữ/.test(e.message)) throw e;
+    if (det.format !== "pdf" || !(e instanceof MaterialError) || !/Không lấy được chữ/.test(e.message)) throw e;
   }
   // PDF không có lớp chữ: coi là bản scan, chỉ gửi những trang đầu cho Claude.
   let pdf: PDFDocument;

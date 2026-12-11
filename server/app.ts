@@ -8,7 +8,7 @@ import { computeCalibration } from "../shared/grading";
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
-import { ACCEPTED_EXTENSIONS, MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, extractText } from "./materials";
+import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError } from "./materials";
 import { METHODS } from "./methods/catalog";
 import { StructuredOutputError } from "./engines/structured";
 import { EngineError } from "./engines/types";

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_MATERIALS_PER_SESSION, isAccepted } from "../../shared/filetypes";
+import { MAX_MATERIALS_PER_SESSION, fileKind, isAccepted } from "../../shared/filetypes";
 
 /**
  * Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định
@@ -126,7 +126,7 @@ export function useUploader(upload: (f: File) => Promise<unknown>) {
   const add = (files: File[]) => {
     const fresh = files.map((file, i) => ({ key: `${Date.now()}-${i}-${file.name}`, file }));
     queue.current.push(...fresh);
-    setItems((xs) => [...xs, ...fresh.map(({ key, file }) => ({ key, name: file.name, image: /\.(png|jpe?g|webp|gif)$/i.test(file.name), status: "waiting" as const }))]);
+    setItems((xs) => [...xs, ...fresh.map(({ key, file }) => ({ key, name: file.name, image: fileKind(file.name) === "image", status: "waiting" as const }))]);
     void pump();
   };
   const dismiss = (key: string) => setItems((xs) => xs.filter((x) => x.key !== key));

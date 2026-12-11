@@ -1,114 +1,118 @@
-// Tài liệu người học tải lên: lấy chữ từ file và chọn đoạn liên quan để đưa vào prompt.
-import mammoth from "mammoth";
-import JSZip from "jszip";
-import { extname } from "node:path";
-import { extractText as pdfText, getDocumentProxy } from "unpdf";
-import { ACCEPTED_EXTENSIONS, MAX_MATERIALS_PER_SESSION, codeLang, fileKind } from "../shared/filetypes";
+// Tài liệu người học tải lên: nhận dạng định dạng theo nội dung (formats.ts), lấy chữ ngay trong app (parsers.ts,
+// archive.ts), rồi chọn đoạn liên quan để đưa vào prompt. Ảnh thì reader.ts nhờ AI chép.
+import { MAX_MATERIALS_PER_SESSION, codeLang } from "../shared/filetypes";
 import type { MaterialMeta } from "../shared/schemas";
 import { tokenizeVi } from "../shared/graph";
+import { type ArchiveContents, sevenZipEntries, zipEntries } from "./archive";
+import { type Detected, MaterialError, decodeText, detectFormat } from "./formats";
+import {
+  docText, docxText, epubText, htmlToText, iworkText, mimeText, msgText, notebookText, odfText, pdfText, pptText, pptxText, rtfText,
+  sheetText, wordXmlText, xpsText,
+} from "./parsers";
 
-export class MaterialError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MaterialError";
-  }
-}
-
+export { MaterialError, decodeText, detectFormat, htmlToText };
 export const MAX_MATERIAL_CHARS = 400_000;
 export const MAX_MATERIAL_BYTES = 20 * 1024 * 1024;
-export { ACCEPTED_EXTENSIONS, MAX_MATERIALS_PER_SESSION };
+export { MAX_MATERIALS_PER_SESSION };
 
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** File nén lồng trong file nén (như .tar trong .gz) chỉ mở thêm một tầng. */
+const MAX_ARCHIVE_DEPTH = 1;
 
-/** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
-      const cp = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-      // Số ngoài dải Unicode (trang viết hỏng) thì để nguyên: String.fromCodePoint sẽ ném lỗi và làm hỏng cả file.
-      return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
-    })
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\u00a0/g, " ");
+export type ExtractOptions = { signal?: AbortSignal; detected?: Detected };
+type Extracted = { kind: MaterialMeta["kind"]; text: string; truncated: boolean };
+type Part = { name: string; text: string };
+
+/** Chữ của từng tài liệu trong file nén (trừ ảnh); file nén lồng thì lấy luôn các file bên trong, tên ghép đường dẫn. */
+async function archiveParts(name: string, bytes: Uint8Array, det: Detected, depth: number, signal?: AbortSignal): Promise<{ parts: Part[]; skipped: string[] }> {
+  const { entries, skipped }: ArchiveContents = det.format === "zip" ? await zipEntries(bytes) : await sevenZipEntries(bytes, name);
+  const parts: Part[] = [];
+  let size = 0;
+  for (const e of entries) {
+    signal?.throwIfAborted();
+    if (size > MAX_MATERIAL_CHARS) {
+      skipped.push(e.name);
+      continue;
+    }
+    try {
+      const inner = await detectFormat(e.name, e.data);
+      if (inner.kind === "image") throw new Error("ảnh");
+      if (inner.kind === "archive") {
+        if (depth >= MAX_ARCHIVE_DEPTH) throw new Error("nén lồng nhiều tầng");
+        const sub = await archiveParts(e.name, e.data, inner, depth + 1, signal);
+        parts.push(...sub.parts.map((p) => ({ name: `${e.name}/${p.name}`, text: p.text })));
+        skipped.push(...sub.skipped.map((n) => `${e.name}/${n}`));
+        size += sub.parts.reduce((n, p) => n + p.text.length, 0);
+      } else {
+        const r = await extractText(e.name, e.data, { signal, detected: inner });
+        parts.push({ name: e.name, text: r.text });
+        size += r.text.length;
+      }
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
+      skipped.push(e.name);
+    }
+  }
+  return { parts, skipped };
 }
 
-/** Chữ trong slide: mọi thẻ <a:t>, kể cả khi có thuộc tính (như xml:space="preserve"). */
-const xmlText = (xml: string) => [...xml.matchAll(/<a:t\b[^>]*>([^<]*)<\/a:t>/g)].map((m) => htmlToText(m[1])).join(" ");
-
-async function pptxText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const slides = Object.keys(zip.files)
-    .map((f) => ({ f, n: Number(f.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
-    .filter((x) => x.n)
-    .sort((a, b) => a.n - b.n);
-  const out: string[] = [];
-  for (const s of slides) out.push(`## Slide ${s.n}\n${xmlText(await zip.file(s.f)!.async("string"))}`);
+/** File nén: mỗi tài liệu bên trong một mục cấp 1 có đường dẫn làm tiêu đề, cuối cùng là danh sách file không đọc. */
+async function archiveText(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
+  const { parts, skipped } = await archiveParts(name, bytes, det, 0, signal);
+  if (!parts.length) {
+    const list = skipped.slice(0, 10).join(", ");
+    throw new Error(skipped.length ? `không có tài liệu nào đọc được bên trong (${list}${skipped.length > 10 ? ", …" : ""})` : "file nén trống");
+  }
+  const out = parts.map((p) => `# ${p.name}\n${p.text}`);
+  if (skipped.length) out.push(`(Không đọc: ${skipped.slice(0, 20).join(", ")}${skipped.length > 20 ? ", …" : ""})`);
   return out.join("\n\n");
 }
 
-async function epubText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const container = await zip.file("META-INF/container.xml")?.async("string");
-  const opfPath = container?.match(/full-path="([^"]+)"/)?.[1];
-  const opf = opfPath ? await zip.file(opfPath)?.async("string") : undefined;
-  if (!opfPath || !opf) throw new Error("thiếu mục lục (OPF)");
-  const baseDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
-  const href = new Map([...opf.matchAll(/<item\b[^>]*>/g)].map((m) => [m[0].match(/id="([^"]+)"/)?.[1], m[0].match(/href="([^"]+)"/)?.[1]]));
-  const out: string[] = [];
-  for (const m of opf.matchAll(/<itemref\b[^>]*idref="([^"]+)"/g)) {
-    const h = href.get(m[1]);
-    // href hỏng (%zz…) thì bỏ qua chương đó, không làm hỏng cả file.
-    let path: string | null = null;
-    try { path = h ? baseDir + decodeURIComponent(h) : null; } catch { path = null; }
-    const file = path ? zip.file(path) : null;
-    if (file) out.push(htmlToText(await file.async("string")).trim());
+async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
+  switch (det.format) {
+    case "pdf": return pdfText(bytes);
+    case "docx": return docxText(bytes);
+    case "doc": return docText(bytes);
+    case "rtf": return rtfText(bytes);
+    case "odt": return odfText(bytes, false);
+    case "odp": return odfText(bytes, true);
+    case "word-xml": return wordXmlText(decodeText(bytes));
+    case "xps": return xpsText(bytes);
+    case "sheet": return sheetText(bytes);
+    case "pptx": return pptxText(bytes);
+    case "ppt": return pptText(bytes);
+    case "iwork": return iworkText(bytes);
+    case "msg": return msgText(bytes);
+    case "epub": return epubText(bytes);
+    case "html": return htmlToText(decodeText(bytes));
+    case "mime":
+    case "eml": return mimeText(decodeText(bytes));
+    case "notebook": return notebookText(decodeText(bytes));
+    case "code": return `\`\`\`${codeLang(name)}\n${decodeText(bytes).trimEnd()}\n\`\`\``;
+    case "zip":
+    case "archive": return archiveText(name, bytes, det, signal);
+    default: return decodeText(bytes);
   }
-  return out.filter(Boolean).join("\n\n");
 }
 
-function notebookText(raw: string): string {
-  const nb = JSON.parse(raw) as { cells?: { cell_type: string; source: string | string[]; outputs?: { text?: string | string[]; data?: Record<string, string | string[]> }[] }[]; metadata?: { kernelspec?: { language?: string } } };
-  const lang = nb.metadata?.kernelspec?.language ?? "";
-  const join = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join("") : (v ?? ""));
-  return (nb.cells ?? []).map((c) => {
-    const src = join(c.source).trim();
-    if (c.cell_type !== "code") return src;
-    const outs = (c.outputs ?? []).map((o) => join(o.text ?? o.data?.["text/plain"])).filter((t) => t.trim()).join("\n").trim();
-    return `\`\`\`${lang}\n${src}\n\`\`\`${outs ? `\nKết quả:\n${outs}` : ""}`;
-  }).filter(Boolean).join("\n\n");
-}
-
-const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
-
-export async function extractText(name: string, bytes: Uint8Array): Promise<{ kind: MaterialMeta["kind"]; text: string; truncated: boolean }> {
-  const ext = extname(name).toLowerCase();
-  const kind = fileKind(name);
-  if (!kind || kind === "image" || kind === "scan") {
-    throw new MaterialError(`Chưa hỗ trợ loại file ${ext || "(không có đuôi)"}.`);
-  }
-  const label = { pdf: "PDF", docx: "Word", slides: "PowerPoint", ebook: "EPUB", notebook: "notebook" } as Record<string, string>;
+/**
+ * Lấy chữ từ một tài liệu, mọi định dạng app đọc được (ảnh thì không: ảnh cần AI chép, xem reader.ts). Định dạng xác
+ * định theo nội dung file, không theo đuôi.
+ */
+export async function extractText(name: string, bytes: Uint8Array, opts: ExtractOptions = {}): Promise<Extracted> {
+  const det = opts.detected ?? await detectFormat(name, bytes);
+  if (det.kind === "image") throw new MaterialError(`${name} là ảnh, cần AI chép lại thành chữ.`);
   let raw: string;
   try {
-    if (kind === "pdf") raw = (await pdfText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true })).text as string;
-    else if (kind === "docx") raw = (await mammoth.extractRawText({ buffer: Buffer.from(bytes) })).value;
-    else if (kind === "slides") raw = await pptxText(bytes);
-    else if (kind === "ebook") raw = await epubText(bytes);
-    else if (kind === "notebook") raw = notebookText(decode(bytes));
-    else if (kind === "web") raw = htmlToText(decode(bytes));
-    else if (kind === "code") raw = `\`\`\`${codeLang(name)}\n${decode(bytes).trimEnd()}\n\`\`\``;
-    else raw = decode(bytes);
+    raw = await parse(name, bytes, det, opts.signal);
   } catch (e) {
-    throw new MaterialError(`Không đọc được file ${label[kind] ?? ""} ${name}: ${(e as Error).message ?? e}`.replace(/\s+/g, " "));
+    if (e instanceof MaterialError || (e as Error).name === "AbortError") throw e;
+    throw new MaterialError(`Không đọc được ${det.label} ${name}: ${(e as Error).message ?? e}`.replace(/\s+/g, " "));
   }
-  const text = raw.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // NFC: chữ Việt dựng sẵn. Bảng mã cũ (Windows-1258) và file từ macOS dùng dấu tổ hợp, làm lệch việc tìm đoạn liên quan.
+  const text = raw.normalize("NFC").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) throw new MaterialError(`Không lấy được chữ từ ${name}.`);
   const truncated = text.length > MAX_MATERIAL_CHARS;
-  return { kind, text: truncated ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated };
+  return { kind: det.kind, text: truncated ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated };
 }
 
 const CHUNK = 1200;

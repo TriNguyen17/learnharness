@@ -2,7 +2,7 @@ import { Check, FileText, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
-import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
+import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
 import { api } from "../../api";
 import { useDropTarget, useUploader } from "../../drop";
 import { UploadQueue } from "../UploadQueue";
@@ -113,7 +113,7 @@ function MaterialsPanel({ s }: { s: Session }) {
         {up.busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
         Đính kèm hoặc thả file vào đây
       </button>
-      <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+      <input ref={input} type="file" multiple hidden onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       {error && <p className="mt-2 text-xs text-bad">{error}</p>}
     </Section>
   );
