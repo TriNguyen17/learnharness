@@ -2,7 +2,7 @@
 import { claimLine } from "../../shared/graph";
 import { CoachTurn, type CoachVerdict, type PracticeState, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatMaterials, formatProfile } from "./context";
+import { formatMaterials, formatProfile, formatSources } from "./context";
 import { join, withEvents, type Role } from "./role";
 
 const KIND_VI = { apply: "vận dụng", find_bug: "tìm lỗi", counterexample: "đổi giả thiết, tìm phản ví dụ", reinvent: "phát minh lại" } as const;
@@ -58,11 +58,12 @@ export const coach: Role<CoachTurn> = {
               ? "Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý tối thiểu trong `hint` để họ đi tiếp một bước. Không lộ lời giải."
               : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
     return join([
-      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? "\nĐây là buổi luyện xen kẽ nhiều môn: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào." : ""}`,
+      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? `\nĐây là buổi luyện xen kẽ${new Set(claims.map((c) => c.subjectId)).size > 1 ? " nhiều môn" : ""}: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào.` : ""}`,
       claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => claimLine(c, true)).join("\n")}` : "",
       ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
       formatProfile(ctx.profile, ctx.calibration),
       formatMaterials(selectExcerpts(ctx.materials, claims.map((c) => c.text).join(" "), 8_000)),
+      formatSources(ctx.sources),
       done.length ? `# Các bài trước\n${done.join("\n")}` : "",
       ex?.type === "exercise"
         ? `# Bài hiện tại (${KIND_VI[ex.exerciseKind]}, level ${ex.level})\n${ex.markdown}\n\n${olderSummary(after)}${after.slice(-RECENT).map((e) =>

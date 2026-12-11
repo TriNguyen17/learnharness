@@ -122,6 +122,17 @@ test("coach check: the action must match what was asked, and exercise claimIds m
   expect(coach.check({ ...c, expect: "coach" }, respond("gave_up", "", "Lời giải đầy đủ") as never).join()).toMatch(/chưa xin lời giải/);
 });
 
+test("the coach sees the checked sources of the subject, like the planner and the teacher", async () => {
+  const t = await setup();
+  const sess = { events: [], practice: { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 } };
+  const ctx = {
+    session: sess as never, profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null }, settings: await loadSettings(t.dir),
+    expect: "exercise" as const, now: "n", newId: () => "i", materials: [],
+    sources: [{ title: "Giáo trình Giải tích", url: "https://example.com/gt", type: "book" as const, why: "đủ bài tập", level: "beginner" as const, priority: 1, link: "ok" as const, checkedAt: "t" }],
+  };
+  expect(coach.prompt(ctx)).toContain("[Giáo trình Giải tích](https://example.com/gt)");
+});
+
 test("no claims to practise → InputError; practising a single claim by id works", async () => {
   const t = await setup();
   await expect(t.orch.createPracticeSession({ claimIds: ["nope"] })).rejects.toBeInstanceOf(InputError);
@@ -158,4 +169,18 @@ test("interleaved practice takes weak claims from different subjects, at most tw
   expect(ids.filter((x) => x.startsWith("p")).length).toBe(2);
   expect(ids.some((x) => x === "c2" || x === "c3")).toBe(true);
   expect(t.engine.calls.at(-1)!.prompt).toContain("xen kẽ");
+});
+
+test("interleaving within one subject (filtered, or all weak claims in one subject) still takes up to 5 claims", async () => {
+  const t = await setup();
+  await t.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, claim("c5", "Tích phân", [0, 1], t.sub.id), claim("c6", "Chuỗi Taylor", [1, 4], t.sub.id), claim("c7", "Cực trị", [0, 0], t.sub.id)] }, out: null }));
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true, subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  const after = (await t.sessions.load(s.id))!;
+  expect(after.practice!.claimIds.sort()).toEqual(["c2", "c3", "c5", "c6", "c7"]);
+  expect(after.title).toBe("Luyện xen kẽ: 5 ý từ 1 môn");
+  const prompt = t.engine.calls.at(-1)!.prompt;
+  expect(prompt).toContain("buổi luyện xen kẽ:");
+  expect(prompt).not.toContain("nhiều môn");
 });
