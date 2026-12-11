@@ -856,3 +856,17 @@ Lần này Gemini soát thêm sao lưu, phần chỉnh hồ sơ theo hành vi th
   - Gemini nói hàm dọn dẹp đó chưa từng có. Không đúng hẳn: trước lần 9 có một hàm dọn dẹp, nhưng nó chỉ chặn lần tải trạng thái, không chặn `run()`.
 
 Không làm, kèm lý do: không có.
+
+## Sửa theo review ngoài lần 12 (Gemini, commit fb171fb)
+
+Lần này Gemini soát bốn phần đã nhờ từ lần 10: thẻ ôn và lịch ôn, engine, lộ trình môn cùng việc tìm và kiểm nguồn, lưu trữ. Gemini báo không thấy lỗi ở engine, ở lộ trình môn, và ở việc tìm và kiểm nguồn. Cả năm mục của lần 11 được đánh giá đạt. Hai phát hiện mới đều ở mức thấp. Mỗi phát hiện được kiểm lại với code trước khi sửa. Mỗi bản sửa có test trượt khi bỏ bản sửa, đạt khi có. Đã sửa:
+- **Góp ý thẻ ôn có bản sửa trống một mặt:**
+  - Kết quả của vai carder chỉ được kiểm theo schema. Thẻ chưa đạt mà bản sửa khác bản đang viết thì khung góp ý hiện nút "Dùng bản này", kể cả khi một mặt của bản sửa trống. Bấm nút là mất chữ người học đang viết ở mặt đó, và nút "Lưu thẻ" bị khóa.
+  - Nay thẻ chưa đạt thì bản sửa phải đủ hai mặt, và phải có danh sách vấn đề (thiếu thì người học không biết thẻ sai ở đâu). Sai thì AI được nhắc và trả lời lại một lần, như các vai khác. Lần hai vẫn sai thì khung soạn thẻ báo lỗi.
+- **Id phương pháp bị lặp trong cài đặt:**
+  - Gemini nêu kịch bản file cài đặt có `knownMethods` rỗng nhưng đã bật một phương pháp ra sau chặng 1, do sửa tay hoặc do một bản cài trung gian. Không có bản trung gian nào như vậy: `knownMethods` và 10 phương pháp sau cùng vào commit ef2f279, và `saveSettings` luôn ghi đủ `knownMethods`. Chỉ file sửa tay mới gặp.
+  - Khi gặp, Cài đặt đếm quá tổng số, ví dụ "25/24 đang bật". Gemini chỉ nêu điều này. Hậu quả lớn hơn là thẻ của phương pháp đó lặp hai lần trong system prompt của các vai dùng nó.
+  - Nay `loadSettings` bỏ id trùng, kể cả khi chính file lặp một id. Đề xuất của Gemini chỉ bỏ trùng khi có phương pháp mới cần bật.
+
+Không làm, kèm lý do:
+- **Kiểm hai mặt của bản sửa cả khi thẻ đạt** (đề xuất của Gemini): khi thẻ đạt, màn hình không dùng bản sửa, nên bắt AI trả lời lại chỉ tốn thêm một lượt.
