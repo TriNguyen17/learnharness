@@ -752,3 +752,45 @@ Gemini đánh giá bản sửa lần 6 phần lớn là đạt. Hai mục chưa 
 
 Không làm, kèm lý do:
 - **`setError` trong hàm cập nhật của `setFiles` (Trang chủ):** không phải lỗi. React cho phép một component cập nhật state của chính nó trong lúc render. StrictMode chạy hàm này hai lần thì chỉ đặt cùng một thông báo hai lần.
+
+## Sửa theo review ngoài lần 8 (Gemini, commit c34c291)
+
+Gemini đánh giá bản sửa lần 7 phần lớn là đạt; mục Obsidian khi tắt hay đổi vault chưa đủ. Gemini cũng phản biện đúng một mục "Không làm" của lần 7. Mỗi phát hiện được kiểm lại với code trước khi sửa. Mỗi bản sửa có test trượt khi bỏ bản sửa, đạt khi có, trừ phần giao diện. Đã sửa:
+- **Note lưu bằng trình soạn thảo trên Windows (có BOM):**
+  - Từ lần 7, `isManaged` nhận BOM nhưng `frontmatterId` và `parseClaimNote` thì không. Note mệnh đề có BOM vì thế được coi là note của app mà không đọc được `lh_id`, nên bị báo "đã bị xóa note trong Obsidian"; bấm "Xóa tất cả" là mất mệnh đề. Ghi chú trong note buổi học có BOM thì bị bỏ qua.
+  - Nay mọi chỗ đọc frontmatter dùng chung `splitFrontmatter` (bỏ BOM, đổi CRLF thành LF), kể cả `cleanNote` khi nhập ghi chú.
+- **Đổi vault:**
+  - Vault mới không mang giờ quét cuối của vault cũ, nên Cài đặt hiện "Chưa đồng bộ lần nào" tới lần quét đầu.
+  - Mục Obsidian trong Cài đặt bỏ trạng thái và lỗi của vault trước, và bỏ qua kết quả về trễ của lần tải trước.
+- **Micro ở app desktop:**
+  - Trước đây tiến trình main chỉ ghi nhận phiên nghe khi server đã tạo xong vé. Hủy trong lúc vé đang được tạo (bấm lại micro, rời trang, gửi bài) không có tác dụng, nên cửa sổ Chrome vẫn mở và nghe.
+  - Cũng trong lúc đó, bấm micro ở ô khác thì mở cửa sổ thứ hai. Phiên đầu kết thúc thì xóa luôn dấu của phiên sau, nên phiên sau không hủy được.
+  - Nay `voiceSessions` (`desktop/lib.cjs`) giữ chỗ ngay từ lúc bắt đầu tạo vé. Hủy lúc đó thì vé vừa tạo bị hủy luôn, Chrome không mở.
+  - Chrome không chạy được thì vé bị hủy và nút micro báo lỗi, thay vì chờ đủ 3 phút. Trước đây lỗi của `spawn` thành ngoại lệ không ai bắt trong tiến trình main.
+- **Kho tài liệu của môn đã đầy:**
+  - Route kiểm môn và chỗ trống trước khi đọc file, như với tài liệu của buổi học. Trước đây ảnh hay PDF scan được AI chép chữ xong mới bị từ chối, tốn token.
+  - Nút chọn file nhận tới số chỗ còn trống và báo phần bỏ qua. Kho đủ 200 file thì nút bị khóa.
+- **Giới hạn khi thả file:**
+  - Tài liệu của buổi học chỉ lấy số file còn chỗ. Trước đây ô thả báo bỏ qua một số, còn mục Tài liệu báo một số khác.
+  - Ảnh bài làm ở phần luyện tập nhận tối đa 3 file; phần thừa được báo bỏ qua thay vì mất mà không báo.
+- **Test không canh được bản sửa của nó.** Đã thử bỏ từng bản sửa: cả ba test nay đều trượt.
+  - Cache của `SessionStore.all`: lần ghi thứ hai đổi cỡ file, nên bỏ việc so inode thì test vẫn đạt. Nay test ghi lại cùng cỡ, đặt cùng mtime, chỉ khác inode.
+  - Dừng lượt ở `PiAiEngine`: bỏ dòng chuyển tín hiệu dừng thì test cũ vẫn trượt (hết giờ ở 5007 ms), nhưng chỉ vì watchdog 5 giây trùng giới hạn 5 giây của vitest. Nay test đo giờ, với watchdog 3 giây.
+  - `selectExcerpts`: theo đề xuất của Gemini, test đếm số lần đọc tên tài liệu với 20 và 400 đoạn, không đo giờ. Cách cũ (dựng lại kết quả cho mỗi đoạn) đọc 22 và 402 lần; cách hiện tại đọc số lần như nhau.
+- **`setError` trong hàm cập nhật của `setFiles` (Trang chủ, mục "Không làm" của lần 7):** Gemini phản biện đúng.
+  - Tài liệu của React yêu cầu hàm cập nhật phải thuần. Lý do từ chối ở lần 7 lẫn nó với việc gọi `setState` trong thân component lúc render.
+  - Ở React 19 hiện tại, cách viết cũ vẫn cho đúng thông báo (Gemini cũng nhận vậy), nhưng không nên dựa vào điều đó. Nay thông báo được tính bên ngoài hàm cập nhật.
+- **README:** sửa 4 chỗ đã cũ:
+  - ôn kém thì lùi hai mốc, không về 1 ngày;
+  - mỗi buổi nhận tối đa 30 tài liệu, không phải 10; danh sách loại file cũng cập nhật theo code;
+  - model mặc định của vai đo hiểu biết là `sonnet/medium`, của vai lập lộ trình là `opus/high`;
+  - có 24 phương pháp học, không phải 14.
+
+Không làm, kèm lý do:
+- **Kiểm lại vault trước mỗi bước ghi trong `pull`, `exportClaims`, `exportSession` và `resolveDeletes`:** không cần.
+  - Mọi thao tác với vault chạy nối đuôi nhau. Một lượt quét đang dở khi người học tắt hay đổi vault sẽ chạy nốt với vault nó bắt đầu, y như khi nó xong sớm hơn một giây.
+  - Trạng thái lượt đó lưu mang tên vault của nó, nên `loadFor` bỏ qua khi đã dùng vault khác. Khi tắt Obsidian thì `status` trả rỗng. Không có gì của vault cũ lọt vào vault mới.
+- **Viết `lh_managed:\s*true` trong `isManaged`:** `\s` khớp cả ký tự xuống dòng. Obsidian ghi thuộc tính dạng `khóa: giá trị`, và chưa thấy trường hợp nào nó viết lại dòng này khác đi.
+- **Truyền tín hiệu hủy vào vòng chờ của `waitVoice`:** không cần.
+  - Hủy vé thì server đánh thức ngay lượt hỏi đang chờ (`VoiceRelay.put` gọi các waiter), nên vòng chờ thoát ngay.
+  - Khi đóng app, `app.exit(0)` kết thúc tiến trình, không đợi lượt hỏi đó.
