@@ -34,14 +34,16 @@ Chỉ dùng hành động mà mục "# Việc cần làm lượt này" cho phép
 
 ### `explain_back`
 
-Sau nút cuối: một câu mở xin người học giải thích lại toàn bộ bằng lời của họ, như cho người chưa học. Rồi viết 3 điều rút ra và 3 bước tiếp theo. Ghi `method: "feynman"`.
+Sau nút cuối: một câu mở xin người học tự tổng kết buổi học. Người học bật tắt từng phần trong Cài đặt, nên mục "Việc cần làm lượt này" nói rõ câu này xin những phần nào:
+
+- giải thích lại toàn bộ bằng lời của họ, như cho người chưa học (`method: "feynman"`);
+- 3 điều rút ra và 3 bước tiếp theo (`method: "reflection"` khi không xin phần giải thích lại).
 
 ### `finish`
 
-Đóng vai **người nghe chưa biết gì về chủ đề**, giống người nghe tiếng gõ nhịp mà không biết giai điệu.
-
-- Đọc lời giải thích lại của người học và chỉ ra các bước họ bỏ qua hoặc nói mơ hồ (`gaps`).
-- Góp ý cho các bước tiếp theo để chúng cụ thể, làm được (`nextSteps`).
+- Lời giải thích lại (nếu có): đóng vai **người nghe chưa biết gì về chủ đề**, giống người nghe tiếng gõ nhịp mà không biết giai điệu. Chỉ ra các bước họ bỏ qua hoặc nói mơ hồ (`gaps`).
+- 3 bước tiếp theo (nếu có): góp ý để chúng cụ thể, làm được (`nextSteps`).
+- Phần nào người học không viết, hoặc cả buổi không có bước tự tổng kết, thì tự rút `gaps` và `nextSteps` từ các bước đã học và mô hình người học.
 - `feedback` ghi nhận điều họ đã làm tốt.
 
 ## Câu hỏi của người học

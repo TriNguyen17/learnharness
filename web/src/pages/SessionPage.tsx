@@ -4,6 +4,7 @@ import { hasLesson } from "../../../shared/graph";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Answer, Calibration, LearnerInput, Session } from "../../../shared/schemas";
+import { wrapupParts } from "../../../shared/wrapup";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { SubjectDialog, SubjectDot } from "../components/SubjectDialog";
@@ -143,7 +144,9 @@ function DonePanel({ s }: { s: Session }) {
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
   const { session: s, connected, draft, error: loadError } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
-  useEffect(() => { api.settings().then((x) => setFocusCfg(x.focus)).catch(() => {}); }, []);
+  // Phần nào của bước tự tổng kết cuối buổi hiện ra, theo công tắc phương pháp. Chưa tải được Cài đặt thì hiện đủ cả hai.
+  const [wrapup, setWrapup] = useState({ explain: true, reflect: true });
+  useEffect(() => { api.settings().then((x) => { setFocusCfg(x.focus); setWrapup(wrapupParts(x.enabledMethods)); }).catch(() => {}); }, []);
   const focus = useFocus(id, focusCfg, !!s && s.kind !== "profile" && s.phase !== "done" && !eventId);
   const [methods, setMethods] = useState(new Map<string, MethodCard>());
   const [calibration, setCalibration] = useState<Calibration | null>(null);
@@ -211,7 +214,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     const p = s.pending;
     dock = (
       <div className="rounded-xl border border-star/30 bg-surface p-6">
-        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
+        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} parts={wrapup} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
         {/* Dò hiểu biết ở buổi học thì dừng ngay cũng được (bỏ qua bước dò). Phỏng vấn hồ sơ và kiểm tra mức độ cần ít nhất
             một câu trả lời để tổng hợp, server từ chối nếu chưa có, nên chỉ hiện nút khi đã trả lời. */}
         {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (

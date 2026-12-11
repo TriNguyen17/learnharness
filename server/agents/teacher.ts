@@ -1,6 +1,7 @@
 import { topoOrder } from "../../shared/plan";
 import { claimLine } from "../../shared/graph";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
+import { wrapupParts } from "../../shared/wrapup";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
 import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
@@ -61,8 +62,16 @@ const TASKS: Record<string, (ctx: RoleContext) => string> = {
         : []),
     ].join("\n");
   },
-  explain_back: () => "Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method 'feynman') xin người học giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo.",
-  finish: () => "Tổng kết (kind 'finish'): đóng vai người nghe chưa biết gì, chỉ ra bước bị bỏ qua (gaps), góp ý bước tiếp (nextSteps) và ghi nhận điều làm tốt (feedback).",
+  explain_back: (ctx) => {
+    const { explain, reflect } = wrapupParts(ctx.settings.enabledMethods);
+    const ask = explain && reflect ? "giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo"
+      : explain ? "giải thích lại toàn bộ" : "viết 3 điều rút ra và 3 bước tiếp theo";
+    return `Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method '${explain ? "feynman" : "reflection"}') xin người học ${ask}.`;
+  },
+  // Buổi có thể không có bước tự tổng kết (người học tắt cả hai phương pháp): khi đó không có lời giải thích lại nào để chấm.
+  finish: (ctx) => ctx.session.events.some((e) => e.type === "question" && e.role === "explain_back")
+    ? "Tổng kết (kind 'finish') dựa trên phần tổng kết người học vừa viết: lời giải thích lại (nếu có) thì đóng vai người nghe chưa biết gì, chỉ ra bước bị bỏ qua hoặc nói mơ hồ (gaps); 3 bước tiếp theo (nếu có) thì góp ý cho cụ thể, làm được (nextSteps); ghi nhận điều làm tốt (feedback). Phần nào người học không viết thì tự rút từ các bước đã học và mô hình người học."
+    : "Tổng kết (kind 'finish'): buổi này không có bước người học tự tổng kết (đã tắt trong Cài đặt). Dựa trên các bước đã học và mô hình người học, ghi nhận điều họ làm tốt (feedback), chỉ ra chỗ còn hổng hoặc lung lay (gaps) và gợi ý bước tiếp cụ thể (nextSteps).",
 };
 
 /** Diễn biến nguyên văn của nút hiện tại (hoặc phần tổng kết khi đã hết nút). */
@@ -79,7 +88,7 @@ function currentNodeLog(s: Session): string {
     const old = i < cutoff;
     if (e.type === "question") {
       const a = answers.get(e.question.id);
-      const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu giải thích lại", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
+      const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu tổng kết", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
       if (old) {
         const verdict = !a ? "chưa trả lời" : a.answer.dontKnow ? "không biết" : a.correct === true ? "đúng" : a.correct === false ? "sai" : "đã trả lời";
         lines.push(`## ${label} (trước, rút gọn)\n${e.question.prompt.slice(0, 200)} → ${verdict}`);
@@ -168,7 +177,7 @@ export const teacher: Role<TeachTurn> = {
         break;
       }
       case "explain_back":
-        if (a.question.kind !== "open") errs.push("Câu giải thích lại phải là câu mở (kind 'open').");
+        if (a.question.kind !== "open") errs.push("Câu tổng kết phải là câu mở (kind 'open').");
         else errs.push(...checkOpen(a.question, "question"));
         break;
       case "finish":
@@ -223,10 +232,10 @@ export const teacher: Role<TeachTurn> = {
             next: null,
           };
         }
-        const feynman = ctx.settings.enabledMethods.includes("feynman");
+        const { explain, reflect } = wrapupParts(ctx.settings.enabledMethods);
         return {
           session: withEvents(ctx, s, events, { ...lm, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
-          next: { role: "teacher", expect: feynman ? "explain_back" : "finish" },
+          next: { role: "teacher", expect: explain || reflect ? "explain_back" : "finish" },
         };
       }
       case "explain_back": {

@@ -15,7 +15,7 @@ export const PROFILE_FILE = "Hồ sơ của tôi.md";
 const LEVEL = { beginner: "Mới bắt đầu", basic: "Cơ bản", solid: "Vững", advanced: "Nâng cao" } as const;
 const TOPIC = { solid: "vững", shaky: "lung lay", misconception: "hiểu sai", unknown: "chưa biết" } as const;
 const GOAL = { deep: "Hiểu sâu", task: "Đủ để làm việc", review: "Ôn lại", check: "Kiểm tra mức độ" } as const;
-const ROLE = { profile: "Hồ sơ", probe: "Dò", predict: "Đoán trước", check: "Kiểm tra", explain_back: "Giải thích lại" } as const;
+const ROLE = { profile: "Hồ sơ", probe: "Dò", predict: "Đoán trước", check: "Kiểm tra", explain_back: "Tổng kết" } as const;
 const DIM: Record<string, string> = {
   goals: "Mục tiêu và ý nghĩa", background: "Nền tảng", approach: "Cách tiếp cận cái mới", difficulty: "Khi gặp khó",
   metacognition: "Tự đánh giá", pace: "Nhịp độ và lịch học", representation: "Cách trình bày ưa thích",
