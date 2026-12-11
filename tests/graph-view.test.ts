@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Claim } from "../shared/graph";
 import { chainGroups } from "../web/src/components/ChainList";
-import { DEFAULT_PHYSICS, clusterOf, convexHull, hullPath, junction, layout, readPhysics } from "../web/src/graphView";
+import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
 
 const claim = (id: string, sessionId: string | null, note: string | null = null): Claim => ({
   id, text: `Mệnh đề ${id}`, kind: "concept", subjectId: null, sources: sessionId || note ? [{ sessionId, nodeId: null, eventId: null, note }] : [],
@@ -23,19 +23,44 @@ test("clusterOf uses the first session or note that produced the claim", () => {
   expect(clusterOf(claim("c", null))).toBeNull();
 });
 
-test("junction sits between the premises' centre and the conclusion; hull drops inner points", () => {
+test("junction sits between the premises' centre and the conclusion", () => {
   expect(junction([{ x: 0, y: 0 }, { x: 0, y: 10 }], { x: 100, y: 5 })).toEqual({ x: 45, y: 5 });
-  const h = convexHull([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 5, y: 5 }]);
-  expect(h).toHaveLength(4);
-  expect(hullPath([{ x: 1, y: 2 }])).toBe("M1.0 2.0 L1.0 2.0");
-  expect(hullPath([])).toBe("");
 });
 
-test("depth layout puts a conclusion above its premises", () => {
-  const cs = [claim("a", "s1"), claim("b", "s1"), claim("c", "s1")];
-  const pos = layout(cs, [{ from: "a", to: "c", inf: "i" }, { from: "b", to: "c", inf: "i" }], "depth");
-  expect(pos.get("c")!.y).toBeLessThan(pos.get("a")!.y);
-  expect(pos.get("c")!.y).toBeLessThan(pos.get("b")!.y);
+test("clusterAnchors spreads clusters on a circle, starting at the top", () => {
+  expect(clusterAnchors([], 200).size).toBe(0);
+  expect(clusterAnchors(["a"], 200).get("a")).toEqual({ x: 0, y: 0 });
+  const m = clusterAnchors(["a", "b", "c", "d"], 100);
+  expect(m.get("a")!.x).toBeCloseTo(0);
+  expect(m.get("a")!.y).toBeCloseTo(-100);
+  expect(m.get("b")!.x).toBeCloseTo(100);
+  expect(m.get("b")!.y).toBeCloseTo(0);
+});
+
+test("anchorRadius grows with the graph but never below 160", () => {
+  expect(anchorRadius(1)).toBe(160);
+  expect(anchorRadius(400)).toBe(1200);
+});
+
+test("clusterKey groups by first session or note, or by subject", () => {
+  expect(clusterKey(claim("a", "s1"), "session")).toBe("s:s1");
+  expect(clusterKey(claim("b", null, "n.md"), "session")).toBe("n:n.md");
+  expect(clusterKey({ ...claim("c", "s1"), subjectId: "m1" }, "subject")).toBe("m:m1");
+  expect(clusterKey(claim("d", "s1"), "subject")).toBeNull();
+  expect(clusterKey(claim("e", null), "session")).toBeNull();
+});
+
+test("glowColor adds alpha to a subject's hex colour and to the hashed hue of a session", () => {
+  const subjects = new Map([["m1", { color: "#5bbf9a" }]]);
+  expect(glowColor("m:m1", 0.5, subjects)).toBe("#5bbf9a80");
+  expect(glowColor("s:abc", 0, subjects)).toMatch(/^hsl\(.+ \/ 0\)$/);
+  expect(glowColor("m:gone", 0.2, subjects)).toBe("rgba(139,147,163,0.2)");
+});
+
+test("clusterLabel names a subject cluster, or says the subject was deleted", () => {
+  expect(clusterLabel("m:m1", new Map(), new Map([["m1", "Giải tích"]]))).toBe("Giải tích");
+  expect(clusterLabel("m:gone", new Map(), new Map())).toBe("Môn đã xóa");
+  expect(clusterLabel("s:s1", new Map([["s1", "Buổi một"]]))).toBe("Buổi một");
 });
 
 test("chainGroups lists each step under its conclusion's sessions, and claims in no step on their own", () => {

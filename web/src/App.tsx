@@ -12,13 +12,12 @@ import { Shutdown, requestShutdown } from "./components/Shutdown";
 import { SubjectDot } from "./components/SubjectDialog";
 import { useLibrary } from "./library";
 import { cn } from "./lib/cn";
-import { Home } from "./pages/Home";
-// Trang chủ nạp ngay; các trang khác (Markdown, KaTeX, tô màu code, đồ thị lực hút…) chỉ nạp khi mở tới.
+// Mỗi trang (Markdown, KaTeX, tô màu code, đồ thị canvas…) chỉ nạp khi mở tới.
 const page = <K extends string>(load: () => Promise<Record<K, ComponentType<any>>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
 const Profile = page(() => import("./pages/Profile"), "Profile");
 const SessionPage = page(() => import("./pages/SessionPage"), "SessionPage");
 const CardsPage = page(() => import("./pages/Cards"), "CardsPage");
-const GraphPage = page(() => import("./pages/Graph"), "GraphPage");
+const GraphHome = page(() => import("./pages/GraphHome"), "GraphHome");
 const ReviewPage = page(() => import("./pages/Review"), "ReviewPage");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const VoicePage = page(() => import("./pages/Voice"), "VoicePage");
@@ -185,11 +184,13 @@ export function App() {
       <main className="bg-grid relative min-w-0 flex-1">
         <ErrorBoundary resetKey={JSON.stringify(route)}>
         <Suspense fallback={<div className="flex h-screen items-center justify-center text-sm text-muted">Đang mở…</div>}>
-        {route.name === "home" && <Home subjectId={route.subjectId} />}
+        {/* Một phần tử cho cả "/" và "/graph?c=…": bấm một mệnh đề không dựng lại đồ thị (giữ vị trí, mệnh đề đang chọn). */}
+        {(route.name === "home" || route.name === "graph") && (
+          <GraphHome subjectId={route.name === "home" ? route.subjectId : null} claimId={route.name === "graph" ? route.claimId : null} />
+        )}
         {route.name === "subjects" && <Subjects />}
         {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
         {route.name === "session" && <SessionPage key={route.id} id={route.id} eventId={route.eventId} />}
-        {route.name === "graph" && <GraphPage claimId={route.claimId} />}
         {route.name === "cards" && <CardsPage sessionId={route.sessionId} />}
         {route.name === "review" && <ReviewPage />}
         {route.name === "settings" && <Settings />}
