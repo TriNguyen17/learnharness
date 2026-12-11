@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import { planner } from "../server/agents/planner";
 import { prober } from "../server/agents/prober";
-import { profiler } from "../server/agents/profiler";
+import { MAX_INTERVIEW, profiler } from "../server/agents/profiler";
 import type { RoleContext } from "../server/agents/role";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { PROFILE_DIMENSIONS, type Assessment, type PlanTurn, type ProbeTurn, type ProfileTurn, type Question, type Session, type SessionEvent } from "../shared/schemas";
@@ -209,4 +209,13 @@ test("profiler.apply ask stores dimension on question events; done returns profi
   expect(d.session.phase).toBe("done");
   expect(d.session.pending).toBeNull();
   expect(d.session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: true });
+});
+
+test("profile_done.stoppedByLearner is false when the interview ends at the question cap, as probe_done is", () => {
+  const asked = Array.from({ length: MAX_INTERVIEW }, (_, i): SessionEvent => (
+    { id: `e${i}`, at: "2026-12-10T08:00:00.000Z", type: "question", role: "profile", nodeId: null, dimension: "goals", question: pq({ id: `q${i}` }) }));
+  const full = makeSession({ kind: "profile", phase: "interview", learnerModel: "", events: asked });
+  expect(profiler.apply(ctx(full, { expect: "done" }), synth()).session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: false });
+  const early = makeSession({ kind: "profile", phase: "interview", learnerModel: "", events: asked.slice(0, 3) });
+  expect(profiler.apply(ctx(early, { expect: "done" }), synth()).session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: true });
 });
