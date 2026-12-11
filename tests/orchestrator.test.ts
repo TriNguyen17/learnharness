@@ -456,13 +456,36 @@ test("a check session ended right after its report has no lesson to put in the g
 
 test("stop_probe in check mode runs prober with expect 'done' and lands in report", async () => {
   const t = await setup();
-  t.queues.prober.push(probeAsk(), probeDone(assessment));
+  t.queues.prober.push(probeAsk(), probeAsk(), probeDone(assessment));
   const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
   await t.orch.idle(s0.id);
+  await step(t, s0.id, { type: "answers", answers: answersFor((await t.sessions.load(s0.id))!) });
   const s = await step(t, s0.id, { type: "stop_probe" });
   expect(t.engine.calls.at(-1)?.expect).toBe("done");
   expect(s.phase).toBe("report");
   expect(s.events.find((e) => e.type === "probe_done")).toMatchObject({ stoppedByLearner: true });
+});
+
+test("stopping an interview or a level check before any answer is refused: there is nothing to sum up, and the old profile stays", async () => {
+  const t = await setup();
+  const old: LearnerProfile = {
+    version: 1, updatedAt: "2026-12-01T00:00:00.000Z", interviewSessionId: "cu", experiments: [], adaptedAt: null,
+    summary: "Hồ sơ thật", traits: [], teachingAdjustments: [],
+  };
+  await saveProfile(t.dir, old);
+  t.queues.profiler.push({ notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } });
+  const p0 = await t.orch.createProfileSession();
+  await t.orch.idle(p0.id);
+  t.queues.prober.push(probeAsk());
+  const c0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
+  await t.orch.idle(c0.id);
+  const calls = t.engine.calls.length;
+  await expect(t.orch.submit(p0.id, { type: "stop_interview" })).rejects.toBeInstanceOf(InputError);
+  await expect(t.orch.submit(c0.id, { type: "stop_probe" })).rejects.toBeInstanceOf(InputError);
+  expect(t.engine.calls.length).toBe(calls);
+  expect((await t.sessions.load(p0.id))?.pending?.role).toBe("profile");
+  expect((await t.sessions.load(c0.id))?.pending?.role).toBe("probe");
+  expect(await loadProfile(t.dir)).toMatchObject({ summary: "Hồ sơ thật", interviewSessionId: "cu" });
 });
 
 test("createLearnSession with materials stores text, adds material_added events and passes excerpts to the first prober call; addMaterial → ConflictError while running, InputError on the 31st file", async () => {

@@ -470,12 +470,18 @@ export class Orchestrator {
       case "stop_probe": {
         if (s.phase !== "probe") throw new InputError("Chỉ dừng dò được khi đang ở bước dò hiểu biết.");
         const base = { ...s, pending: null };
-        if (s.goalType === "check") return this.start(base, "prober", "done");
+        if (s.goalType === "check") {
+          // Kiểm tra mức độ phải có bằng chứng: chưa trả lời câu nào thì AI chỉ có thể bịa bảng đánh giá.
+          if (!s.events.some((e) => e.type === "answer")) throw new InputError("Hãy trả lời ít nhất một câu trước khi xem kết quả kiểm tra.");
+          return this.start(base, "prober", "done");
+        }
         const next = this.push(base, [{ type: "probe_done", summary: null, stoppedByLearner: true }], { phase: "plan" });
         return this.start(next, "planner", "plan");
       }
       case "stop_interview":
         if (s.phase !== "interview") throw new InputError("Chỉ dừng phỏng vấn được khi đang phỏng vấn.");
+        // Chưa có câu trả lời thì không có gì để tổng hợp: hồ sơ bịa ra sẽ ghi đè hồ sơ thật đang có.
+        if (!s.events.some((e) => e.type === "answer")) throw new InputError("Hãy trả lời ít nhất một câu trước khi tổng hợp hồ sơ.");
         return this.start({ ...s, pending: null }, "profiler", "done");
       case "plan_revise": {
         if (s.phase !== "plan" || !s.plan) throw new InputError("Chưa có lộ trình để góp ý.");

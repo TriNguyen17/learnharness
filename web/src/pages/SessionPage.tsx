@@ -212,7 +212,9 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     dock = (
       <div className="rounded-xl border border-star/30 bg-surface p-6">
         {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
-        {(p.role === "probe" || p.role === "profile") && (
+        {/* Dò hiểu biết ở buổi học thì dừng ngay cũng được (bỏ qua bước dò). Phỏng vấn hồ sơ và kiểm tra mức độ cần ít nhất
+            một câu trả lời để tổng hợp, server từ chối nếu chưa có, nên chỉ hiện nút khi đã trả lời. */}
+        {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (
           <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
             <span>{p.role === "probe" ? "Đủ để AI hiểu bạn đang ở đâu rồi?" : "Muốn dừng phỏng vấn ở đây?"}</span>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" })}><Hand />Đủ rồi</Button>
