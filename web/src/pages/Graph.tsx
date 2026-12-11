@@ -227,7 +227,8 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
     }
     return [...m.entries()].map(([key, pts]) => ({
       key, pts, label: clusterLabel(key, sessionTitles),
-      cx: pts.reduce((s, p) => s + p.x, 0) / pts.length, cy: pts.reduce((s, p) => s + p.y, 0) / pts.length,
+      // Nhãn đặt trên đỉnh cụm, ngoài vùng các điểm, để không đè lên nhãn mệnh đề.
+      cx: pts.reduce((s, p) => s + p.x, 0) / pts.length, cy: Math.min(...pts.map((p) => p.y)) - 34,
     }));
   }, [claims, pos, sessionTitles]);
   const matches = useMemo(() => {
@@ -442,8 +443,8 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
             <div className="absolute bottom-16 left-1/2 flex w-[560px] max-w-[92%] -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-surface/95 px-3 py-2 shadow-[0_20px_50px_-20px_#000] backdrop-blur">
               <span className="shrink-0 text-[12px] text-text tabular-nums">Đã chọn {picked.size} mệnh đề</span>
               <Input aria-label="Trọng tâm buổi luyện" value={focus} maxLength={MAX_PRACTICE_FOCUS} onChange={(e) => setFocus(e.target.value)} placeholder="Trọng tâm (không bắt buộc), ví dụ: thiên về toán" className="h-8 text-[13px]" />
-              <Button variant="primary" size="sm" disabled={tooMany || starting} title={tooMany ? `Chọn tối đa ${MAX_PICK} mệnh đề` : undefined} onClick={() => void startPractice()}><Dumbbell />Luyện</Button>
-              <Button size="sm" onClick={() => setPicked(new Set())}>Bỏ chọn</Button>
+              <Button variant="primary" size="sm" className="shrink-0" disabled={tooMany || starting} title={tooMany ? `Chọn tối đa ${MAX_PICK} mệnh đề` : undefined} onClick={() => void startPractice()}><Dumbbell />Luyện</Button>
+              <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setPicked(new Set())}>Bỏ chọn</Button>
               {tooMany && <span className="text-[11px] text-star">tối đa {MAX_PICK}</span>}
             </div>
           )}
