@@ -1,4 +1,4 @@
-import { Check, FileText, Loader2, Paperclip, X } from "lucide-react";
+import { Check, FileText, Loader2, Network, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
@@ -11,6 +11,31 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown } from "../Markdown";
 
 type Status = "done" | "current" | "todo";
+
+/**
+ * Ghi phần đã học tới giờ vào đồ thị tri thức khi buổi còn đang dạy. Cuối buổi app vẫn tự ghi nốt phần còn lại.
+ * Chỉ bấm được khi có bài giảng mới từ lần ghi trước và không có lượt nào đang chạy hay đang lỗi.
+ */
+function GraphSoFar({ s }: { s: Session }) {
+  const [err, setErr] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  if (s.kind !== "learn" || (s.phase !== "teach" && s.phase !== "wrapup")) return null;
+  const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
+  const fresh = s.events.slice(i + 1).filter((e) => e.type === "explanation").length;
+  const running = s.turn.status === "running" && s.turn.role === "extractor";
+  return (
+    <div className="mt-3 flex flex-col gap-1.5">
+      <button type="button" disabled={!fresh || s.turn.status !== "idle" || asked}
+        onClick={async () => { setAsked(true); setErr(null); try { await api.extract(s.id); } catch (e) { setErr((e as Error).message); } finally { setAsked(false); } }}
+        className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1.5 text-xs text-muted transition-colors hover:border-star/50 hover:text-text disabled:cursor-default disabled:opacity-50 disabled:hover:border-line-strong disabled:hover:text-muted">
+        {running || asked ? <Loader2 className="size-3.5 animate-spin" /> : <Network className="size-3.5" />}
+        {running ? "Đang rút mệnh đề phần đã học…" : "Ghi phần đã học vào đồ thị"}
+      </button>
+      <p className="text-[11px] text-faint">{s.graphedThrough ? (fresh ? `${fresh} bài giảng mới chưa ghi.` : "Đã ghi hết phần đã học.") : "Cuối buổi app tự ghi; bấm để ghi sớm và luyện ngay phần này."}</p>
+      {err && <p className="text-[11px] text-bad">{err}</p>}
+    </div>
+  );
+}
 const statusOf = (s: Session, id: string): Status => (s.completedNodeIds.includes(id) ? "done" : s.currentNodeId === id ? "current" : "todo");
 
 /** Lộ trình vẽ thành chòm sao: hàng theo độ sâu phụ thuộc, nút đã học sáng, nút đang học vàng. */
@@ -154,6 +179,7 @@ export function PlanPanel({ s }: { s: Session }) {
                 );
               })}
             </ol>
+            <GraphSoFar s={s} />
           </Section>
           <Section title="Học cách học chủ đề này">
             <dl className="flex flex-col gap-2 text-sm">

@@ -610,3 +610,49 @@ test("a review session's extractor sees the original session's claims first, so 
   expect(related[0].id).toBe("c1");
   expect(related.map((c) => c.id)).not.toContain("c2");
 });
+
+test("part of a session can be written to the graph mid-lesson; the final write only sends what came after, and counts each check once", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const prompts: string[] = [];
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  // Trước bài giảng đầu tiên thì chưa có gì để ghi.
+  await expect(t.orch.extract(s.id)).rejects.toBeInstanceOf(InputError);
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.currentNodeId).toBe("b");
+  const pendingBefore = s.pending;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.phase).toBe("teach");
+  expect(s.graphedAt).toBeNull();
+  expect(s.graphedThrough).toBe(s.events.at(-1)!.id);
+  expect(s.pending).toEqual(pendingBefore);
+  expect(prompts[0]).toContain("Buổi đang học dở");
+  let g = await new GraphStore(t.dir).load();
+  expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A"]);
+  const a = g.claims[0];
+  expect(a.evidence).toMatchObject({ correct: 1, total: 1 });
+  // Không có bài giảng mới thì chưa ghi tiếp được.
+  await expect(t.orch.extract(s.id)).rejects.toBeInstanceOf(InputError);
+  // Học nốt; lần ghi cuối buổi chỉ thấy bước b và mệnh đề A đã ghi.
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [{ premises: [a.id], conclusion: "k1" }] }; });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.graphedAt).not.toBeNull();
+  expect(prompts[1]).toContain("Học b");
+  expect(prompts[1]).not.toContain("Học a");
+  expect(prompts[1]).toContain(`[${a.id}] Mệnh đề A`);
+  g = await new GraphStore(t.dir).load();
+  expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A", "Mệnh đề B"]);
+  expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(g.edges).toEqual([{ from: a.id, to: g.claims[1].id }]);
+});

@@ -13,6 +13,7 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     reviewOf: null,
     completedAt: null,
     graphedAt: null,
+    graphedThrough: null,
     practice: null,
     sources: [],
     roadmapItemId: null,

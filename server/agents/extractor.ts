@@ -36,6 +36,12 @@ export function extractionErrors(out: ExtractTurn, oldIds: Set<string>): string[
   return errs;
 }
 
+/** Các event sau lần rút giữa buổi gần nhất (cả buổi nếu chưa rút lần nào). */
+function freshEvents<S extends { events: { id: string }[]; graphedThrough?: string | null }>(s: S): S {
+  const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
+  return i < 0 ? s : { ...s, events: s.events.slice(i + 1) };
+}
+
 /** Câu kiểm tra của từng bước: số đúng / tổng (chỉ câu đã chấm). */
 function evidenceByNode(s: Parameters<typeof questionAnswers>[0]): Map<string, { correct: number; total: number }> {
   const m = new Map<string, { correct: number; total: number }>();
@@ -53,11 +59,13 @@ export const extractor: Role<ExtractTurn> = {
   name: "extractor",
   schema: ExtractTurn,
   prompt(ctx) {
-    const s = ctx.session;
+    // Đã rút một phần giữa buổi: chỉ đưa phần học sau đó; mệnh đề đã ghi nằm trong danh sách mệnh đề đã có.
+    const s = freshEvents(ctx.session);
+    const partial = ctx.session.phase !== "done";
     const steps = new Map<string, string[]>();
     for (const e of s.events) if (e.type === "explanation") steps.set(e.nodeId, [...(steps.get(e.nodeId) ?? []), e.stepSummary]);
     const checks = questionAnswers(s, ["check"]).filter((x) => x.a);
-    const nodes = (s.plan?.nodes ?? []).filter((n) => s.completedNodeIds.includes(n.id) || steps.has(n.id));
+    const nodes = (s.plan?.nodes ?? []).filter((n) => steps.has(n.id) || (!ctx.session.graphedThrough && s.completedNodeIds.includes(n.id)));
     const finish = s.events.findLast((e) => e.type === "finish");
     return join([
       `# Buổi học\nMục tiêu: ${s.goal}`,
@@ -71,6 +79,8 @@ export const extractor: Role<ExtractTurn> = {
       ctx.related?.length
         ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${ctx.related.map((c) => claimLine(c, true)).join("\n")}`
         : "# Mệnh đề đã có trong đồ thị\n(chưa có mệnh đề liên quan)",
+      ctx.session.graphedThrough ? "# Lưu ý\nPhần đầu buổi đã được ghi vào đồ thị (các mệnh đề đó nằm trong danh sách mệnh đề đã có). Chỉ rút phần học mới ở trên; ý trùng thì ghi vào `same`, và nối phần mới với phần cũ bằng `inferences`." : "",
+      partial ? "# Buổi đang học dở\nNgười học muốn ghi phần đã học tới giờ. Chỉ rút từ các bước đã có bài giảng ở trên." : "",
       `# Việc cần làm lượt này\nRút tối đa ${MAX_CLAIMS} mệnh đề nguyên tử từ buổi học, nối chúng với nhau và với mệnh đề đã có, theo hướng dẫn vai trò.`,
     ]);
   },
@@ -87,7 +97,8 @@ export const extractor: Role<ExtractTurn> = {
     const s = ctx.session;
     const lastExplanation = new Map<string, string>();
     for (const e of s.events) if (e.type === "explanation") lastExplanation.set(e.nodeId, e.id);
-    const ev = evidenceByNode(s);
+    // Chỉ đếm câu kiểm tra sau lần rút trước, để một câu không bị tính hai lần vào mức hiểu.
+    const ev = evidenceByNode(freshEvents(s));
     const extraction: Extraction = {
       sessionId: s.id,
       claims: out.claims.map((c) => ({
@@ -98,6 +109,8 @@ export const extractor: Role<ExtractTurn> = {
       same: out.same,
       inferences: out.inferences,
     };
-    return { session: { ...s, graphedAt: ctx.now, updatedAt: ctx.now }, next: null, extraction };
+    const through = s.events.at(-1)?.id ?? null;
+    // Giữa buổi chỉ ghi mốc; buổi đã xong thì đánh dấu đã ghi xong.
+    return { session: { ...s, graphedThrough: through, ...(s.phase === "done" ? { graphedAt: ctx.now } : {}), updatedAt: ctx.now }, next: null, extraction };
   },
 };

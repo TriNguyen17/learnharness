@@ -301,10 +301,16 @@ export class Orchestrator {
     const release = this.lock(id);
     try {
       const s = await this.get(id);
-      if (s.kind !== "learn" || s.phase !== "done") throw new InputError("Chỉ ghi vào đồ thị buổi học đã hoàn thành.");
+      if (s.kind !== "learn" || !["done", "teach", "wrapup"].includes(s.phase)) throw new InputError("Chỉ ghi vào đồ thị buổi học đã dạy ít nhất một bước.");
       if (s.graphedAt) throw new InputError("Buổi này đã được ghi vào đồ thị.");
       if (!hasLesson(s)) throw new InputError("Buổi này chưa dạy bước nào nên chưa có gì để ghi vào đồ thị.");
       if (s.turn.status === "running") throw new ConflictError();
+      if (s.phase !== "done") {
+        // Giữa buổi: cần có bài giảng mới từ lần ghi trước, và không đè lên một lượt đang báo lỗi (người học cần nút Thử lại).
+        if (s.turn.status === "error") throw new InputError("Lượt trước đang lỗi; bấm Thử lại trước khi ghi vào đồ thị.");
+        const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
+        if (!s.events.slice(i + 1).some((e) => e.type === "explanation")) throw new InputError("Chưa có bài giảng mới kể từ lần ghi trước.");
+      }
       return await this.start(s, "extractor", "extract");
     } finally {
       release();
@@ -837,7 +843,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, graphedThrough: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
     };

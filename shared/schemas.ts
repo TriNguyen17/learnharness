@@ -341,6 +341,8 @@ export const Session = z.strictObject({
   completedAt: z.string().nullable().default(null),
   /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */
   graphedAt: z.string().nullable().default(null),
+  /** Rút mệnh đề giữa buổi: id của event cuối đã được ghi vào đồ thị. Lần rút sau (kể cả cuối buổi) chỉ lấy phần sau nó. */
+  graphedThrough: z.string().nullable().default(null),
   /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
   practice: PracticeState.nullable().default(null),
   /** Nguồn đọc thêm đã tìm cho buổi này. */
