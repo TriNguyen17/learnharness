@@ -23,7 +23,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { RECENT_KEEP, claimLine, mastery, relatedClaims } from "../shared/graph";
+import { RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
 import { extractor } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -284,6 +284,7 @@ export class Orchestrator {
       const s = await this.get(id);
       if (s.kind !== "learn" || s.phase !== "done") throw new InputError("Chỉ ghi vào đồ thị buổi học đã hoàn thành.");
       if (s.graphedAt) throw new InputError("Buổi này đã được ghi vào đồ thị.");
+      if (!hasLesson(s)) throw new InputError("Buổi này chưa dạy bước nào nên chưa có gì để ghi vào đồ thị.");
       if (s.turn.status === "running") throw new ConflictError();
       return await this.start(s, "extractor", "extract");
     } finally {
@@ -731,7 +732,7 @@ export class Orchestrator {
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
       if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
-      const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt;
+      const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt && hasLesson(result.session);
       const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
       s = {
         ...result.session,

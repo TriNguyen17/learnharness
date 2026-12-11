@@ -84,6 +84,12 @@ export function relatedClaims(g: GraphData, query: string, subjectId: string | n
 
 export type Mastery = "solid" | "shaky" | "untested";
 /** Mức hiểu ước từ câu kiểm tra: ≥ 70% đúng là vững. */
+/**
+ * Buổi học có bài giảng hay tổng kết để rút mệnh đề cho đồ thị không. Buổi "Kiểm tra mức độ" kết thúc ngay sau bảng
+ * kết quả thì không: chỉ có câu dò, ghi vào đồ thị thì model phải bịa mệnh đề từ mỗi câu mục tiêu.
+ */
+export const hasLesson = (s: { events: { type: string }[] }): boolean => s.events.some((e) => e.type === "explanation" || e.type === "finish");
+
 export const RECENT_KEEP = 10;
 /** Tỉ lệ đúng tối thiểu để coi là vững. */
 export const SOLID_RATIO = 0.7;

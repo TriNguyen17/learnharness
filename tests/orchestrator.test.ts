@@ -432,6 +432,19 @@ test("check flow: probe ask → answers → done with assessment → phase repor
   expect(ended.phase).toBe("done");
 });
 
+test("a check session ended right after its report has no lesson to put in the graph: extract is refused, no model call", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone(assessment));
+  const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
+  await t.orch.idle(s0.id);
+  const ended = await step(t, s0.id, { type: "end_session" });
+  expect(ended.phase).toBe("done");
+  const calls = t.engine.calls.length;
+  await expect(t.orch.extract(ended.id)).rejects.toBeInstanceOf(InputError);
+  expect(t.engine.calls.length).toBe(calls);
+  expect((await t.sessions.load(ended.id))!.turn.status).toBe("idle");
+});
+
 test("stop_probe in check mode runs prober with expect 'done' and lands in report", async () => {
   const t = await setup();
   t.queues.prober.push(probeAsk(), probeDone(assessment));

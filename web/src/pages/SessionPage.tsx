@@ -1,5 +1,6 @@
 import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Layers3, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { hasLesson } from "../../../shared/graph";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Answer, Calibration, LearnerInput, Session } from "../../../shared/schemas";
@@ -121,7 +122,8 @@ function DonePanel({ s }: { s: Session }) {
           try { go(`/s/${(await api.review(s.id)).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
         }}>{busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}Ôn lại buổi này</Button>
       </div>
-      <div className="flex items-center gap-4 border-t border-line pt-3">
+      {/* Buổi kiểm tra kết thúc ngay sau bảng kết quả không có bài giảng nào để ghi vào đồ thị. */}
+      {(s.graphedAt || hasLesson(s)) && <div className="flex items-center gap-4 border-t border-line pt-3">
         <Network className="size-5 text-nebula" />
         <p className="flex-1 text-[13.5px] text-muted">{s.graphedAt ? "Đã ghi các mệnh đề của buổi này vào đồ thị tri thức." : "Buổi này chưa có trong đồ thị tri thức."}</p>
         {s.graphedAt && <Button size="sm" disabled={busy} onClick={async () => {
@@ -132,7 +134,7 @@ function DonePanel({ s }: { s: Session }) {
         {s.graphedAt
           ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
           : <Button size="sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><Network />Ghi vào đồ thị</Button>}
-      </div>
+      </div>}
       <ErrorNote message={error} />
     </div>
   );
