@@ -132,3 +132,21 @@ test("backupDaily copies small data files once a day, never keys.json, and keeps
   expect(days[0]).toBe("2026-12-03");
   expect(await readdir(join(dir, "backups", "2026-12-09"))).toEqual(["graph.json"]);
 });
+
+test("a backup that fails halfway leaves no folder, so a later start the same day backs up again", async () => {
+  const { backupDaily } = await import("../server/store/backup");
+  const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  const day = new Date(Date.UTC(2026, 11, 10, 12));
+  await writeFile(join(dir, "graph.json"), '{"version":1}');
+  // Một thư mục mang tên profile.json: chép nó lỗi (EISDIR) sau khi đã chép vài file trước nó.
+  await mkdir(join(dir, "profile.json"));
+  await expect(backupDaily(dir, 7, day)).rejects.toMatchObject({ code: "EISDIR" });
+  expect(await readdir(join(dir, "backups"))).toEqual([]);
+  await rm(join(dir, "profile.json"), { recursive: true });
+  await writeFile(join(dir, "profile.json"), "{}");
+  // Thư mục tạm sót lại từ một lần máy tắt giữa chừng hôm trước cũng được dọn.
+  await mkdir(join(dir, "backups", ".tmp-2026-12-01"));
+  expect(await backupDaily(dir, 7, day)).toBe("2026-12-10");
+  expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-10"]);
+  expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
+});
