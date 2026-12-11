@@ -16,10 +16,16 @@ import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
 import { TurnStatus } from "../components/session/TurnStatus";
+import { SessionFooter } from "../components/session/SessionFooter";
+import { SteerBar } from "../components/session/SteerBar";
+import { SourceList } from "../components/Sources";
+import { AnimatedShinyText } from "../components/magicui/animated-shiny-text";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/field";
 import { GOAL_TYPE, PHASE, dueLabel } from "../labels";
+import { cn } from "../lib/cn";
 import { go } from "../router";
 import { useSession } from "../useSession";
 
@@ -76,14 +82,14 @@ function TitleEdit({ s }: { s: Session }) {
       <div className="flex items-center gap-2">
         <input autoFocus aria-label="Tên buổi học" value={v} maxLength={120} onChange={(e) => setV(e.target.value)} onBlur={() => void save()}
           onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") { setV(s.title); setEditing(false); setErr(null); } }}
-          className="min-w-0 flex-1 rounded-md border border-line-strong bg-void/60 px-2 py-0.5 text-[17px] font-semibold tracking-tight text-bright outline-none focus:border-star/60" />
+          className="min-w-0 flex-1 rounded-md border border-line-strong bg-void/60 px-2 py-0.5 font-serif text-[26px] leading-tight text-bright outline-none focus:border-white/30" />
         {err && <span className="shrink-0 text-xs text-bad">{err}</span>}
       </div>
     );
   }
   return (
     <div className="group flex min-w-0 items-center gap-1.5">
-      <h1 className="truncate text-[17px] font-semibold tracking-tight" title={s.title}>{s.title}</h1>
+      <h1 className="truncate font-serif text-[26px] leading-tight font-normal tracking-[-0.01em]" title={s.title}>{s.title}</h1>
       <button type="button" aria-label="Đổi tên buổi học" title={s.turn.status === "running" ? "Chờ lượt AI xong rồi đổi tên" : "Đổi tên buổi học"} disabled={s.turn.status === "running"}
         onClick={() => { setV(s.title); setEditing(true); }}
         className="shrink-0 cursor-pointer rounded p-1 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-text focus-visible:opacity-100 disabled:cursor-default">
@@ -93,30 +99,45 @@ function TitleEdit({ s }: { s: Session }) {
   );
 }
 
+/** Dòng tìm nguồn dưới tiêu đề (như "RESEARCH complete · 18 sources · view brief" trong video). */
+function ResearchLine({ s }: { s: Session }) {
+  if (s.kind !== "learn") return null;
+  if (s.researchStartedAt) {
+    return <p className="flex items-center gap-2"><span className="label-mono">Tìm nguồn</span><AnimatedShinyText className="font-mono text-[11px]">đang tìm và kiểm link…</AnimatedShinyText></p>;
+  }
+  if (!s.sources.length) return null;
+  return (
+    <p className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
+      <span className="label-mono text-good">Tìm nguồn xong</span>· {s.sources.length} nguồn ·
+      <Popover>
+        <PopoverTrigger asChild><button type="button" className="cursor-pointer text-muted underline decoration-faint underline-offset-2 hover:text-text">xem</button></PopoverTrigger>
+        <PopoverContent align="start" className="max-h-[440px] w-[440px] overflow-y-auto border-line-strong bg-surface p-3"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} /></PopoverContent>
+      </Popover>
+    </p>
+  );
+}
+
 function Header({ s, calibration, connected, focus }: { s: Session; calibration: Calibration | null; connected: boolean; focus: FocusState }) {
-  const last = s.usage.at(-1);
   const gap = calibration?.gap ?? 0;
   return (
-    <header className="flex min-h-14 items-center gap-4 border-b border-line bg-void/85 px-10 py-3 backdrop-blur">
-      {/* Tên buổi một hàng riêng để không bị nhãn và ô chọn môn ép còn vài chữ. */}
-      <div className="min-w-0 flex-1">
-        <TitleEdit s={s} />
-        <div className="mt-1 flex min-w-0 items-center gap-2.5">
-          <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
-          {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}
-          {s.kind !== "profile" && <SubjectSelect s={s} />}
-          {!connected && <Badge tone="bad">mất kết nối, đang nối lại</Badge>}
-          {s.kind === "learn" && s.goal !== s.title && <p className="min-w-0 truncate text-sm text-muted" title={s.goal}>{s.goal}</p>}
-        </div>
+    <header className="flex flex-col gap-2 pt-8 pb-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-faint uppercase">
+        <span className={s.phase === "done" ? "text-good" : "text-star"}>{PHASE[s.phase]}</span>
+        {s.kind === "learn" && <span>· {GOAL_TYPE[s.goalType].label}</span>}
+        {s.kind !== "profile" && <span className="normal-case tracking-normal"><SubjectSelect s={s} /></span>}
+        {!connected && <span className="text-bad">· mất kết nối, đang nối lại</span>}
+        <span className="flex-1" />
+        {calibration?.answered ? (
+          <span className="normal-case tracking-normal" title="Độ tự tin trung bình so với tỉ lệ trả lời đúng">
+            tự tin <span className="text-nebula">{calibration.avgConfidence}%</span> / đúng <span className="text-good">{calibration.accuracy}%</span>
+            {gap > 15 && <span className="ml-2 inline-flex items-center gap-1 text-star"><TriangleAlert className="size-3" />cảm giác hiểu chưa chắc là hiểu</span>}
+          </span>
+        ) : null}
+        {s.kind !== "profile" && s.phase !== "done" && <span className="normal-case tracking-normal"><FocusTimer f={focus} /></span>}
       </div>
-      {calibration?.answered ? (
-        <div className="text-right text-xs text-muted">
-          <p>Tự tin <span className="tabular text-nebula">{calibration.avgConfidence}%</span><span className="mx-2 text-faint">/</span>Đúng <span className="tabular text-good">{calibration.accuracy}%</span></p>
-          {gap > 15 && <p className="mt-0.5 flex items-center justify-end gap-1 text-star"><TriangleAlert className="size-3" />Cảm giác hiểu chưa chắc là hiểu</p>}
-        </div>
-      ) : null}
-      {s.kind !== "profile" && s.phase !== "done" && <FocusTimer f={focus} />}
-      {last && <p className="tabular w-28 text-right text-[11px] leading-relaxed text-faint" title={`Lượt cuối: ${last.model ?? ""} ${last.effort ?? ""}, ${Math.round(last.durationMs / 1000)}s`}>{(last.input + last.output).toLocaleString("vi-VN")} token<br />lượt cuối</p>}
+      <TitleEdit s={s} />
+      {s.kind === "learn" && s.goal !== s.title && <p className="text-[13px] text-muted" title={s.goal}>{s.goal}</p>}
+      <ResearchLine s={s} />
     </header>
   );
 }
@@ -248,11 +269,11 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
 
   let dock: React.ReactNode = null;
   if (s.turn.status !== "idle") {
-    dock = <TurnStatus turn={s.turn} busy={busy} onAbort={() => void api.abort(s.id)} onRetry={() => send({ type: "retry" })} />;
+    dock = <TurnStatus turn={s.turn} busy={busy} onRetry={() => send({ type: "retry" })} />;
   } else if (s.pending) {
     const p = s.pending;
     dock = (
-      <div className="rounded-xl border border-star/30 bg-surface p-6">
+      <div className="rounded-lg border border-line-strong bg-surface p-5">
         {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} parts={wrapup} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
         {/* Dò hiểu biết ở buổi học thì dừng ngay cũng được (bỏ qua bước dò). Phỏng vấn hồ sơ và kiểm tra mức độ cần ít nhất
             một câu trả lời để tổng hợp, server từ chối nếu chưa có, nên chỉ hiện nút khi đã trả lời. */}
@@ -265,7 +286,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
       </div>
     );
   } else if (s.phase === "plan" && s.plan && !s.planAccepted) {
-    dock = <div className="rounded-xl border border-star/30 bg-surface p-6"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
+    dock = <div className="rounded-lg border border-line-strong bg-surface p-5"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
   } else if (s.phase === "report" && s.assessment) {
     dock = (
       <div className="flex flex-col gap-4">
@@ -279,20 +300,26 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   } else if (s.kind === "practice" && s.phase === "practice") {
     dock = <PracticeDock s={s} send={send} busy={busy} />;
   } else if (s.phase === "done") {
-    dock = <div className="rounded-xl border border-good/30 bg-surface p-6"><DonePanel s={s} /></div>;
+    dock = <div className="rounded-lg border border-line bg-surface p-5"><DonePanel s={s} /></div>;
   }
 
   return (
     <div className="flex">
       <div className="flex h-screen min-w-0 flex-1 flex-col">
-        <Header s={s} calibration={calibration} connected={connected} focus={focus} />
         <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-10 py-8">
+          <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-8">
+            <Header s={s} calibration={calibration} connected={connected} focus={focus} />
             <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} />
             {error && <ErrorNote message={error} />}
             <RecallPrompt f={focus} onSave={(text) => send({ type: "reflection", text })} />
-            {dock && <div className={running ? "" : "animate-rise"}>{dock}</div>}
+            {dock && (
+              <div className={cn("flex flex-col gap-2", !running && "animate-rise")}>
+                {dock}
+                <SessionFooter s={s} />
+              </div>
+            )}
             <div ref={bottom} className="h-4" />
+            {s.kind === "learn" && <SteerBar s={s} />}
           </div>
         </div>
       </div>

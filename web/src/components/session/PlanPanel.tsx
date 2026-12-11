@@ -88,12 +88,15 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** Một mục của cột phải; mặc định thu gọn (chỉ lộ trình mở sẵn) để cột gọn như video. */
+function Section({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
   return (
-    <section className="border-b border-line px-5 py-4">
-      <h3 className="mb-2.5 text-xs text-faint">{title}</h3>
-      {children}
-    </section>
+    <details open={open} className="group border-b border-line px-4 py-3">
+      <summary className="label-mono flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
+        <span className="inline-block transition-transform group-open:rotate-90">›</span>{title}
+      </summary>
+      <div className="mt-2.5">{children}</div>
+    </details>
   );
 }
 
@@ -152,11 +155,11 @@ export function PlanPanel({ s }: { s: Session }) {
   const open = s.openQuestions.filter((q) => q.status !== "answered");
   const order = plan ? topoOrder(plan.nodes) : [];
   return (
-    <aside className="flex h-screen w-[360px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#090a0d]">
+    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
       {plan ? (
         <>
           <Section title="Bức tranh lớn"><p className="font-serif text-[14.5px] leading-relaxed text-text"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
-          <Section title="Lộ trình">
+          <Section title="Lộ trình" open>
             <div className="mb-3 flex items-center gap-3">
               <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-star/80 transition-[width] duration-500" style={{ width: `${(s.completedNodeIds.length / Math.max(1, plan.nodes.length)) * 100}%` }} /></div>
               <span className="tabular text-xs text-muted">{s.completedNodeIds.length}/{plan.nodes.length}</span>
@@ -195,9 +198,9 @@ export function PlanPanel({ s }: { s: Session }) {
           </Section>
         </>
       ) : (
-        <Section title="Lộ trình"><p className="text-sm text-muted">{s.kind === "profile" ? "Buổi phỏng vấn không có lộ trình." : "Lộ trình sẽ hiện ở đây sau khi AI đo xong hiểu biết của bạn."}</p></Section>
+        <Section title="Lộ trình" open><p className="text-sm text-muted">{s.kind === "profile" ? "Buổi phỏng vấn không có lộ trình." : "Lộ trình sẽ hiện ở đây sau khi AI đo xong hiểu biết của bạn."}</p></Section>
       )}
-      <Section title={`Câu hỏi đang mở (${open.length})`}>
+      <Section title={`Câu hỏi đang mở (${open.length})`} open={open.length > 0}>
         {open.length ? (
           <ul className="flex flex-col gap-1.5 text-sm">{open.map((q) => <li key={q.id} className="flex gap-2"><span className="text-nebula">?</span><span className={cn(q.status === "parked" && "text-muted")}>{q.text}{q.status === "parked" ? " (để sau)" : ""}</span></li>)}</ul>
         ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}

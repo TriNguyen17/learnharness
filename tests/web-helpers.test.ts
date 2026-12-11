@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { sessionStatusLine } from "../web/src/labels";
 import { promptAction } from "../web/src/promptBar";
+import { confidenceColor, formatTokens, mainRole, totalTokens } from "../web/src/sessionView";
 
 test("sessionStatusLine says what the session is waiting for", () => {
   const now = Date.parse("2026-12-11T12:00:00Z");
@@ -22,4 +23,32 @@ test("promptAction turns the bar text into the right request", () => {
   const many = promptAction("practice", "x", Array.from({ length: 12 }, (_, i) => `c${i}`));
   expect(many.kind).toBe("practice_picked");
   expect(many.kind === "practice_picked" && many.claimIds.length).toBe(10);
+});
+
+test("formatTokens shortens like the video footer", () => {
+  expect(formatTokens(950)).toBe("950");
+  expect(formatTokens(9100)).toBe("9.1k");
+  expect(formatTokens(1_100_000)).toBe("1.1M");
+});
+
+test("totalTokens adds input and output of every turn", () => {
+  const u = (input: number, output: number) => ({ at: "t", role: "teacher" as const, engine: "claude" as const, model: null, effort: null, input, output, cacheRead: 5, cacheWrite: 5, durationMs: 1 });
+  expect(totalTokens([u(100, 20), u(300, 80)])).toBe(500);
+  expect(totalTokens([])).toBe(0);
+});
+
+test("confidenceColor goes from amber when unsure to green when sure; none when unset", () => {
+  expect(confidenceColor(null)).toBe("var(--color-faint)");
+  expect(confidenceColor(20)).toBe("var(--color-star)");
+  expect(confidenceColor(50)).toBe("var(--color-nebula)");
+  expect(confidenceColor(90)).toBe("var(--color-good)");
+});
+
+test("mainRole picks the role a model change applies to", () => {
+  expect(mainRole({ kind: "learn", phase: "probe" })).toBe("prober");
+  expect(mainRole({ kind: "learn", phase: "plan" })).toBe("planner");
+  expect(mainRole({ kind: "learn", phase: "teach" })).toBe("teacher");
+  expect(mainRole({ kind: "practice", phase: "practice" })).toBe("coach");
+  expect(mainRole({ kind: "learn", phase: "report" })).toBe("prober");
+  expect(mainRole({ kind: "profile", phase: "interview" })).toBeNull();
 });

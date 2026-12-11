@@ -8,6 +8,8 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
 import { MicButton } from "./Voice";
 import { useStoredState } from "../../lib/stored";
+import { Slider } from "../ui/slider";
+import { confidenceColor } from "../../sessionView";
 
 type Draft = { choiceIndex: number | null; dontKnow: boolean; text: string; confidence: number | null; thinking: string; readingNotes: string; myQuestions: string };
 const EMPTY: Draft = { choiceIndex: null, dontKnow: false, text: "", confidence: null, thinking: "", readingNotes: "", myQuestions: "" };
@@ -19,29 +21,35 @@ export const ROLE_LABEL: Record<QuestionRole, string> = {
 
 const appendText = (old: string, add: string) => (old.trim() ? `${old.trimEnd()} ${add}` : add);
 
+/** Thanh "Độ tự tin" như video: màu đổi theo giá trị (hổ phách khi chưa chắc, xanh khi chắc), % bên phải. */
 function ConfidenceSlider({ value, onChange }: { value: number | null; onChange: (v: number) => void }) {
+  const color = confidenceColor(value);
   return (
     <div className="flex items-center gap-3">
-      <span className="shrink-0 text-xs whitespace-nowrap text-muted">Bạn chắc bao nhiêu?</span>
-      <input type="range" min={0} max={100} step={10} value={value ?? 50} onChange={(e) => onChange(Number(e.target.value))} aria-label="Độ tự tin" className={cn("h-1.5 flex-1 cursor-pointer accent-[#8b9be8]", value === null && "opacity-40")} />
-      <span className={cn("w-20 text-right text-sm whitespace-nowrap tabular-nums", value === null ? "text-muted" : "font-semibold text-nebula")}>{value === null ? "chưa chọn" : `${value}%`}</span>
+      <span className="label-mono shrink-0">Độ tự tin</span>
+      <Slider aria-label="Độ tự tin" min={0} max={100} step={5} value={[value ?? 50]} onValueChange={([v]) => onChange(v)}
+        className={cn("flex-1 cursor-pointer", value === null && "opacity-40")} style={{ "--color-primary": color } as React.CSSProperties} />
+      <span className="tabular w-16 text-right text-[12px] whitespace-nowrap" style={{ color: value === null ? undefined : color }}>{value === null ? "chưa chọn" : `${value}%`}</span>
     </div>
   );
 }
 
-function Field({ label, value, onChange, rows = 2, placeholder }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) {
+/** Ô nhập có nhãn mono và nút mic. onEnter: Enter gửi (Shift+Enter xuống dòng), kèm dòng gợi ý phím như video. */
+function Field({ label, value, onChange, rows = 2, placeholder, onEnter }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; onEnter?: () => void }) {
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-xs text-muted">{label}</span>
+        <span className="label-mono">{label}</span>
         <MicButton onText={(t) => onChange(appendText(value, t))} />
       </div>
-      <Textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm" />
+      <Textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm"
+        onKeyDown={onEnter ? (e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter(); } } : undefined} />
+      {onEnter && <p className="mt-1 font-mono text-[10px] text-faint">↵ gửi · ⇧↵ xuống dòng</p>}
     </div>
   );
 }
 
-function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d: Draft; set: (p: Partial<Draft>) => void }) {
+function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: QuestionRole; d: Draft; set: (p: Partial<Draft>) => void; onEnter?: () => void }) {
   const isProfile = role === "profile";
   const [heard, setHeard] = useState<string | null>(null);
   const opts = q.options ?? [];
@@ -68,15 +76,15 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
             const sel = d.choiceIndex === i && !d.dontKnow;
             return (
               <button key={i} type="button" role="radio" aria-checked={sel} onClick={() => set({ choiceIndex: i, dontKnow: false })}
-                className={cn("flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer", sel ? "border-star/70 bg-star-dim" : "border-line bg-void/40 hover:border-muted")}>
-                <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold", sel ? "border-star bg-star text-void" : "border-line text-muted")}>{LETTER[i]}</span>
+                className={cn("flex items-center gap-3 rounded-md border px-3.5 py-2.5 text-left transition-colors cursor-pointer", sel ? "border-bright/40 bg-raised" : "border-line bg-void/40 hover:border-line-strong")}>
+                <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-[10.5px]", sel ? "border-bright bg-bright text-void" : "border-line-strong text-faint")}>{LETTER[i]}</span>
                 <span className="text-[15px]"><InlineMarkdown>{o}</InlineMarkdown></span>
               </button>
             );
           })}
           {!isProfile && (
             <button type="button" role="radio" aria-checked={d.dontKnow} onClick={() => set({ dontKnow: true, choiceIndex: null, confidence: null })}
-              className={cn("rounded-xl border border-dashed px-4 py-2.5 text-left text-sm transition-colors cursor-pointer", d.dontKnow ? "border-muted bg-raised text-text" : "border-line text-muted hover:text-text")}>
+              className={cn("rounded-md border px-3.5 py-2 text-left font-mono text-[12px] transition-colors cursor-pointer", d.dontKnow ? "border-bright/40 bg-raised text-text" : "border-line text-faint hover:text-muted")}>
               Không biết
             </button>
           )}
@@ -98,7 +106,7 @@ function QuestionCard({ q, role, d, set }: { q: Question; role: QuestionRole; d:
       )}
       {/* "Không biết" thì không có độ tự tin để so với kết quả. */}
       {!isProfile && !d.dontKnow && <ConfidenceSlider value={d.confidence} onChange={(v) => set({ confidence: v })} />}
-      <Field label={isProfile ? "Kể thêm (không bắt buộc)" : "Suy nghĩ của bạn (gõ thoải mái)"} value={d.thinking} onChange={(v) => set({ thinking: v })} />
+      <Field label={isProfile ? "Kể thêm (không bắt buộc)" : "Suy nghĩ của bạn"} value={d.thinking} onChange={(v) => set({ thinking: v })} placeholder={isProfile ? undefined : "Vì sao chọn vậy? Nghĩ gì viết nấy."} onEnter={onEnter} />
       {role === "check" && <Field label="Suy nghĩ khi đọc bài giảng" value={d.readingNotes} onChange={(v) => set({ readingNotes: v })} placeholder="Chỗ nào làm bạn khựng lại, chỗ nào thấy lạ?" />}
       {(role === "predict" || role === "check" || role === "explain_back") && (
         <Field label="Câu hỏi của tôi (mỗi dòng một câu)" value={d.myQuestions} onChange={(v) => set({ myQuestions: v })} rows={2} />
@@ -128,16 +136,20 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
     const d = get(q.id);
     return d.dontKnow || (q.kind === "choice" ? d.choiceIndex !== null : d.text.trim().length > 0);
   });
+  const submit = async () => {
+    if (!ready || busy) return;
+    if (await onSubmit(questions.map((q) => toAnswer(q, get(q.id))))) clearDrafts();
+  };
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-sm font-medium text-star">{ROLE_LABEL[role]}{questions.length > 1 ? ` · ${questions.length} câu` : ""}</p>
+      <p className="label-mono text-muted">{ROLE_LABEL[role]}{questions.length > 1 ? ` · ${questions.length} câu` : ""}</p>
       {questions.map((q, i) => (
         <div key={q.id} className={cn(i > 0 && "border-t border-line pt-6")}>
-          <QuestionCard q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} />
+          <QuestionCard q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => void submit()} />
         </div>
       ))}
       <div className="flex justify-end">
-        <Button variant="primary" size="lg" disabled={!ready || busy} onClick={async () => { if (await onSubmit(questions.map((q) => toAnswer(q, get(q.id))))) clearDrafts(); }}>
+        <Button variant="primary" disabled={!ready || busy} onClick={() => void submit()}>
           {busy ? <Loader2 className="animate-spin" /> : <Send />}
           Gửi câu trả lời
         </Button>
