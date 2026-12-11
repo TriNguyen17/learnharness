@@ -193,7 +193,9 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ...proposal, behavior: b });
   });
   app.post("/api/profile/adapt/accept", async (c) => {
-    const raw = (await c.req.json()) as Record<string, unknown>;
+    // Web gửi lại nguyên đề xuất đã nhận, kèm số liệu hành vi chỉ để hiện: bỏ phần đó rồi mới kiểm theo schema. Thân không
+    // phải object (null, mảng…) thì looseObject báo lỗi 400 ngay, thay vì delete ném TypeError thành lỗi 500.
+    const raw = z.looseObject({}).parse(await c.req.json());
     delete raw.behavior;
     const proposal = AdaptProposal.parse(raw);
     const finished = (await behavior()).finished;

@@ -64,7 +64,7 @@ export function formatBehavior(b: Behavior): string {
     `- Tỉ lệ đúng câu kiểm tra sau bài giảng: ${b.checkAccuracy ?? "chưa có"}${b.checkAccuracy !== null ? "%" : ""}; câu dò đầu buổi: ${b.probeAccuracy ?? "chưa có"}${b.probeAccuracy !== null ? "%" : ""}`,
     `- Số lần phải giảng lại trung bình mỗi buổi: ${b.repairsPerSession}`,
     b.practice.sessions
-      ? `- Luyện tập: ${b.practice.sessions} buổi, giải được ${b.practice.solved} bài, độ khó trung bình cuối buổi ${b.practice.avgLevel}/5, ${b.practice.hintsPerAttempt} gợi ý mỗi lần nộp, xem lời giải ${b.practice.gaveUp} lần`
+      ? `- Luyện tập: ${b.practice.sessions} buổi, giải được ${b.practice.solved} bài, độ khó trung bình cuối buổi ${b.practice.avgLevel}/5, ${b.practice.hintsPerAttempt === null ? "chưa nộp lần nào" : `${b.practice.hintsPerAttempt} gợi ý mỗi lần nộp`}, xem lời giải ${b.practice.gaveUp} lần`
       : "- Chưa luyện tập",
     b.cards.total ? `- Thẻ ôn: ${b.cards.total} thẻ, ${b.cards.reviews} lượt ôn, quên ${b.cards.lapses} lần` : "- Chưa có thẻ ôn",
     `- Phút tập trung 14 ngày qua: ${b.focusMinutes14d}`,
