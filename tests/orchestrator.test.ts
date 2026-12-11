@@ -17,7 +17,7 @@ import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
-async function setup(opts: { exporterFails?: boolean } = {}) {
+async function setup(opts: { exporterFails?: boolean; now?: () => string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
   const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [], curriculum: [], illustrator: [], adapter: [] };
   const engine = new FakeEngine((req) => {
@@ -41,7 +41,7 @@ async function setup(opts: { exporterFails?: boolean } = {}) {
   const sessions = new SessionStore(dir);
   const orch = new Orchestrator({
     dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
-    engineFor: () => engine, hub, exporter, now: () => "2026-12-10T10:00:00.000Z", newId: () => `id${++id}`,
+    engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
   });
   return { dir, queues, engine, hub, published, exported, orch, sessions };
 }
@@ -70,6 +70,30 @@ async function step(t: Awaited<ReturnType<typeof setup>>, id: string, input: Par
   await t.orch.idle(id);
   return (await t.sessions.load(id))!;
 }
+
+test("a question is timed from when it appears, after the model wrote it, so the teacher can see a too-fast answer", async () => {
+  let clock = Date.parse("2026-12-10T10:00:00.000Z");
+  const t = await setup({ now: () => new Date(clock).toISOString() });
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  // Model viết câu đoán mất 45 giây, bài giảng kèm câu kiểm tra mất 30 giây.
+  t.queues.teacher.push(() => { clock += 45_000; return predict("a"); }, () => { clock += 30_000; return explain("a"); });
+  let timing = "";
+  t.queues.teacher.push((req: EngineRequest) => { timing = req.prompt.match(/Thời gian từ lúc câu hỏi hiện tới lúc gửi: [^\n]+/g)?.at(-1) ?? ""; return advance("a", "b"); });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  const predictQ = s.events.findLast((e) => e.type === "question")!;
+  expect(predictQ.at).toBe(new Date(clock).toISOString());
+  clock += 20_000;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const shown = clock;
+  expect(s.events.findLast((e) => e.type === "question")!.at).toBe(new Date(shown).toISOString());
+  // Người học trả lời câu kiểm tra sau 3 giây: gia sư thấy 3 giây, không phải 33 giây (gồm cả lúc model viết).
+  clock += 3_000;
+  await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(timing).toBe("Thời gian từ lúc câu hỏi hiện tới lúc gửi: 3 giây");
+});
 
 test("learn flow end to end: probe ask → answers → done → plan → accept → predict → answer → explain → answer → advance(last) → explain_back → answer → finish; phase done; event order", async () => {
   const t = await setup();
@@ -501,6 +525,30 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   const probePrompt = t.engine.calls.filter((c) => c.role === "prober").at(-1)!.prompt;
   expect(probePrompt).toContain("# Đồ thị tri thức liên quan");
   expect(probePrompt).toContain("Đạo hàm là độ dốc tức thời");
+});
+
+test("stopping the graph extraction leaves the finished session idle with a note, not in an error state", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const inEngine = new Promise<void>((entered) => t.queues.extractor.push((req: EngineRequest) => {
+    entered();
+    return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true))));
+  }));
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 4; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  await t.orch.submit(s.id, { type: "answers", answers: answersFor(s) });
+  await inEngine;
+  await t.orch.abort(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.phase).toBe("done");
+  expect(s.turn.status).toBe("idle");
+  expect(s.graphedAt).toBeNull();
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback", text: expect.stringContaining("Đã dừng ghi") });
 });
 
 test("a review session's extractor sees the original session's claims first, so it merges instead of duplicating", async () => {

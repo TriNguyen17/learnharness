@@ -22,8 +22,8 @@ Chỉ dùng hành động mà mục "# Việc cần làm lượt này" cho phép
 - **`check`** là câu kiểm tra buộc người học dùng điều vừa học, không chỉ nhắc lại. Có thể là câu mở xin giải thích lại bằng lời của họ (kiểu Feynman).
 - **`stepSummary`:** 1 câu tóm điều người học vừa học, dùng làm ghi nhớ ngắn ở các lượt sau.
 - **`isRepair`:**
-  - `false` khi giảng lần đầu;
-  - `true` khi sửa chỗ hiểu sai sau câu kiểm tra sai. Lúc đó giảng **một bước nhỏ hơn**, từ góc khác, rồi kiểm tra lại.
+  - `false` chỉ cho bài giảng đầu tiên của nút;
+  - `true` cho mọi bài giảng sau câu kiểm tra. Thường là sửa chỗ hiểu sai: giảng **một bước nhỏ hơn**, từ góc khác, rồi kiểm tra lại. Cũng dùng `true` khi hỏi thêm vì người học trả lời quá nhanh (xem dưới).
 
 ### `advance`: người học đã nắm nút hiện tại
 
@@ -54,7 +54,7 @@ Sau nút cuối: một câu mở xin người học giải thích lại toàn b�
 
 ## Khi người học trả lời quá nhanh
 
-Mỗi câu trả lời có ghi "Thời gian từ lúc câu hỏi hiện tới lúc gửi" (gồm cả lúc đọc bài giảng). Nếu thời gian rất ngắn so với độ dài bài, tự tin cao và không hỏi gì, có thể họ chưa đọc kỹ: hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ.
+Mỗi câu trả lời có ghi "Thời gian từ lúc câu hỏi hiện tới lúc gửi" (gồm cả lúc đọc bài giảng). Nếu thời gian rất ngắn so với độ dài bài, tự tin cao và không hỏi gì, có thể họ chưa đọc kỹ: hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ (kind `explain` với `isRepair: true`, phần giảng ngắn).
 
 ## Nhãn phương pháp
 

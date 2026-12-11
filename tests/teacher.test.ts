@@ -131,6 +131,17 @@ test("only the latest check of the node is graded, and an open 'Không biết' i
   expect(moved.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
 });
 
+test("questions the learner asks while wrapping up can be marked answered in the finish turn", () => {
+  const s = teachSession({ phase: "wrapup", currentNodeId: null, completedNodeIds: ["a", "b", "c"], openQuestions: [{ id: "oq1", text: "Còn cách nào khác?", status: "open", askedAt: at }] });
+  const fin = (updates: TeachTurn["questionUpdates"]) => turn({ kind: "finish", feedback: "Tốt", gaps: [], nextSteps: [] }, updates);
+  expect(teacher.check(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }]))).toEqual([]);
+  expect(teacher.check(ctx(s, "finish"), fin([{ id: "zz", status: "answered" }])).join()).toContain("zz");
+  expect(teacher.apply(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }])).session.openQuestions[0].status).toBe("answered");
+  // Lượt đoán ở nút mới cũng vậy.
+  const p = teacher.apply(ctx(teachSession({ openQuestions: s.openQuestions }), "predict"), turn({ kind: "predict", nodeId: "a", question: choiceQ() }, [{ id: "oq1", status: "parked" }]));
+  expect(p.session.openQuestions[0].status).toBe("parked");
+});
+
 test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when feynman enabled, teacher/finish when disabled", () => {
   const s = teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] });
   const last = turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null }));

@@ -155,7 +155,7 @@ export const teacher: Role<TeachTurn> = {
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
-        errs.push(...checkQuestion(a.check, "check"), ...checkUpdates(s, out.questionUpdates));
+        errs.push(...checkQuestion(a.check, "check"));
         break;
       case "advance": {
         const next = nextNodeId(s);
@@ -165,7 +165,6 @@ export const teacher: Role<TeachTurn> = {
         if (!next && a.nextPredict) errs.push("Nút cuối: nextPredict phải là null.");
         if (a.nextPredict) errs.push(...checkQuestion(a.nextPredict, "nextPredict"));
         if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
-        errs.push(...checkUpdates(s, out.questionUpdates));
         break;
       }
       case "explain_back":
@@ -176,6 +175,8 @@ export const teacher: Role<TeachTurn> = {
         if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
         break;
     }
+    // Câu hỏi người học tự đặt có thể được trả lời ở bất kỳ lượt nào, kể cả lúc tổng kết.
+    errs.push(...checkUpdates(s, out.questionUpdates));
     return errs;
   },
 
@@ -184,7 +185,7 @@ export const teacher: Role<TeachTurn> = {
     // Câu kiểm tra mở không chấm được bằng code: quyết định của gia sư là điểm (sang bước mới = đã nắm, giảng lại = chưa).
     const verdict = ctx.expect !== "explain_or_advance" ? null : a.kind === "advance" ? true : a.kind === "explain" && a.isRepair ? false : null;
     const s = verdict === null ? ctx.session : gradeOpenCheck(ctx.session, verdict);
-    const lm = { learnerModel: out.learnerModel };
+    const lm = { learnerModel: out.learnerModel, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates) };
     switch (a.kind) {
       case "predict": {
         const question = { ...a.question, id: ctx.newId() };
@@ -201,7 +202,7 @@ export const teacher: Role<TeachTurn> = {
           session: withEvents(ctx, s, [
             { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },
             { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
-          ], { ...lm, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
+          ], { ...lm, pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
           next: null,
         };
       }
@@ -211,13 +212,12 @@ export const teacher: Role<TeachTurn> = {
           { type: "feedback", nodeId: a.completedNodeId, text: a.feedback },
           { type: "node_done", nodeId: a.completedNodeId },
         ];
-        const openQuestions = applyUpdates(s.openQuestions, out.questionUpdates);
         if (a.nextNodeId && a.nextPredict) {
           const question = { ...a.nextPredict, id: ctx.newId() };
           events.push({ type: "question", role: "predict", nodeId: a.nextNodeId, dimension: null, question });
           return {
             session: withEvents(ctx, s, events, {
-              ...lm, openQuestions, completedNodeIds: completed, currentNodeId: a.nextNodeId,
+              ...lm, completedNodeIds: completed, currentNodeId: a.nextNodeId,
               pending: { role: "predict", nodeId: a.nextNodeId, questions: [question] },
             }),
             next: null,
@@ -225,7 +225,7 @@ export const teacher: Role<TeachTurn> = {
         }
         const feynman = ctx.settings.enabledMethods.includes("feynman");
         return {
-          session: withEvents(ctx, s, events, { ...lm, openQuestions, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
+          session: withEvents(ctx, s, events, { ...lm, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
           next: { role: "teacher", expect: feynman ? "explain_back" : "finish" },
         };
       }

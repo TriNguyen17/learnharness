@@ -67,13 +67,13 @@ export function useFocus(sessionId: string, cfg: Cfg | null, autoRitual: boolean
   }, [sessionId, phase, endAt, paused, intention]);
 
   // Mỗi buổi chỉ tự mời một lần trong lần mở app này, và không mời khi đang có phiên chạy dở (mời sẽ xóa đồng hồ đó).
+  // Xét phase hiện tại chứ không chỉ phiên đã lưu lúc mount: trang không mount lại khi bỏ ?e= khỏi địa chỉ.
   useEffect(() => {
     if (!cfg?.enabled || !autoRitual) return;
     const key = `lh.focus.asked.${sessionId}`;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
-    if (saved) return;
-    setPhase("ritual");
+    setPhase((p) => (p === "off" ? "ritual" : p));
   }, [cfg?.enabled, autoRitual, sessionId]);
 
   useEffect(() => {

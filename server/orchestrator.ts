@@ -710,13 +710,19 @@ export class Orchestrator {
         at: this.now(), role: roleName, engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage,
       };
       const output = this.d.shuffleChoices ? shuffleChoices(res.output) : res.output;
-      const result = role.apply(ctx, output) as ReturnType<typeof role.apply>;
+      // ctx.now là lúc lượt bắt đầu, trước khi model viết (có khi cả phút): kết quả ghi theo giờ lúc này.
+      const result = role.apply({ ...ctx, now: this.now() }, output) as ReturnType<typeof role.apply>;
       if (result.profile) {
         const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: profile?.experiments ?? [], adaptedAt: profile?.adaptedAt ?? null, ...result.profile };
         await this.d.saveProfile(p);
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
       if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);
+      // Bài giảng và câu hỏi mới hiện ra lúc lưu, sau khi soát xong: thời gian trả lời được tính từ mốc này
+      // (gia sư dựa vào đó để nhận ra người học trả lời quá nhanh), nên event mới mang giờ lúc này.
+      const shownAt = this.now();
+      const before = new Set(s.events.map((e) => e.id));
+      result.session = { ...result.session, updatedAt: shownAt, events: result.session.events.map((e) => (before.has(e.id) ? e : { ...e, at: shownAt })) };
       if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
       if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
@@ -736,10 +742,14 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
-      if (roleName === "extractor" && !controller.signal.aborted) {
-        // Ghi đồ thị lỗi không làm hỏng buổi học đã xong: để buổi ở trạng thái rảnh, kèm ghi chú để thử lại.
+      if (roleName === "extractor") {
+        // Ghi đồ thị lỗi hay bị dừng không làm hỏng buổi học đã xong: để buổi ở trạng thái rảnh, kèm ghi chú để ghi lại sau.
+        // Trạng thái lỗi sẽ che mất phần cuối buổi (lịch ôn, luyện tập, thẻ ôn) cho tới khi ghi xong.
+        const text = controller.signal.aborted
+          ? 'Đã dừng ghi buổi này vào đồ thị tri thức. Bấm "Ghi vào đồ thị" khi muốn ghi.'
+          : `Chưa ghi được buổi này vào đồ thị tri thức (${message}). Bấm "Ghi vào đồ thị" để thử lại.`;
         try {
-          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: `Chưa ghi được buổi này vào đồ thị tri thức (${message}). Bấm "Ghi vào đồ thị" để thử lại.` }]));
+          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text }]));
         } catch (saveErr) {
           console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
         }
