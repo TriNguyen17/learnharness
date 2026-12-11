@@ -188,10 +188,21 @@ export async function readOrNull(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch(() => null);
 }
 
-/** Note do LearnHarness tạo: frontmatter (khối --- ở đầu file) có dòng lh_managed: true; dòng đó ở thân note thì không tính. */
+/**
+ * Tách frontmatter (khối --- ở đầu file) khỏi thân note. Bỏ BOM và đổi CRLF thành LF trước, vì trình soạn thảo trên
+ * Windows có thể lưu note như vậy. Mọi chỗ đọc frontmatter dùng chung hàm này: chỗ nhận BOM, chỗ không thì một note
+ * vừa được coi là của app vừa không đọc được lh_id, nên bị báo là đã xóa. fm là null nếu note không có frontmatter.
+ */
+export function splitFrontmatter(raw: string): { fm: string | null; body: string } {
+  const t = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const m = t.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+  return m ? { fm: m[1], body: t.slice(m[0].length) } : { fm: null, body: t };
+}
+
+/** Note do LearnHarness tạo: frontmatter có dòng lh_managed: true; dòng đó ở thân note thì không tính. */
 export const isManaged = (text: string): boolean => {
-  const fm = text.replace(/\r\n/g, "\n").match(/^\uFEFF?---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
-  return !!fm && /^lh_managed: true[ \t]*$/m.test(fm[1]);
+  const { fm } = splitFrontmatter(text);
+  return fm !== null && /^lh_managed: true[ \t]*$/m.test(fm);
 };
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */

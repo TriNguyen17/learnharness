@@ -11,7 +11,7 @@ import { wouldCycle, type Claim, type Edge, type GraphData } from "../shared/gra
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
-  claimFileName, isManaged, noteFileName, notesStart, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, writeManaged,
+  claimFileName, isManaged, noteFileName, notesStart, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, splitFrontmatter, writeManaged,
 } from "./obsidian";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
@@ -43,12 +43,13 @@ type SessionMeta = Map<string, { title: string; createdAt: string }>;
 
 const ID = /^[A-Za-z0-9_-]+$/;
 
-/** lh_id trong frontmatter của note do app tạo; null nếu thiếu hoặc không phải id hợp lệ. */
-export function frontmatterId(raw: string): string | null {
-  const fm = raw.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
-  const id = fm?.[1].match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
+function idIn(fm: string | null): string | null {
+  const id = fm?.match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1];
   return id && ID.test(id) ? id : null;
 }
+
+/** lh_id trong frontmatter của note do app tạo; null nếu thiếu hoặc không phải id hợp lệ. */
+export const frontmatterId = (raw: string): string | null => idIn(splitFrontmatter(raw).fm);
 
 export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; conclusions: string[]; note: string };
 
@@ -61,9 +62,7 @@ function linkTargets(lines: string[]): string[] {
 
 /** Đọc ngược một note mệnh đề do renderClaimNote tạo (có thể đã bị người học sửa). */
 export function parseClaimNote(raw: string): ParsedClaimNote {
-  const t = raw.replace(/\r\n/g, "\n");
-  const fm = t.match(/^---\n[\s\S]*?\n---\n?/);
-  const body = fm ? t.slice(fm[0].length) : t;
+  const { fm, body } = splitFrontmatter(raw);
   const ni = notesStart(body);
   const main = ni >= 0 ? body.slice(0, ni) : body;
   const text: string[] = [];
@@ -81,7 +80,7 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
     else text.push(line);
   }
   return {
-    id: frontmatterId(t),
+    id: idIn(fm),
     text: text.join(" ").replace(/\s+/g, " ").trim(),
     premises: linkTargets(sections.get("Tiền đề") ?? []),
     conclusions: linkTargets(sections.get("Dẫn tới") ?? []),
@@ -225,10 +224,10 @@ export class ObsidianSync implements Exporter {
     return (await readJson(join(this.d.dir, SYNC_FILE), StateFile)) ?? emptyState();
   }
 
-  /** Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa). */
+  /** Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa), kể cả giờ quét cuối. */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
-    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault, lastSync: st.lastSync };
+    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault };
     return { ...st, vaultPath: vault };
   }
 

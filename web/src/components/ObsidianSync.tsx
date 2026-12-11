@@ -11,7 +11,14 @@ function useSyncStatus(dep?: unknown) {
   const [st, setSt] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.obsidianSync().then(setSt).catch((e) => setError((e as Error).message)); }, [dep]);
+  useEffect(() => {
+    // dep đổi (đổi vault): bỏ trạng thái và lỗi của lần trước, và bỏ qua kết quả về trễ của lần tải trước.
+    let dead = false;
+    setSt(null);
+    setError(null);
+    api.obsidianSync().then((x) => { if (!dead) setSt(x); }, (e) => { if (!dead) setError((e as Error).message); });
+    return () => { dead = true; };
+  }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
     setBusy(true);
     setError(null);

@@ -175,6 +175,19 @@ test("session notes are read from the vault and reach the subject memory", async
   expect(formatSubjectMemory({ name: "Giải tích", field: "" }, [s], notes)).toContain("Còn mơ hồ chỗ giới hạn một phía.");
 });
 
+test("notes saved by a Windows editor (BOM, CRLF) are still read: not reported as deleted, edits and session notes apply", async () => {
+  const t = await setup();
+  await t.sync.exportSession(makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" }));
+  const windows = (x: string) => `\uFEFF${x.replace(/\n/g, "\r\n")}`;
+  await edit(await t.pathOf(A.id), (x) => windows(x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số")));
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  await edit(join(sdir, (await readdir(sdir))[0]), (x) => windows(x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nLưu bằng Notepad.\n")));
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Lưu bằng Notepad." });
+});
+
 test("files without lh_managed are never touched; a missing folder is not read as deleting every note", async () => {
   const t = await setup();
   await writeFile(join(t.kdir, "Ghi chú riêng.md"), "lh_id: aaaaaa111\nđừng đụng");
@@ -220,10 +233,13 @@ test("after switching or turning off the vault, the old vault's session notes an
   expect((await t.graph.load()).claims.some((c) => c.id === A.id)).toBe(true);
 });
 
-test("switching to another vault does not report the old vault's notes as deleted", async () => {
+test("switching to another vault does not report the old vault's notes as deleted, nor the old vault's last sync", async () => {
   const t = await setup();
+  await t.sync.pull();
   const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
   const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => other, sessions: async () => t.sessions });
+  expect((await t.sync.status()).lastSync).toBe("2026-12-11T00:00:00.000Z");
+  expect((await sync2.status()).lastSync).toBeNull();
   await sync2.exportClaims([C.id]);
   const st = await sync2.pull();
   expect(st.pendingDeletes).toEqual([]);

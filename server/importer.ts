@@ -9,6 +9,7 @@ import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import type { Extraction } from "./graph";
+import { splitFrontmatter } from "./obsidian";
 
 export const MAX_IMPORT = MAX_IMPORT_NOTES;
 /** Ngân sách chữ cho mỗi lượt AI; nhiều note thì chia lượt. */
@@ -48,8 +49,8 @@ export async function readVaultNote(vault: string, rel: string): Promise<{ path:
   return { path: norm, text, mtime: st.mtime.toISOString() };
 }
 
-/** Bỏ frontmatter YAML, cắt note quá dài. Note viết trên Windows có thể xuống dòng kiểu CRLF. */
-export const cleanNote = (t: string) => t.replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/, "").trim().slice(0, 12_000);
+/** Bỏ frontmatter YAML (kể cả note lưu trên Windows: BOM, CRLF), cắt note quá dài. */
+export const cleanNote = (t: string) => splitFrontmatter(t).body.trim().slice(0, 12_000);
 
 /** Chia note thành các lượt AI; mỗi lượt trả một Extraction với nguồn là note. */
 export async function extractNotes(
