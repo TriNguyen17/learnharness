@@ -654,3 +654,30 @@ Không làm, kèm lý do:
 - **Proxy môi trường (`NODE_USE_ENV_PROXY`) vượt `lookup`:** không xảy ra. `checkLinks` gửi với `agent: false`, và agent tạo riêng như vậy không đọc proxy môi trường. Đã thử với Node 24.22: chạy `NODE_USE_ENV_PROXY=1 HTTP_PROXY=…`, request `agent: false` đi thẳng (proxy nhận 0 request), còn `globalAgent` mới đi qua proxy.
 - **Chặn `will-frame-navigate` trong Electron:** CSP `frame-src 'none'` ở trang đã chặn việc này. CSP do Chromium thực thi, nên áp dụng cả trong Electron lẫn trình duyệt; đã thử trên Chromium. Chặn thêm trong Electron thì không thử được ở đây (Electron chạy trên Windows). Nếu bắt sai lần tải `srcdoc` đầu tiên thì mọi hình minh họa sẽ trắng.
 - **Test tốc độ `selectExcerpts` (dưới 1,5 giây):** thỉnh thoảng trượt khi chạy cả bộ test lúc máy bận, kể cả ở commit 20de117 trước các sửa này. Chạy riêng thì luôn đạt. Chưa đổi ngưỡng.
+
+
+## Sửa theo review ngoài lần 5 (Gemini, commit 51da2d3)
+
+Mỗi mục được kiểm lại với code trước khi sửa, và có test kèm: test trượt khi bỏ bản sửa, đạt khi có (trừ phần giao diện). Đã sửa:
+- **Bảo mật, WebRTC trong demo:** Gemini ghi là "cần xác minh". Đã thử trên Chromium 156 và trên Electron 45.7 (bản app đang dùng, chạy trên Windows): demo trong iframe sandbox gửi được gói STUN (UDP) và mở được kết nối TURN qua TCP (TURN mang dữ liệu trong tên đăng nhập) tới máy ngoài. CSP không chặn WebRTC, và Chromium chưa hỗ trợ chỉ thị `webrtc 'block'`. Sửa hai lớp:
+  - **App desktop** (`lockRendererNetwork` trong `desktop/lib.cjs`): mọi kết nối không phải loopback của cửa sổ app đi qua một proxy không có thật (`http://127.0.0.1:9`) nên thất bại; loopback đi thẳng. WebRTC dùng chính sách `disable_non_proxied_udp`. Chỉ có chính sách thì TURN qua TCP vẫn lọt, nên cần cả proxy. Thử trên Electron 45.7 thật, với demo lách bằng khung con `srcdoc`: chưa khóa thì 6 gói STUN, 1 kết nối TURN và request HTTP tới địa chỉ ngoài đều tới nơi; có khóa thì không có gì tới, trang app vẫn tải và demo vẫn chạy.
+  - Cửa sổ app không cần mạng ngoài: AI, tìm nguồn và kiểm link do server làm; ảnh trong Markdown chỉ nhận `data:`; link ngoài mở bằng trình duyệt mặc định. Tính năng mới cần mạng ở giao diện phải đi qua server.
+  - **Trong demo** (`NO_WEBRTC` trong `server/sanitize-svg.ts`): một script chạy trước demo gỡ `RTCPeerConnection`. Lớp này chặn cách dùng thẳng, kể cả khi mở app bằng trình duyệt, nhưng demo lách được bằng khung con `srcdoc` có script riêng. Kèm `x-dns-prefetch-control: off`.
+- **Mốc thời gian của lượt:** event mới mang giờ lúc lưu, sau khi model viết và soát xong, không phải giờ lúc lượt bắt đầu. Trước đây "Thời gian từ lúc câu hỏi hiện tới lúc gửi" cộng cả thời gian model viết (thường 30–60 giây), nên luật "trả lời quá nhanh" của teacher gần như không bao giờ chạy.
+- **Prompt teacher:** `isRepair: true` cho mọi bài giảng sau câu kiểm tra, kể cả khi hỏi thêm vì người học trả lời quá nhanh. Prompt cũ chỉ nói "khi sửa chỗ hiểu sai", mâu thuẫn với ràng buộc thêm ở lần 4 và tốn một lần thử lại.
+- **Bấm Dừng lúc đang ghi đồ thị:** buổi đã xong về trạng thái rảnh kèm ghi chú. Trước đây buổi ở trạng thái lỗi, che mất phần cuối buổi (lịch ôn, luyện tập, thẻ ôn).
+- **Đồng hồ tập trung:** hộp nghi thức chỉ mở khi chưa có phiên nào đang chạy, xét theo phase hiện tại. Bản sửa ở lần 4 chỉ xét phiên đã lưu lúc mount, mà trang không mount lại khi bỏ `?e=` khỏi địa chỉ.
+- **Câu hỏi người học tự đặt:** `questionUpdates` được kiểm và áp ở mọi lượt của teacher. Trước đây chỉ `explain` và `advance` làm việc này; `predict`, `explain_back` và `finish` bỏ qua, nên câu hỏi đặt lúc tổng kết mở mãi.
+- **Nhập ghi chú:**
+  - Bỏ frontmatter cả khi note xuống dòng kiểu CRLF hoặc có BOM (note viết trên Windows).
+  - Kết quả trích được kiểm bằng cùng hàm với buổi học (`extractionErrors`: key trùng, key trùng id cũ, mệnh đề rỗng, `same`/`edges` trỏ sai, cạnh tự trỏ). Sai thì model viết lại, không ghi vào đồ thị.
+  - Môn được xét lại ngay trước khi ghi đồ thị, vì môn có thể bị xóa trong lúc AI đọc ghi chú.
+- **Xóa môn:** lỗi khi xóa thư mục tài liệu chỉ ghi log, không chặn bước gỡ môn khỏi mệnh đề và thẻ (môn đã xóa thì gọi lại sẽ 404).
+- **Bộ đệm chép ảnh và PDF scan:** khóa băm theo file người học thả vào. Bản cắt 20 trang đầu do pdf-lib tạo mang giờ tạo file, nên mỗi lần cắt ra bytes khác nhau (đã thử: hai lần cắt cách 1,1 giây). Trước đây PDF scan dài hơn 20 trang không bao giờ trúng bộ đệm. Khóa vẫn băm dạng base64 như cũ, nên bộ đệm đã có của ảnh và PDF ngắn vẫn dùng được.
+- **Coach nhận nguồn đã kiểm**, đúng như spec ghi ở mục chặng 3–5.
+- **Luyện xen kẽ trong một môn:** chỉ có một môn (lọc theo môn, hoặc mọi mệnh đề yếu cùng một môn, kể cả khi bấm từ trang Thẻ) thì lấy tối đa 5 mệnh đề, thay vì 2. Prompt coach chỉ nói "nhiều môn" khi có từ hai môn.
+- **Prompt coach:** người học xin lời giải bằng nút "Xem lời giải". Viết xin trong ô suy nghĩ thì coach nhắc bấm nút, và vẫn không đưa lời giải.
+
+Không làm, kèm lý do:
+- **Đo DNS prefetch:** đã thêm `x-dns-prefetch-control: off` vào demo, nhưng chưa đo được tác dụng (không bắt được truy vấn DNS trên máy này).
+- **Ô "Neo cuộn" trong Phần A:** bảng bị cắt ở dấu `|` trong code, nên không đọc được trường hợp biên Gemini nhắc tới.
