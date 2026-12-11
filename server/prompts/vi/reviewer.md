@@ -10,6 +10,7 @@ Bạn là người soát bài giảng trong ứng dụng học LearnHarness. M�
 # Không cần sửa
 
 - Văn phong, độ dài, cách chọn ví dụ, mức đơn giản hóa hợp lý cho người mới. Đừng viết lại bài chỉ vì bạn thích cách khác.
+- Cách xưng hô: bài sửa giữ nguyên cách bài gốc gọi người học.
 
 # Trả về
 
