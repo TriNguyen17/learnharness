@@ -11,6 +11,10 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   isAppUrl(url: string, base: string): boolean;
   stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
   lockRendererNetwork(app: unknown, port: number): void;
+  voiceSessions(d: { create(): Promise<string>; cancel(id: string): Promise<void> }): {
+    listen(wait: (id: string) => Promise<string | null>): Promise<string | null>;
+    cancel(): Promise<void>;
+  };
 };
 
 test("serveArgs starts serve.sh in the right distro with port and node", () => {
@@ -127,4 +131,32 @@ test("lockRendererNetwork: the window reaches only the app's server, resolves no
   const policies: string[] = [];
   onCreated!({}, { setWebRTCIPHandlingPolicy: (p) => policies.push(p) });
   expect(policies).toEqual(["disable_non_proxied_udp"]);
+});
+
+test("one voice listen at a time; cancelling while its ticket is still being created cancels that ticket and never opens Chrome", async () => {
+  const cancelled: string[] = [];
+  const waited: string[] = [];
+  let created!: (id: string) => void;
+  const v = lib.voiceSessions({ create: () => new Promise<string>((r) => { created = r; }), cancel: async (id) => { cancelled.push(id); } });
+  const first = v.listen(async (id) => { waited.push(id); return "chữ"; });
+  // Trong lúc vé đầu còn đang được tạo trên server: bấm micro ở ô khác thì bị từ chối; bấm lại micro (hay rời trang) thì hủy.
+  await expect(v.listen(async () => "khác")).rejects.toThrow("Đang nghe ở một cửa sổ khác.");
+  await v.cancel();
+  created("v1");
+  expect(await first).toBeNull();
+  expect(cancelled).toEqual(["v1"]);
+  expect(waited).toEqual([]);
+
+  // Phiên sau chạy bình thường; hủy lúc đang nghe thì hủy đúng vé của phiên đó.
+  let heard!: (text: string | null) => void;
+  const second = v.listen((id) => new Promise<string | null>((r) => { waited.push(id); heard = r; }));
+  created("v2");
+  await vi.waitFor(() => expect(waited).toEqual(["v2"]));
+  await v.cancel();
+  expect(cancelled).toEqual(["v1", "v2"]);
+  heard(null);
+  expect(await second).toBeNull();
+  const third = v.listen(async () => "xin chào");
+  created("v3");
+  expect(await third).toBe("xin chào");
 });

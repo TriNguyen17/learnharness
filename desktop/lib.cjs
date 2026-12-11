@@ -81,4 +81,35 @@ function lockRendererNetwork(app, port) {
   app.on("web-contents-created", (_e, wc) => wc.setWebRTCIPHandlingPolicy(WEBRTC_POLICY));
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork };
+/**
+ * Nghe giọng nói qua cửa sổ Chrome, mỗi lúc một phiên. create() tạo vé nghe trên server và trả id; cancel(id) hủy vé
+ * (cửa sổ Chrome thấy vé bị hủy thì tự đóng); listen(wait) chờ chữ qua wait(id), là hàm mở Chrome và hỏi server.
+ * Phiên giữ chỗ ngay từ lúc bắt đầu tạo vé chứ không đợi có id. Nhờ vậy, trong lúc vé đang được tạo, bấm micro ở ô khác
+ * bị từ chối, còn hủy (bấm lại micro, rời trang, gửi bài) vẫn có hiệu lực: vé vừa tạo bị hủy luôn, Chrome không mở.
+ */
+function voiceSessions({ create, cancel }) {
+  let cur = null;
+  return {
+    async listen(wait) {
+      if (cur) throw new Error("Đang nghe ở một cửa sổ khác.");
+      const me = (cur = { id: null, cancelled: false });
+      try {
+        me.id = await create();
+        if (me.cancelled) {
+          await cancel(me.id);
+          return null;
+        }
+        return await wait(me.id);
+      } finally {
+        cur = null;
+      }
+    },
+    async cancel() {
+      if (!cur) return;
+      cur.cancelled = true;
+      if (cur.id) await cancel(cur.id);
+    },
+  };
+}
+
+module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };
