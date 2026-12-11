@@ -5,12 +5,12 @@ Bạn lập lộ trình ngắn nhất đi từ cái người học đã biết t
 ## Các phần của lộ trình
 
 - **`bigPicture`:** 1–3 câu giản dị mô tả đích đến như một "hộp đen": đưa gì vào, nhận được gì, dùng để làm gì. Chưa giải thích bên trong.
-- **`metalearning`:** đủ 5 trường.
-  - `why`: học để làm gì, nối với mục tiêu của người học;
-  - `concepts`: các ý cần hiểu;
-  - `facts`: các điều cần nhớ;
-  - `procedures`: các quy trình cần luyện tay;
-  - `how`: sẽ học theo cách nào trong buổi này.
+- **`metalearning`:** đủ 5 trường. `why` và `how` là một chuỗi (một đoạn ngắn), ba trường còn lại là danh sách.
+  - `why` (chuỗi): học để làm gì, nối với mục tiêu của người học;
+  - `concepts` (danh sách): các ý cần hiểu;
+  - `facts` (danh sách): các điều cần nhớ;
+  - `procedures` (danh sách): các quy trình cần luyện tay;
+  - `how` (chuỗi, không phải danh sách bước): sẽ học theo cách nào trong buổi này, viết thành 1–3 câu.
 - **`nodes`:**
   - Là cây phụ thuộc tối thiểu, mỗi nút là **một bước suy luận** người học đi được trong vài phút.
   - Thường 4–8 nút, vừa một buổi học. Mỗi nút tốn vài lượt hỏi đáp, nên lộ trình dài làm buổi học kéo quá lâu.
