@@ -52,7 +52,8 @@ Sau nút cuối: một câu mở xin người học tự tổng kết buổi h�
 - Đánh dấu trong `questionUpdates` (ở gốc JSON, cạnh `learnerModel`; để `[]` nếu không có gì):
   - `answered`: đã trả lời;
   - `parked`: để sau, vì chưa tới lúc.
-- Chỉ dùng id có trong danh sách.
+- Chỉ dùng id có trong danh sách, chép đủ cả id.
+- Câu ghi "(đã để sau)" vẫn chờ được trả lời. Khi bài giảng đã trả lời nó, đánh dấu `answered`.
 
 ## Khi người học trả lời quá nhanh
 

@@ -19,13 +19,25 @@ function checkQuestion(q: Parameters<typeof checkGradedChoice>[0], label: string
   return q.kind === "choice" ? checkGradedChoice(q, label) : checkOpen(q, label);
 }
 
+/**
+ * Id đầy đủ của câu hỏi người học (đang mở hoặc để sau) mà update nhắc tới, hoặc null.
+ * Model đôi khi chỉ chép 8 ký tự đầu của id: nhận phần đầu ấy nếu nó dài từ 6 ký tự và chỉ khớp một câu,
+ * thay vì bắt chạy lại cả lượt.
+ */
+function resolveQuestionId(list: OpenQuestion[], id: string): string | null {
+  const live = list.filter((q) => q.status !== "answered");
+  if (live.some((q) => q.id === id)) return id;
+  const hits = id.length >= 6 ? live.filter((q) => q.id.startsWith(id)) : [];
+  return hits.length === 1 ? hits[0].id : null;
+}
+
 function checkUpdates(s: Session, updates: QuestionUpdate[]): string[] {
-  const open = new Set(s.openQuestions.filter((q) => q.status === "open").map((q) => q.id));
-  return updates.filter((u) => !open.has(u.id)).map((u) => `questionUpdates: id "${u.id}" không phải câu hỏi đang mở.`);
+  return updates.filter((u) => resolveQuestionId(s.openQuestions, u.id) === null)
+    .map((u) => `questionUpdates: id "${u.id}" không phải câu hỏi đang mở hay để sau.`);
 }
 
 function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQuestion[] {
-  const m = new Map(updates.map((u) => [u.id, u.status]));
+  const m = new Map(updates.map((u) => [resolveQuestionId(list, u.id), u.status]));
   return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
 }
 

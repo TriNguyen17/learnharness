@@ -65,6 +65,26 @@ test("questionUpdates with unknown or non-open ids are rejected", () => {
   expect(teacher.check(c, turn(explain(), [{ id: "oq2", status: "parked" }])).length).toBeGreaterThan(0);
 });
 
+test("a learner question parked earlier stays in the prompt and can still be marked answered", () => {
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Sao được thay h = 0?", status: "parked", askedAt: at }] });
+  const c = ctx(s, "explain");
+  expect(teacher.prompt(c)).toContain("Sao được thay h = 0?");
+  expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "answered" }]))).toEqual([]);
+  expect(teacher.apply(c, turn(explain(), [{ id: "oq1", status: "answered" }])).session.openQuestions[0].status).toBe("answered");
+});
+
+test("a shortened question id is accepted when it starts exactly one unanswered question's id", () => {
+  const q = (id: string, status: "open" | "parked" | "answered" = "open") => ({ id, text: id, status, askedAt: at });
+  const c = ctx(teachSession({ openQuestions: [q("edfa54f83279456d"), q("edfb000000000000"), q("aaaa111122223333", "answered")] }), "explain");
+  expect(teacher.check(c, turn(explain(), [{ id: "edfa54f8", status: "answered" }]))).toEqual([]);
+  expect(teacher.apply(c, turn(explain(), [{ id: "edfa54f8", status: "answered" }])).session.openQuestions.map((x) => x.status)).toEqual(["answered", "open", "answered"]);
+  expect(teacher.check(c, turn(explain(), [{ id: "edfa5", status: "answered" }])).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [{ id: "edf000", status: "answered" }])).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [{ id: "aaaa1111", status: "parked" }])).length).toBeGreaterThan(0);
+  const twins = ctx(teachSession({ openQuestions: [q("edfa54f800000000"), q("edfa54f811111111")] }), "explain");
+  expect(teacher.check(twins, turn(explain(), [{ id: "edfa54f8", status: "answered" }])).length).toBeGreaterThan(0);
+});
+
 test("apply predict: question event role 'predict', pending role 'predict'", () => {
   const r = teacher.apply(ctx(teachSession(), "predict"), turn({ kind: "predict", nodeId: "a", question: choiceQ({ id: "zz" }) }));
   expect(r.session.events.at(-1)).toMatchObject({ type: "question", role: "predict", nodeId: "a", question: { id: "id1" } });
