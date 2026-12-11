@@ -516,7 +516,7 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
 - **Đồng bộ hai chiều Obsidian** (`server/obsidian-sync.ts`, trạng thái ở `obsidian-sync.json`):
   - App nhớ tên file, mã băm và mtime của mỗi note đã ghi.
   - Note mệnh đề có mã băm khác bản đã ghi là do người học sửa. App đọc lại ba thứ:
-    - câu mệnh đề: không trống, tối đa 500 ký tự; tên file đổi theo, file cũ bị xóa;
+    - câu mệnh đề: không trống, tối đa 500 ký tự; tên file giữ nguyên từ lần ghi đầu, câu mới vào `aliases`, để link trong ghi chú riêng của người học không gãy;
     - link trong mục Tiền đề và Dẫn tới: thêm/bớt cạnh, bỏ link tạo vòng hoặc link lạ; note sửa sau cùng thắng;
     - phần "Ghi chú của tôi".
   - Ghi chú của mệnh đề và của buổi học được đưa vào prompt prober, planner, coach và lộ trình, đánh dấu là dữ liệu chứ không phải chỉ dẫn.
@@ -835,6 +835,24 @@ Lần này Gemini dành phần lớn thời gian cho luồng buổi học, promp
   - Nay bước tự tổng kết có phần giải thích lại khi bật Feynman, và phần 3 điều rút ra, 3 bước tiếp khi bật công tắc kia. Tắt cả hai thì bỏ qua bước này, và lượt tổng kết dựa trên các bước đã học cùng mô hình người học.
   - Nhãn của bước này đổi từ "Giải thích lại" thành "Tổng kết", vì nó có thể không có phần giải thích lại.
 - **Cờ `stoppedByLearner` của hồ sơ:** hết 30 câu phỏng vấn cũng bị ghi là người học tự dừng. Nay tính như bước dò hiểu biết: chạm trần thì không phải tự dừng.
-- **Rời trang Đồ thị khi một thao tác đồng bộ còn chờ:** thao tác xong sau đó vẫn tải lại đồ thị cho trang đã đóng. Bộ đếm lượt của lần 9 lẽ ra chặn được việc này, nhưng lần 9 bỏ mất bước dọn dẹp khi rời trang, nên bộ đếm không đổi. Nay rời trang cũng kết thúc lượt.
+- **Rời trang Đồ thị khi một thao tác đồng bộ còn chờ:** thao tác xong sau đó vẫn tải lại đồ thị cho trang đã đóng. Việc này có từ trước lần 9, vì khi đó `run()` không có chốt nào. Lần 9 thêm bộ đếm lượt cho `run()`, nhưng rời trang không làm bộ đếm đổi: hàm dọn dẹp cũ chỉ chặn lần tải trạng thái, và lần 9 bỏ nó đi mà không thay bằng hàm mới. Nay rời trang cũng kết thúc lượt.
+
+Không làm, kèm lý do: không có.
+
+## Sửa theo review ngoài lần 11 (Gemini, commit c77139e)
+
+Lần này Gemini soát thêm sao lưu, phần chỉnh hồ sơ theo hành vi thật và API. Bản sửa lần 10 được đánh giá đạt, trừ lượt kết thúc buổi luyện của coach. Mỗi phát hiện được kiểm lại với code trước khi sửa. Mỗi bản sửa có test trượt khi bỏ bản sửa, đạt khi có. Đã sửa:
+- **Lượt kết thúc buổi luyện của coach:**
+  - Bản sửa lần 10 chỉ áp cho lượt ra bài mới. Ở lượt kết thúc, bài cuối vẫn bị gửi nguyên văn như bài hiện tại, kèm tới 8 lượt nộp và phản hồi, và vắng khỏi "Các bài trước".
+  - Nút kết thúc chỉ hiện khi bài cuối đã giải được hoặc đã xem lời giải. Nay bài đó được tính như mọi bài khác.
+- **Sao lưu hằng ngày bị dở dang:**
+  - Chép lỗi giữa chừng (hết chỗ trống, lỗi đọc ghi, máy tắt) để lại thư mục của ngày đó thiếu file. Lần chạy sau trong ngày thấy thư mục đã có nên bỏ qua.
+  - Nay app chép vào một thư mục tạm, chép đủ mới đổi tên. Lỗi thì thư mục tạm bị xóa. Thư mục tạm sót lại sau một lần máy tắt giữa chừng được dọn ở lần chạy sau.
+- **Số liệu hành vi gửi cho AI khi chỉnh hồ sơ:** có buổi luyện nhưng chưa nộp lần nào thì prompt ghi "null gợi ý mỗi lần nộp". Nay ghi "chưa nộp lần nào".
+- **Chấp nhận đề xuất chỉnh hồ sơ với thân request không phải object:** thân `null` làm `delete` ném TypeError, thành lỗi 500. Nay trả lỗi 400 như mọi dữ liệu sai khác.
+- **Spec nói khác code:**
+  - Mục đồng bộ hai chiều Obsidian còn nói tên file note mệnh đề đổi theo câu mệnh đề, file cũ bị xóa. Thực tế tên file giữ nguyên từ lần ghi đầu, câu mới vào `aliases`.
+  - Mục lần 10 viết rằng lần 9 bỏ mất bước dọn dẹp nên bộ đếm không đổi khi rời trang. Câu này làm hiểu nhầm rằng lỗi do lần 9 gây ra, nên đã được viết lại.
+  - Gemini nói hàm dọn dẹp đó chưa từng có. Không đúng hẳn: trước lần 9 có một hàm dọn dẹp, nhưng nó chỉ chặn lần tải trạng thái, không chặn `run()`.
 
 Không làm, kèm lý do: không có.
