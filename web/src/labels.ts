@@ -1,4 +1,5 @@
 import type { Assessment, GoalType, Phase, ProfileDimension } from "../../shared/schemas";
+import type { SessionSummary } from "../../shared/summary";
 
 export const PHASE: Record<Phase, string> = {
   interview: "Khám phá bạn", probe: "Đo hiểu biết", report: "Kết quả kiểm tra", plan: "Lộ trình", teach: "Đang dạy", wrapup: "Tổng kết", practice: "Đang luyện", done: "Hoàn thành",
@@ -59,4 +60,13 @@ export function dueLabel(iso: string, now = Date.now()): string {
   if (days === 0) return "hôm nay";
   if (days === 1) return "ngày mai";
   return `sau ${days} ngày`;
+}
+
+/** Dòng trạng thái của một buổi trong thanh bên: đang chờ ai, và đã bao lâu. */
+export function sessionStatusLine(s: Pick<SessionSummary, "status" | "phase" | "updatedAt">, now = Date.now()): string {
+  if (s.status === "running") return "AI đang làm…";
+  if (s.status === "error") return "Lượt AI bị lỗi";
+  const when = relTime(s.updatedAt, now);
+  if (s.status === "waiting") return `Chờ bạn trả lời · ${when}`;
+  return `${s.phase === "done" ? "Xong" : PHASE[s.phase]} · ${when}`;
 }

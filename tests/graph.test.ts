@@ -179,3 +179,7 @@ test("mergeExtraction keeps A ∧ B ⟹ C as one step, skips a repeated step, an
     { id: `old1>${k1}`, premises: ["old1"], conclusion: k1 },
   ]);
 });
+
+test("parseHash knows the overview page", () => {
+  expect(parseHash("#/overview")).toEqual({ name: "overview" });
+});
