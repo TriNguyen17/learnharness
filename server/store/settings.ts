@@ -32,7 +32,9 @@ export async function loadSettings(dir: string): Promise<Settings> {
   // Phương pháp mới ra sau lần lưu cuối: bật sẵn (người dùng tắt sau nếu muốn), không đụng tới phương pháp họ đã tắt.
   const known = new Set(s.knownMethods.length ? s.knownMethods : FIRST_METHOD_IDS);
   const fresh = METHOD_IDS.filter((m) => !known.has(m));
-  return fresh.length ? { ...s, enabledMethods: [...s.enabledMethods, ...fresh], knownMethods: [...METHOD_IDS] } : s;
+  // Bỏ id trùng: file sửa tay có thể lặp một id, hay bật sẵn một phương pháp "mới". Id lặp thì thẻ phương pháp lặp trong prompt.
+  const enabledMethods = [...new Set([...s.enabledMethods, ...fresh])];
+  return fresh.length ? { ...s, enabledMethods, knownMethods: [...METHOD_IDS] } : { ...s, enabledMethods };
 }
 
 export async function saveSettings(dir: string, s: Settings): Promise<void> {

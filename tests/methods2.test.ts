@@ -45,6 +45,18 @@ test("an old settings file gets the new methods switched on once, without re-ena
   expect((await loadSettings(dir)).enabledMethods).not.toContain("polya");
 });
 
+test("each method is listed once, even when a hand-edited settings file repeats one or already turned on a later one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-set-"));
+  const old = { ...DEFAULT_SETTINGS, enabledMethods: [...FIRST_METHOD_IDS, "polya"] } as Record<string, unknown>;
+  delete old.knownMethods;
+  await writeFile(join(dir, "settings.json"), JSON.stringify(old));
+  const s = await loadSettings(dir);
+  expect(s.enabledMethods.filter((m) => m === "polya")).toEqual(["polya"]);
+  expect(s.enabledMethods).toHaveLength(24);
+  await writeFile(join(dir, "settings.json"), JSON.stringify({ ...DEFAULT_SETTINGS, enabledMethods: ["feynman", "feynman", "polya"] }));
+  expect((await loadSettings(dir)).enabledMethods).toEqual(["feynman", "polya"]);
+});
+
 test("system prompts only ask for fields the role's schema has: learnerModel for prober/planner/teacher, graded choices for prober/teacher", async () => {
   for (const role of ["profiler", "coach", "curriculum"] as const) {
     const p = await buildSystemPrompt(role, []);
