@@ -1,0 +1,33 @@
+import { expect, test } from "vitest";
+import { checkSessionModel, effectiveRef } from "../server/session-model";
+
+test("effectiveRef applies the session effort to main roles only, and the model only when the role's engine has it", () => {
+  const models = { claude: ["opus", "sonnet"], gemini: ["gemini-2.5-pro"] };
+  const base = { engine: "claude", model: "opus", effort: "high" } as const;
+  const s = { kind: "learn" as const, modelOverride: { model: "sonnet", effort: "low" as const } };
+  expect(effectiveRef(base, "teacher", s, models)).toEqual({ engine: "claude", model: "sonnet", effort: "low" });
+  expect(effectiveRef(base, "reviewer", s, models)).toEqual(base);
+  expect(effectiveRef({ ...base, engine: "gemini", model: "gemini-2.5-pro" }, "teacher", s, models)).toEqual({ engine: "gemini", model: "gemini-2.5-pro", effort: "low" });
+  expect(effectiveRef(base, "coach", s, models)).toEqual(base);
+  expect(effectiveRef(base, "teacher", { kind: "learn", modelOverride: null }, models)).toEqual(base);
+});
+
+test("checkSessionModel refuses a model the engine does not list", () => {
+  const models = { claude: ["opus"], gemini: [] };
+  expect(checkSessionModel({ model: "opus", effort: "max" }, "claude", models)).toBeNull();
+  expect(checkSessionModel({ model: null, effort: "low" }, "gemini", models)).toBeNull();
+  expect(checkSessionModel({ model: "gpt-5", effort: "low" }, "claude", models)).toMatch(/gpt-5/);
+  expect(checkSessionModel(null, "gemini", models)).toBeNull();
+});
+
+test("effectiveRef keeps the configured model for effort-only overrides and limits practice and profile roles", () => {
+  const models = { claude: ["opus", "sonnet"], gemini: [] };
+  const base = { engine: "claude", model: "opus", effort: "high" } as const;
+  const modelOverride = { model: null, effort: "low" as const };
+  for (const role of ["prober", "planner", "teacher"] as const) {
+    expect(effectiveRef(base, role, { kind: "learn", modelOverride }, models)).toEqual({ ...base, effort: "low" });
+  }
+  expect(effectiveRef(base, "coach", { kind: "practice", modelOverride }, models)).toEqual({ ...base, effort: "low" });
+  expect(effectiveRef(base, "teacher", { kind: "practice", modelOverride }, models)).toEqual(base);
+  expect(effectiveRef(base, "profiler", { kind: "profile", modelOverride }, models)).toEqual(base);
+});

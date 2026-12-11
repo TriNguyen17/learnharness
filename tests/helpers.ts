@@ -10,6 +10,7 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     goal: "Hiểu đạo hàm",
     context: "",
     goalType: "deep",
+    modelOverride: null,
     reviewOf: null,
     completedAt: null,
     graphedAt: null,

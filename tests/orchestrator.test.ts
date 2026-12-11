@@ -6,18 +6,18 @@ import { demoResponder } from "../server/engines/demo";
 import { FakeEngine } from "../server/engines/fake";
 import { EngineError, type EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
-import { ConflictError, InputError, Orchestrator, draftSink, type Exporter } from "../server/orchestrator";
+import { ConflictError, InputError, Orchestrator, draftSink, type Exporter, type OrchestratorDeps } from "../server/orchestrator";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { GraphStore } from "../server/store/graph";
-import { loadSettings } from "../server/store/settings";
+import { loadSettings, saveSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
 import { choiceQ, makeSession as makeSessionForTest, openQ } from "./helpers";
 import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
-async function setup(opts: { exporterFails?: boolean; now?: () => string; autoResearch?: boolean } = {}) {
+async function setup(opts: { exporterFails?: boolean; now?: () => string; autoResearch?: boolean; models?: OrchestratorDeps["models"] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
   const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [], curriculum: [], illustrator: [], adapter: [] };
   const engine = new FakeEngine((req) => {
@@ -42,7 +42,7 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string; autoRe
   const orch = new Orchestrator({
     dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
     engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
-    autoResearch: opts.autoResearch, checkLinks: async (urls) => urls.map(() => "ok" as const),
+    autoResearch: opts.autoResearch, models: opts.models, checkLinks: async (urls) => urls.map(() => "ok" as const),
   });
   return { dir, queues, engine, hub, published, exported, orch, sessions };
 }
@@ -57,6 +57,64 @@ const advance = (from: string, to: string | null) => ({ learnerModel: "lm", ques
 const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) }, check: null };
 const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] }, check: null };
 const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
+
+test("creating a learn session applies its model and effort to the first prober request", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  const model = { model: "haiku", effort: "low" as const };
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ role: "prober", ...model });
+  expect((await t.sessions.load(s.id))?.modelOverride).toEqual(model);
+});
+
+test("a main role on another engine keeps its model but applies the session effort", async () => {
+  const t = await setup();
+  const settings = await loadSettings(t.dir);
+  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, prober: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } } });
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model: { model: "opus", effort: "low" } });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ role: "prober", model: "gemini-2.5-pro", effort: "low" });
+  expect((await t.sessions.load(s.id))?.turn.status).toBe("idle");
+});
+
+test("turn model compatibility uses the injected model catalog", async () => {
+  const t = await setup({ models: { claude: [], gemini: [] } });
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model: { model: "haiku", effort: "low" } });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ model: (await loadSettings(t.dir)).roles.prober.model, effort: "low" });
+});
+
+test("setModel refuses a persisted running turn without changing the session", async () => {
+  const t = await setup();
+  const s = makeSessionForTest();
+  await t.sessions.save({ ...s, turn: { ...s.turn, status: "running" } });
+  await expect(t.orch.setModel(s.id, { model: "haiku", effort: "low" })).rejects.toBeInstanceOf(ConflictError);
+  expect((await t.sessions.load(s.id))?.modelOverride).toBeNull();
+  expect(t.published).toHaveLength(0);
+});
+
+test("setModel publishes the saved session and the next turn uses it; clearing restores settings", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSessionForTest());
+  const model = { model: "haiku", effort: "low" as const };
+  const changed = await t.orch.setModel("s1", model);
+  expect(changed.updatedAt).toBe("2026-12-10T10:00:00.000Z");
+  expect(t.published.at(-1)?.modelOverride).toEqual(model);
+  t.queues.prober.push(probeAsk(1), probeAsk(1), probeAsk(1));
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  await t.orch.setModel(s.id, model);
+  let next = await step(t, s.id, { type: "answers", answers: answersFor((await t.sessions.load(s.id))!) });
+  expect(t.engine.calls.at(-1)).toMatchObject(model);
+  await t.orch.setModel(s.id, null);
+  next = await step(t, s.id, { type: "answers", answers: answersFor(next) });
+  const ref = (await loadSettings(t.dir)).roles.prober;
+  expect(t.engine.calls.at(-1)).toMatchObject({ model: ref.model, effort: ref.effort });
+  expect(next.modelOverride).toBeNull();
+});
 
 function answersFor(s: Session, extra: Partial<Answer> = {}): Answer[] {
   return s.pending!.questions.map((q: Question) => ({

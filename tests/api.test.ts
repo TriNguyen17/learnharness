@@ -10,7 +10,7 @@ import { Orchestrator } from "../server/orchestrator";
 import { getStatus } from "../server/status";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
-import { loadSettings } from "../server/store/settings";
+import { loadSettings, saveSettings } from "../server/store/settings";
 import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
@@ -30,6 +30,104 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   return { dir, app, orch, json, sessions, hub, engine };
 }
 const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
+
+test("PUT /api/sessions/:id/model persists and clears an override, and refuses unknown models", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession());
+  const model = { model: "sonnet", effort: "low" };
+  const r = await t.json("PUT", "/api/sessions/s1/model", { model });
+  expect(r.status).toBe(200);
+  expect((await r.json()).modelOverride).toEqual(model);
+  expect((await t.sessions.load("s1"))?.modelOverride).toEqual(model);
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: { ...model, model: "gpt-5" } })).status).toBe(400);
+  expect((await t.sessions.load("s1"))?.modelOverride).toEqual(model);
+  const cleared = await t.json("PUT", "/api/sessions/s1/model", { model: null });
+  expect(cleared.status).toBe(200);
+  expect((await cleared.json()).modelOverride).toBeNull();
+  expect((await t.sessions.load("s1"))?.modelOverride).toBeNull();
+});
+
+test("PUT /api/sessions/:id/model rejects malformed bodies and unknown sessions", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession());
+  for (const payload of [{}, { model: {} }, { model: { model: "", effort: "low" } }, { model: { model: "opus", effort: "invalid" } }, { model: null, extra: true }]) {
+    expect((await t.json("PUT", "/api/sessions/s1/model", payload)).status).toBe(400);
+  }
+  expect((await t.json("PUT", "/api/sessions/missing/model", { model: null })).status).toBe(404);
+});
+
+test("profile sessions refuse an override because they have no main roles", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession({ kind: "profile" }));
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: { model: "sonnet", effort: "low" } })).status).toBe(400);
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: null })).status).toBe(200);
+});
+
+test("PUT /api/sessions/:id/model returns 409 during a turn without changing the session", async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
+  const gate = new Promise<void>((r) => { release = r; });
+  const t = await setup(async () => { entered(); await gate; return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }; });
+  const s = await t.orch.createLearnSession(goal as Parameters<Orchestrator["createLearnSession"]>[0]);
+  await inEngine;
+  try {
+    expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "haiku", effort: "low" } })).status).toBe(409);
+    expect((await t.sessions.load(s.id))?.modelOverride).toBeNull();
+  } finally {
+    release();
+    await t.orch.idle(s.id);
+  }
+});
+
+test("session model validation uses teacher for learning and coach for practice", async () => {
+  const t = await setup();
+  const settings = await loadSettings(t.dir);
+  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, teacher: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" }, coach: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } } });
+  await t.sessions.save(makeSession());
+  await t.sessions.save(makeSession({ id: "practice", kind: "practice", phase: "practice" }));
+  const model = { model: "opus", effort: "low" };
+  for (const id of ["s1", "practice"]) {
+    expect((await t.json("PUT", `/api/sessions/${id}/model`, { model })).status).toBe(400);
+    expect((await t.json("PUT", `/api/sessions/${id}/model`, { model: { model: null, effort: "low" } })).status).toBe(200);
+  }
+  expect((await t.json("POST", "/api/sessions", { ...goal, model })).status).toBe(400);
+  expect((await t.json("POST", "/api/practice", { ownProblem: "Tính 2 + 2", model })).status).toBe(400);
+  expect(t.engine.calls).toHaveLength(0);
+});
+
+test("POST /api/sessions accepts a model in JSON and multipart and rejects malformed multipart JSON", async () => {
+  const t = await setup();
+  const model = { model: "haiku", effort: "low" };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(goal)) form.set(key, value);
+  form.set("model", JSON.stringify(model));
+  for (const request of [() => t.json("POST", "/api/sessions", { ...goal, model }), () => t.app.request("/api/sessions", { method: "POST", body: form })]) {
+    const r = await request();
+    expect(r.status).toBe(201);
+    const s = await r.json() as Session;
+    await t.orch.idle(s.id);
+    expect(s.modelOverride).toEqual(model);
+    expect((await t.sessions.load(s.id))?.modelOverride).toEqual(model);
+    expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", ...model });
+  }
+  form.set("model", "{bad");
+  const bad = await t.app.request("/api/sessions", { method: "POST", body: form });
+  expect(bad.status).toBe(400);
+  expect(await bad.json()).toEqual({ error: "Model không hợp lệ." });
+});
+
+test("POST /api/practice applies the model before the first coach turn for an own problem", async () => {
+  const t = await setup(() => ({ action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính 2 + 2", claimIds: [] } }));
+  const model = { model: "haiku", effort: "low" };
+  const r = await t.json("POST", "/api/practice", { ownProblem: "Tính 2 + 2", model });
+  expect(r.status).toBe(201);
+  const s = await r.json() as Session;
+  await t.orch.idle(s.id);
+  expect(s.modelOverride).toEqual(model);
+  expect(t.engine.calls[0]).toMatchObject({ role: "coach", ...model });
+  expect((await t.sessions.load(s.id))?.turn.status).toBe("idle");
+});
 
 test("POST /api/sessions rejects empty or >2000-char goal (400) and returns 201 with the session", async () => {
   const t = await setup();

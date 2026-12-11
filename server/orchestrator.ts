@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { topoOrder } from "../shared/plan";
 import type {
-  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, Source, TeachTurn, UsageEntry,
+  Calibration, EngineId, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
@@ -17,6 +17,8 @@ export { draftSink };
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
+import { engineModels } from "./engines/models";
+import { effectiveRef } from "./session-model";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
@@ -75,6 +77,8 @@ export type OrchestratorDeps = {
   loadProfile: () => Promise<LearnerProfile | null>;
   saveProfile: (p: LearnerProfile) => Promise<void>;
   engineFor: (ref: ModelRef) => Engine;
+  /** Danh sách model cho từng engine; test có thể truyền danh sách cố định. */
+  models?: Record<EngineId, string[]>;
   hub: SessionHub;
   exporter: Exporter | null;
   /** Kiểm link nguồn tìm được; mặc định checkLinks (chặn địa chỉ nội bộ). Test thay để kiểm với server cục bộ. */
@@ -101,6 +105,7 @@ export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server kh�
 export class Orchestrator {
   private readonly now: () => string;
   private readonly newId: () => string;
+  private readonly models: Record<EngineId, string[]>;
   private readonly running = new Map<string, Promise<void>>();
   /** Khóa theo session, lấy đồng bộ trước lần await đầu tiên để hai request cùng lúc không cùng lọt qua. */
   private readonly locked = new Set<string>();
@@ -108,6 +113,7 @@ export class Orchestrator {
   constructor(private readonly d: OrchestratorDeps) {
     this.now = d.now ?? (() => new Date().toISOString());
     this.newId = d.newId ?? (() => randomUUID().replace(/-/g, "").slice(0, 16));
+    this.models = d.models ?? engineModels();
   }
 
   /** SessionStore dùng chung với app: một bộ nhớ đệm, không đọc lại cùng một file hai lần. */
@@ -167,13 +173,13 @@ export class Orchestrator {
     return (this.graphStore ??= this.d.graph ?? new GraphStore(this.d.dir));
   }
 
-  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null }): Promise<Session> {
+  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null; model?: SessionModel | null }): Promise<Session> {
     const goal = i.goal.trim();
     if (!goal) throw new InputError("Hãy nhập điều bạn muốn học.");
     const mats = i.materials ?? [];
     if (mats.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const now = this.now();
-    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe", roadmapItemId: i.roadmapItemId ?? null });
+    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe", roadmapItemId: i.roadmapItemId ?? null, modelOverride: i.model ?? null });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: i.goalType }]);
     if (i.subjectId && !(await this.subjects.load()).subjects.some((x) => x.id === i.subjectId)) throw new SubjectNotFound();
     for (const m of mats) s = await this.attach(s, m);
@@ -235,11 +241,11 @@ export class Orchestrator {
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
    * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null }): Promise<Session> {
     const g = await this.graph.load();
     const focus = i.focus?.trim() || null;
     const own = i.ownProblem?.trim() || null;
-    if (own) return this.createOwnProblemSession(own, focus, i.claimIds ?? [], i.subjectId ?? null);
+    if (own) return this.createOwnProblemSession(own, focus, i.claimIds ?? [], i.subjectId ?? null, i.model ?? null);
     let picked = i.claimIds?.length ? g.claims.filter((c) => i.claimIds!.includes(c.id))
       : i.sessionId ? g.claims.filter((c) => c.sources.some((x) => x.sessionId === i.sessionId))
       : g.claims.filter((c) => !i.subjectId || c.subjectId === i.subjectId);
@@ -267,7 +273,7 @@ export class Orchestrator {
     const title = i.interleave ? `Luyện xen kẽ: ${picked.length} ý từ ${subjects.size} môn` : `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
-      goal: picked.map((c) => c.text).join("\n"), phase: "practice",
+      goal: picked.map((c) => c.text).join("\n"), phase: "practice", modelOverride: i.model ?? null,
       practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave, focus, ownProblem: null },
     });
     if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
@@ -275,13 +281,13 @@ export class Orchestrator {
   }
 
   /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */
-  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null): Promise<Session> {
+  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null, model: SessionModel | null): Promise<Session> {
     const g = await this.graph.load();
     const picked = g.claims.filter((c) => claimIds.includes(c.id)).slice(0, 10);
     const head = own.replace(/[$#*_`>\s]+/g, " ").trim();
     const title = `Bài của tôi: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}`;
     const s = this.blank("practice", title, this.now(), {
-      goal: own.slice(0, 2_000), phase: "practice",
+      goal: own.slice(0, 2_000), phase: "practice", modelOverride: model,
       practice: { claimIds: picked.map((c) => c.id), level: 3, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus, ownProblem: own },
     });
     const sid = subjectId ?? (new Set(picked.map((c) => c.subjectId)).size === 1 ? picked[0]?.subjectId ?? null : null);
@@ -363,6 +369,20 @@ export class Orchestrator {
       const s = await this.get(id);
       if (s.title === t) return s;
       const next = this.patch(s, { title: t });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
+    }
+  }
+
+  /** Đổi model cho lượt kế tiếp; dùng cùng khóa và luồng lưu/phát buổi như đổi tên. */
+  async setModel(id: string, modelOverride: SessionModel | null): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.turn.status === "running") throw new ConflictError();
+      const next = this.patch(s, { modelOverride });
       await this.save(next);
       return next;
     } finally {
@@ -806,7 +826,7 @@ export class Orchestrator {
         roadmap: roleName === "planner" ? await this.context.roadmapFor(s, all) : undefined,
         sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.context.sourcesFor(s) : undefined,
       };
-      const ref = settings.roles[roleName];
+      const ref = effectiveRef(settings.roles[roleName], roleName, s, this.models);
       const engine = this.d.engineFor(ref);
       draft = DRAFT_ROLES.has(roleName) ? draftSink((d) => this.d.hub.publishDraft(id, d), s.turn.startedAt) : null;
       const res = await runStructured(engine, {
@@ -916,7 +936,7 @@ export class Orchestrator {
     return {
       id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
-      completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
+      completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], modelOverride: null, ...over,
     };
   }
 }

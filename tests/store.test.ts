@@ -6,15 +6,42 @@ import { z } from "zod";
 import { dataDir, readJson, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
 import { loadMaterialTexts, saveMaterialText } from "../server/store/materials";
 import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
-import { SessionStore } from "../server/store/sessions";
+import { SessionStore, summarize } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../server/store/settings";
 import type { LearnerProfile, MaterialMeta, Session } from "../shared/schemas";
-import { makeSession } from "./helpers";
+import { choiceQ, makeSession } from "./helpers";
 
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "lh-store-"));
   process.env.LH_DATA_DIR = dir;
+});
+
+test("summarize computes running, error, waiting and idle with turn status taking priority", () => {
+  const pending = { role: "probe" as const, nodeId: null, questions: [choiceQ()] };
+  const plan = { message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: [] };
+  const base = makeSession();
+  const cases: [Partial<Session>, string][] = [
+    [{ pending, turn: { ...base.turn, status: "running" } }, "running"],
+    [{ pending, turn: { ...base.turn, status: "error", error: "Lỗi" } }, "error"],
+    [{ pending }, "waiting"],
+    [{ phase: "plan", plan }, "waiting"],
+    [{ phase: "report" }, "waiting"],
+    [{ kind: "practice", phase: "practice" }, "waiting"],
+    [{ phase: "plan", plan, planAccepted: true }, "idle"],
+    [{ phase: "plan" }, "idle"],
+    [{ kind: "practice", phase: "done" }, "idle"],
+    [{}, "idle"],
+  ];
+  for (const [overrides, status] of cases) expect(summarize(makeSession(overrides)).status).toBe(status);
+});
+
+test("SessionStore.load defaults modelOverride to null for an old session file", async () => {
+  const old: Record<string, unknown> = { ...makeSession() };
+  delete old.modelOverride;
+  await mkdir(join(dir, "sessions"));
+  await writeFile(join(dir, "sessions", "s1.json"), JSON.stringify(old));
+  expect((await new SessionStore(dir).load("s1"))?.modelOverride).toBeNull();
 });
 
 test("writeJsonAtomic + readJson round-trip and leave no temp files in the directory", async () => {

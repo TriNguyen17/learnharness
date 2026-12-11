@@ -8,7 +8,7 @@ import { computeCalibration } from "../shared/grading";
 import { premisesOf } from "../shared/graph";
 import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, savePrompt } from "./prompt-files";
 import { reviewSchedule } from "../shared/review";
-import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, Settings, Trait, type Session } from "../shared/schemas";
+import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, SessionModel, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, detectFormat } from "./materials";
 import type { MediaJobs } from "./media/jobs";
@@ -21,10 +21,10 @@ import type { Status } from "./status";
 import { loadProfile, updateProfile } from "./store/profile";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
-import { piModels } from "./engines/pi";
+import { engineModels } from "./engines/models";
+import { checkSessionModel } from "./session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
-const CLAUDE_MODELS = ["opus", "sonnet", "haiku", "fable"];
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
@@ -73,6 +73,7 @@ const NewSession = z.strictObject({
   goal: z.string().trim().min(1, "Hãy nhập điều bạn muốn học.").max(2000, "Mục tiêu tối đa 2000 ký tự."),
   context: z.string().max(4000, "Bối cảnh tối đa 4000 ký tự.").default(""),
   goalType: GoalType,
+  model: SessionModel.nullable().default(null),
   subjectId: z.string().min(1).nullable().default(null),
   /** Bản chép lời âm thanh/video đã xong (id job ở /api/media), thêm làm tài liệu của buổi. */
   mediaJobs: z.array(z.string().min(1)).max(MAX_MATERIALS_PER_SESSION).default([]),
@@ -176,7 +177,7 @@ export function createApp(d: AppDeps): Hono {
   app.put("/api/settings", async (c) => {
     const s = await body(c, Settings);
     // Model phải thuộc engine đã chọn; vai tìm nguồn trên web cần công cụ WebSearch của Claude.
-    const models = { claude: CLAUDE_MODELS, gemini: piModels("gemini") };
+    const models = engineModels();
     for (const [role, ref] of Object.entries(s.roles)) {
       if (role === "researcher" && ref.engine !== "claude") throw new InputError("Vai tìm nguồn trên web chỉ chạy được với Claude.");
       if (ref.model !== null && !models[ref.engine].includes(ref.model)) throw new InputError(`Model "${ref.model}" không thuộc engine ${ref.engine} (vai ${role}).`);
@@ -186,7 +187,7 @@ export function createApp(d: AppDeps): Hono {
   });
 
   // Model chọn được cho từng engine; key chỉ trả "đã có hay chưa" và 4 ký tự cuối.
-  app.get("/api/models", (c) => c.json({ claude: CLAUDE_MODELS, gemini: piModels("gemini") }));
+  app.get("/api/models", (c) => c.json(engineModels()));
   app.get("/api/keys", async (c) => c.json(await keys.summary()));
   app.put("/api/keys", async (c) => {
     const i = await body(c, z.strictObject({ engine: KeyProvider, key: z.string().max(500).nullable() }));
@@ -258,6 +259,15 @@ export function createApp(d: AppDeps): Hono {
   const mediaResults = (ids: string[]) => ids.map((id) => media().result(id));
   const forgetMedia = (ids: string[]) => ids.forEach((id) => d.media?.forget(id));
   const asList = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string" && !!x);
+  const validateModel = async (model: SessionModel | null, kind: Session["kind"]) => {
+    if (model === null) return;
+    if (kind === "profile") throw new InputError("Chỉ đổi model riêng trong buổi học hoặc buổi luyện.");
+    const settings = await loadSettings(d.dir);
+    // Buổi học chọn theo teacher dù lượt đầu là prober; mỗi vai tự bỏ qua model không hợp engine.
+    const engine = settings.roles[kind === "learn" ? "teacher" : "coach"].engine;
+    const error = checkSessionModel(model, engine, engineModels());
+    if (error) throw new InputError(error);
+  };
   const createIn = async ({ mediaJobs: _, ...info }: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
     return d.orch.createLearnSession({ ...info, materials });
   };
@@ -266,7 +276,17 @@ export function createApp(d: AppDeps): Hono {
     const type = c.req.header("content-type") ?? "";
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
-      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null, mediaJobs: asList(form.mediaJobs) });
+      let model: unknown = null;
+      if (form.model !== undefined) {
+        try {
+          if (typeof form.model !== "string") throw new Error();
+          model = JSON.parse(form.model);
+        } catch {
+          throw new InputError("Model không hợp lệ.");
+        }
+      }
+      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null, mediaJobs: asList(form.mediaJobs), model });
+      await validateModel(info.model, "learn");
       const files = asFiles(form.files);
       if (files.length + info.mediaJobs.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
       const transcripts = mediaResults(info.mediaJobs);
@@ -276,6 +296,7 @@ export function createApp(d: AppDeps): Hono {
       return c.json(s, 201);
     }
     const info = await body(c, NewSession);
+    await validateModel(info.model, "learn");
     const s = await createIn(info, info.mediaJobs.length ? mediaResults(info.mediaJobs) : undefined);
     forgetMedia(info.mediaJobs);
     return c.json(s, 201);
@@ -283,6 +304,13 @@ export function createApp(d: AppDeps): Hono {
   app.put("/api/sessions/:id/title", async (c) => {
     const { title } = await body(c, z.strictObject({ title: z.string().max(1000) }));
     return c.json(await d.orch.rename(c.req.param("id"), title));
+  });
+  app.put("/api/sessions/:id/model", async (c) => {
+    const { model } = await body(c, z.strictObject({ model: SessionModel.nullable() }));
+    const s = await store.load(c.req.param("id"));
+    if (!s) throw new NotFoundError();
+    await validateModel(model, s.kind);
+    return c.json(await d.orch.setModel(s.id, model));
   });
   app.put("/api/sessions/:id/subject", async (c) => {
     const { subjectId } = await body(c, SubjectAssign);
@@ -294,7 +322,9 @@ export function createApp(d: AppDeps): Hono {
     const i = await body(c, z.strictObject({
       claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional(),
       focus: z.string().max(MAX_PRACTICE_FOCUS).optional(), ownProblem: z.string().max(MAX_OWN_PROBLEM).optional(),
+      model: SessionModel.nullable().default(null),
     }));
+    await validateModel(i.model, "practice");
     return c.json(await d.orch.createPracticeSession(i), 201);
   });
   /** Chép chữ từ một file (ảnh bài làm viết tay…) mà không lưu lại; dùng để điền vào ô suy nghĩ. */

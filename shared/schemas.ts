@@ -7,6 +7,8 @@ export const EngineId = z.enum(["claude", "gemini"]);
 export type EngineId = z.infer<typeof EngineId>;
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
+export const SessionModel = z.strictObject({ model: z.string().min(1).nullable(), effort: Effort });
+export type SessionModel = z.infer<typeof SessionModel>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
 export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum", "illustrator", "adapter"]);
@@ -344,6 +346,8 @@ export const Session = z.strictObject({
   goal: z.string(),
   context: z.string(),
   goalType: GoalType,
+  /** Model và mức suy nghĩ riêng của buổi; file cũ dùng Cài đặt. */
+  modelOverride: SessionModel.nullable().default(null),
   /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
   reviewOf: z.string().nullable().default(null),
   /** Lúc buổi chuyển sang "xong", ghi một lần. Lịch ôn tính từ đây, không trôi theo các thao tác sau đó (ghi đồ thị, minh họa…). */
