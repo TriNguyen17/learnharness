@@ -39,6 +39,9 @@ async function doc(name: string): Promise<string> {
   return text;
 }
 
+/** Lời dặn riêng cho việc đọc chữ trên khung hình video (vẫn chạy bằng model của vai "reader"). */
+export const framesPrompt = () => doc("frames");
+
 /** shared.md + <role>.md + các thẻ phương pháp đang bật có phase khớp vai trò. */
 export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Promise<string> {
   const phases = ROLE_PHASES[role];

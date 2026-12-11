@@ -10,7 +10,9 @@ import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, 
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
-import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError } from "./materials";
+import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, detectFormat } from "./materials";
+import type { MediaJobs } from "./media/jobs";
+import { MAX_MEDIA_MB } from "../shared/filetypes";
 import { METHODS } from "./methods/catalog";
 import { StructuredOutputError } from "./engines/structured";
 import { EngineError } from "./engines/types";
@@ -46,6 +48,8 @@ export type AppDeps = {
   devOrigins?: boolean;
   /** API key của engine qua pi-ai; thiếu thì dùng kho trong dir. */
   keys?: KeyStore;
+  /** Chép lời âm thanh/video (job chạy nền); thiếu thì các route âm thanh/video báo chưa bật. */
+  media?: MediaJobs | null;
 };
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -70,7 +74,21 @@ const NewSession = z.strictObject({
   context: z.string().max(4000, "Bối cảnh tối đa 4000 ký tự.").default(""),
   goalType: GoalType,
   subjectId: z.string().min(1).nullable().default(null),
+  /** Bản chép lời âm thanh/video đã xong (id job ở /api/media), thêm làm tài liệu của buổi. */
+  mediaJobs: z.array(z.string().min(1)).max(MAX_MATERIALS_PER_SESSION).default([]),
 });
+/** Thêm tài liệu từ một job chép lời đã xong, thay cho gửi file. */
+const MediaRef = z.strictObject({ mediaJob: z.string().min(1) });
+/** Tên file gửi trong header (đã encodeURIComponent), bỏ phần thư mục. */
+const fileNameOf = (h: string | undefined) => {
+  let n = h ?? "";
+  try {
+    n = decodeURIComponent(n);
+  } catch {
+    // giữ nguyên
+  }
+  return n.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "video";
+};
 const SubjectAssign = z.strictObject({ subjectId: z.string().min(1).nullable() });
 const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
 
@@ -124,6 +142,7 @@ export function createApp(d: AppDeps): Hono {
   });
 
   const body = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json());
+  const isJson = (c: Context) => (c.req.header("content-type") ?? "").startsWith("application/json");
   const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
 
   app.get("/api/health", (c) => c.json({ ok: true }));
@@ -216,16 +235,30 @@ export function createApp(d: AppDeps): Hono {
   });
   /** Tạo buổi trong môn đã chọn (orchestrator gán môn trước lượt AI đầu tiên). */
   /** Đọc lần lượt các file; ảnh/PDF scan gọi Claude nên làm tuần tự để không dồn hạn mức. */
+  const media = () => {
+    if (!d.media) throw new InputError("App chưa bật chép lời âm thanh/video.");
+    return d.media;
+  };
   const readFiles = async (files: File[], signal?: AbortSignal): Promise<MaterialInput[]> => {
     if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const out: MaterialInput[] = [];
     for (const f of files) {
       if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
-      out.push(await d.orch.readMaterial(f.name, new Uint8Array(await f.arrayBuffer()), signal));
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      // Âm thanh/video nhỏ đi đường tải thường (ví dụ nằm trong thư mục thả vào): chép lời luôn trong request này.
+      if ((await detectFormat(f.name, bytes).catch(() => null))?.format === "media") {
+        const m = media();
+        const job = m.create(f.name, await m.store(bytes));
+        out.push(await m.wait(job.id, signal));
+      } else out.push(await d.orch.readMaterial(f.name, bytes, signal));
     }
     return out;
   };
-  const createIn = async (info: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
+  /** Bản chép lời của các job đã xong, theo thứ tự id. */
+  const mediaResults = (ids: string[]) => ids.map((id) => media().result(id));
+  const forgetMedia = (ids: string[]) => ids.forEach((id) => d.media?.forget(id));
+  const asList = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string" && !!x);
+  const createIn = async ({ mediaJobs: _, ...info }: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
     return d.orch.createLearnSession({ ...info, materials });
   };
   app.post("/api/sessions", async (c) => {
@@ -233,11 +266,19 @@ export function createApp(d: AppDeps): Hono {
     const type = c.req.header("content-type") ?? "";
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
-      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null });
-      const materials = await readFiles(asFiles(form.files), c.req.raw.signal);
-      return c.json(await createIn(info, materials), 201);
+      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null, mediaJobs: asList(form.mediaJobs) });
+      const files = asFiles(form.files);
+      if (files.length + info.mediaJobs.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+      const transcripts = mediaResults(info.mediaJobs);
+      const materials = [...(await readFiles(files, c.req.raw.signal)), ...transcripts];
+      const s = await createIn(info, materials);
+      forgetMedia(info.mediaJobs);
+      return c.json(s, 201);
     }
-    return c.json(await createIn(await body(c, NewSession)), 201);
+    const info = await body(c, NewSession);
+    const s = await createIn(info, info.mediaJobs.length ? mediaResults(info.mediaJobs) : undefined);
+    forgetMedia(info.mediaJobs);
+    return c.json(s, 201);
   });
   app.put("/api/sessions/:id/title", async (c) => {
     const { title } = await body(c, z.strictObject({ title: z.string().max(1000) }));
@@ -367,6 +408,12 @@ export function createApp(d: AppDeps): Hono {
     const id = c.req.param("id");
     // Như tài liệu của buổi học: môn còn và kho còn chỗ thì mới đọc file (ảnh, PDF scan tốn một lượt AI chép chữ).
     await subjects.assertCanAddMaterial(id);
+    if (isJson(c)) {
+      const { mediaJob } = await body(c, MediaRef);
+      const out = await subjects.addMaterial(id, media().result(mediaJob));
+      media().forget(mediaJob);
+      return c.json(out, 201);
+    }
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files, c.req.raw.signal);
@@ -387,8 +434,34 @@ export function createApp(d: AppDeps): Hono {
     if (!s) throw new NotFoundError();
     return c.json(s);
   });
+  // Âm thanh/video: tải lên dạng luồng (tới 2 GB, không giữ trong RAM), chép lời chạy nền, giao diện hỏi tiến độ.
+  app.post("/api/media", async (c) => {
+    const max = MAX_MEDIA_MB * 1024 * 1024;
+    if (tooBig(c, max)) throw new TooLarge(`File lớn hơn ${MAX_MEDIA_MB / 1024} GB.`);
+    const raw = c.req.raw.body;
+    if (!raw) throw new InputError("Thiếu nội dung file.");
+    const m = media();
+    const path = await m.receive(raw, max, c.req.raw.signal);
+    return c.json(m.create(fileNameOf(c.req.header("x-file-name")), path), 202);
+  });
+  app.get("/api/media/:id", (c) => {
+    const st = media().status(c.req.param("id"));
+    if (!st) throw new NotFoundError("Không tìm thấy việc chép lời này (có thể đã quá một giờ).");
+    return c.json(st);
+  });
+  app.delete("/api/media/:id", (c) => {
+    media().cancel(c.req.param("id"));
+    return c.json({ ok: true });
+  });
   app.post("/api/sessions/:id/materials", async (c) => {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
+    if (isJson(c)) {
+      const { mediaJob } = await body(c, MediaRef);
+      await d.orch.assertCanAddMaterial(c.req.param("id"));
+      const out = await d.orch.addMaterial(c.req.param("id"), media().result(mediaJob));
+      media().forget(mediaJob);
+      return c.json(out, 201);
+    }
     const form = await c.req.parseBody({ all: true });
     const files = asFiles(form.file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");

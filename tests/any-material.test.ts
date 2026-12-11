@@ -14,7 +14,7 @@ import { decodeBmp } from "../server/image";
 import { decodeText, detectFormat, extractText, MaterialError } from "../server/materials";
 import { readMaterial } from "../server/reader";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
-import { isAccepted, unsupportedReason } from "../shared/filetypes";
+import { isAccepted, isMediaFile, unsupportedReason } from "../shared/filetypes";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const fixture = (name: string) => new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", name)));
@@ -41,7 +41,10 @@ const kindOf = async (name: string, bytes: Uint8Array) => (await detectFormat(na
 test("isAccepted takes any file except programs and OS junk; known-unreadable types carry a reason", () => {
   for (const n of ["ghi-chu.xyz", "bai.doc", "Bang.XLS", "slide.key", "README", "anh.heic", "goi.rar"]) expect(isAccepted(n)).toBe(true);
   for (const n of ["setup.exe", "lib.dll", ".DS_Store", "Thumbs.db", "x.pyc"]) expect(isAccepted(n)).toBe(false);
-  expect(unsupportedReason("bai-giang.mp4")).toMatch(/chép lời|phụ đề/);
+  expect(unsupportedReason("bai-giang.mp4")).toBeNull();
+  expect(isMediaFile("bai-giang.MP4")).toBe(true);
+  expect(isMediaFile("ghi-am", "audio/webm")).toBe(true);
+  expect(isMediaFile("bai.pdf")).toBe(false);
   expect(unsupportedReason("sach.mobi")).toMatch(/EPUB/);
   expect(unsupportedReason("anh.psd")).toMatch(/PNG/);
   expect(unsupportedReason("goi.rar")).toBeNull();
@@ -57,7 +60,9 @@ test("detectFormat trusts the content, not the extension, for binary formats", a
   const ftyp = (brand: string, compat = "") => enc(`\0\0\0\x18ftyp${brand}\0\0\0\0${compat || brand}`);
   expect(await kindOf("IMG_0001.JPG", ftyp("heic", "mif1"))).toBe("heic");
   expect(await kindOf("anh", ftyp("mif1", "avif"))).toBe("avif");
-  await expect(detectFormat("bai-giang.dat", ftyp("isom"))).rejects.toThrow(/âm thanh hoặc video/);
+  expect(await kindOf("bai-giang.dat", ftyp("isom"))).toBe("media");
+  expect(await kindOf("ghi-am", new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0x21]))).toBe("media");
+  expect(await kindOf("cuoc-goi.amr", enc("#!AMR\n\x00\x01"))).toBe("media");
   // "BM" chỉ là ảnh BMP khi phần đầu hợp lệ; câu bắt đầu bằng "BM" vẫn là chữ.
   expect(await kindOf("xe.txt", enc("BMW là hãng xe Đức"))).toBe("text");
   expect(await kindOf("goi", enc("Rar!\x1a\x07\x00 rest"))).toBe("archive");

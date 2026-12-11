@@ -82,6 +82,10 @@ export function demoResponder(req: EngineRequest): unknown {
         ],
       };
     case "reader":
+      // Đọc khung hình video (server/media/frames.ts): một mục cho mỗi ảnh gửi kèm.
+      if ("frames" in ((req.schema as { properties?: object }).properties ?? {})) {
+        return { frames: (req.attachments ?? []).map((_, i) => ({ index: i + 1, text: `(Demo) Chữ trên slide ${i + 1}: đạo hàm của $x^2$ là $2x$.` })) };
+      }
       return { text: "(Demo) Nội dung chép từ ảnh: đạo hàm của $x^2$ là $2x$.\n\n[Hình: đồ thị parabol và tiếp tuyến tại x = 1]" };
     case "profiler": {
       const i = req.expect === "done" ? PROFILE_DIMENSIONS.length : tick(`${sessionId}:profiler`);

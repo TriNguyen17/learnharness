@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_MATERIALS_PER_SESSION, fileKind, isAccepted } from "../../shared/filetypes";
+import { MAX_MATERIALS_PER_SESSION, fileKind, isAccepted, isMediaFile } from "../../shared/filetypes";
 
 /**
  * Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định
@@ -95,40 +95,61 @@ export async function collectFiles(dt: DataTransfer, limit = MAX_MATERIALS_PER_S
   return { files: w.files, skipped: w.skipped };
 }
 
-export type UploadItem = { key: string; name: string; image: boolean; status: "waiting" | "uploading" | "done" | "error"; error?: string };
+export type UploadItem = {
+  key: string; name: string; image: boolean; status: "waiting" | "uploading" | "done" | "error"; error?: string;
+  /** Âm thanh/video: chép lời mất vài phút, có nhãn tiến độ và hủy được. */
+  media: boolean; label?: string;
+};
+/** Hàm tải một file: `report` đổi nhãn tiến độ, `signal` báo người học bấm hủy. */
+export type Upload = (f: File, report: (label: string) => void, signal: AbortSignal) => Promise<unknown>;
 
-/** Hàng đợi tải lần lượt từng file, giữ trạng thái từng file để hiện tiến độ và lỗi. */
-export function useUploader(upload: (f: File) => Promise<unknown>) {
+/**
+ * Hàng đợi tải lần lượt từng file, giữ trạng thái từng file để hiện tiến độ và lỗi. File âm thanh/video chạy riêng, song
+ * song với hàng đợi (máy chủ vẫn chép lời từng file một), để tài liệu khác không phải chờ chúng.
+ */
+export function useUploader(upload: Upload) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const queue = useRef<{ key: string; file: File }[]>([]);
   const running = useRef(false);
+  const controllers = useRef(new Map<string, AbortController>());
   const fn = useRef(upload);
   fn.current = upload;
   const set = (key: string, patch: Partial<UploadItem>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+  const tidy = () => setTimeout(() => setItems((xs) => xs.filter((x) => x.status !== "done")), 2500);
+
+  const runOne = async (key: string, file: File) => {
+    const ac = new AbortController();
+    controllers.current.set(key, ac);
+    set(key, { status: "uploading" });
+    try {
+      await fn.current(file, (label) => set(key, { label }), ac.signal);
+      set(key, { status: "done", label: undefined });
+    } catch (e) {
+      set(key, { status: "error", error: ac.signal.aborted ? "Đã hủy." : (e as Error).message });
+    } finally {
+      controllers.current.delete(key);
+    }
+  };
 
   const pump = async () => {
     if (running.current) return;
     running.current = true;
     while (queue.current.length) {
       const { key, file } = queue.current.shift()!;
-      set(key, { status: "uploading" });
-      try {
-        await fn.current(file);
-        set(key, { status: "done" });
-      } catch (e) {
-        set(key, { status: "error", error: (e as Error).message });
-      }
+      await runOne(key, file);
     }
     running.current = false;
-    setTimeout(() => setItems((xs) => xs.filter((x) => x.status === "error" || x.status === "uploading" || x.status === "waiting")), 2500);
+    tidy();
   };
 
   const add = (files: File[]) => {
-    const fresh = files.map((file, i) => ({ key: `${Date.now()}-${i}-${file.name}`, file }));
-    queue.current.push(...fresh);
-    setItems((xs) => [...xs, ...fresh.map(({ key, file }) => ({ key, name: file.name, image: fileKind(file.name) === "image", status: "waiting" as const }))]);
+    const fresh = files.map((file, i) => ({ key: `${Date.now()}-${i}-${file.name}`, file, media: isMediaFile(file.name, file.type) }));
+    setItems((xs) => [...xs, ...fresh.map(({ key, file, media }) => ({ key, name: file.name, image: fileKind(file.name) === "image", media, status: "waiting" as const }))]);
+    for (const f of fresh) if (f.media) void runOne(f.key, f.file).then(tidy);
+    queue.current.push(...fresh.filter((f) => !f.media));
     void pump();
   };
+  const cancel = (key: string) => controllers.current.get(key)?.abort();
   const dismiss = (key: string) => setItems((xs) => xs.filter((x) => x.key !== key));
-  return { items, add, dismiss, busy: items.some((x) => x.status === "uploading" || x.status === "waiting") };
+  return { items, add, dismiss, cancel, busy: items.some((x) => x.status === "uploading" || x.status === "waiting") };
 }

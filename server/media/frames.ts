@@ -1,0 +1,116 @@
+// Chọn những khung hình đáng đọc trong video (lúc slide hay bảng đổi), rồi nhờ vai "Đọc ảnh" chép chữ trên đó theo lô.
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import sharp from "sharp";
+import { z } from "zod";
+import type { UsageEntry } from "../../shared/schemas";
+import { framesPrompt } from "../agents/prompts";
+import { runStructured } from "../engines/structured";
+import { readJson, writeJsonAtomic } from "../store/files";
+import type { ReaderDeps } from "../reader";
+import { hms } from "./transcript";
+
+/** Số khung hình tối đa đọc trong một video, và số khung mỗi lần gọi AI. */
+export const MAX_FRAMES = 30;
+export const FRAMES_PER_CALL = 6;
+/** Hai khung được giữ cách nhau ít nhất chừng này. */
+export const MIN_GAP_MS = 5000;
+/** Một điểm ảnh "đổi rõ" khi lệch quá mức này (thang 0–255)… */
+const PIXEL_DIFF = 40;
+/** …và khung là cảnh mới khi tỉ lệ điểm đổi rõ so với khung giữ trước đó đạt mức này (đổi vài chữ trên slide là đủ). */
+export const CHANGE_RATIO = 0.0003;
+
+export type Sample = { tMs: number; pixels: Uint8Array };
+
+/**
+ * Mốc thời gian đáng đọc: khung đầu, rồi mỗi lần hình đổi rõ so với khung giữ gần nhất (cách ít nhất MIN_GAP_MS). Quá
+ * `max` khung (video quay người nói, hình đổi liên tục) thì lấy rải đều theo thời gian.
+ */
+export function pickFrames(samples: Sample[], max = MAX_FRAMES): number[] {
+  const kept: number[] = [];
+  let last: Uint8Array | null = null;
+  let lastT = -Infinity;
+  for (const s of samples) {
+    if (last && s.tMs - lastT < MIN_GAP_MS) continue;
+    if (last) {
+      const n = Math.min(s.pixels.length, last.length);
+      let changed = 0;
+      for (let i = 0; i < n; i++) if (Math.abs(s.pixels[i] - last[i]) > PIXEL_DIFF) changed++;
+      if (!n || changed / n < CHANGE_RATIO) continue;
+    }
+    kept.push(s.tMs);
+    last = s.pixels;
+    lastT = s.tMs;
+  }
+  if (kept.length <= max) return kept;
+  return Array.from({ length: max }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (max - 1))]);
+}
+
+/** Đọc các khung mẫu nhỏ (file JPEG xám) thành điểm ảnh để so. */
+export async function loadSamples(frames: { tMs: number; path: string }[]): Promise<Sample[]> {
+  const out: Sample[] = [];
+  for (const f of frames) {
+    const pixels = await sharp(f.path).greyscale().raw().toBuffer().catch(() => null);
+    if (pixels) out.push({ tMs: f.tMs, pixels: new Uint8Array(pixels) });
+  }
+  return out;
+}
+
+const FrameTexts = z.strictObject({ frames: z.array(z.strictObject({ index: z.number().int(), text: z.string() })) });
+export type FrameText = { tMs: number; text: string };
+
+/** Cộng dồn lượt dùng của nhiều lần gọi thành một mục. */
+function addUsage(a: UsageEntry | null, b: UsageEntry): UsageEntry {
+  if (!a) return b;
+  return { ...a, input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, durationMs: a.durationMs + b.durationMs };
+}
+
+/**
+ * Chép chữ trên các khung hình (JPEG đầy đủ), mỗi lần gọi FRAMES_PER_CALL ảnh. Dùng engine/model của vai "reader". Lô đã
+ * đọc (cùng ảnh, cùng lời dặn) lấy lại từ bộ nhớ đệm, không tốn token lần nữa.
+ */
+export async function readFrames(
+  name: string,
+  frames: { tMs: number; path: string }[],
+  d: ReaderDeps & { onProgress?: (done: number, total: number) => void },
+): Promise<{ texts: FrameText[]; usage: UsageEntry | null }> {
+  const settings = await d.loadSettings();
+  const ref = settings.roles.reader;
+  const system = await framesPrompt();
+  const texts: FrameText[] = [];
+  let usage: UsageEntry | null = null;
+  for (let start = 0; start < frames.length; start += FRAMES_PER_CALL) {
+    d.signal?.throwIfAborted();
+    d.onProgress?.(start, frames.length);
+    const batch = frames.slice(start, start + FRAMES_PER_CALL);
+    const images = await Promise.all(batch.map((f) => readFile(f.path)));
+    const key = createHash("sha1").update(system);
+    for (const img of images) key.update(img);
+    const cachePath = d.cacheDir ? join(d.cacheDir, `khung-${key.digest("hex")}.json`) : null;
+    let out = cachePath ? await readJson(cachePath, FrameTexts).catch(() => null) : null;
+    if (!out) {
+      const engine = d.engineFor(ref);
+      const where = batch.map((f, i) => `ảnh ${i + 1} lúc ${hms(f.tMs)}`).join(", ");
+      const res = await runStructured(engine, {
+        role: "reader", expect: "read", system,
+        prompt: `Đây là ${batch.length} khung hình trong video "${name}", theo thứ tự: ${where}. Chép chữ trên từng khung.`,
+        attachments: images.map((img) => ({ mediaType: "image/jpeg", data: img.toString("base64") })),
+        model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
+        meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
+      }, FrameTexts, (o) => {
+        const bad = o.frames.filter((f) => f.index < 1 || f.index > batch.length).map((f) => `index ${f.index} nằm ngoài 1–${batch.length}.`);
+        return bad.length ? bad : o.frames.length ? [] : ["`frames` đang trống: cần một mục cho mỗi ảnh."];
+      });
+      out = res.output;
+      usage = addUsage(usage, { at: new Date().toISOString(), role: "reader", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage });
+      if (cachePath) await writeJsonAtomic(cachePath, out).catch(() => {});
+    }
+    for (const f of out.frames) {
+      const text = f.text.trim();
+      if (text) texts.push({ tMs: batch[f.index - 1].tMs, text });
+    }
+  }
+  d.onProgress?.(frames.length, frames.length);
+  return { texts: texts.sort((a, b) => a.tMs - b.tMs), usage };
+}

@@ -1,12 +1,13 @@
-import { Activity as ActivityIcon, BookOpen, CalendarClock, FlaskConical, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
+import { Activity as ActivityIcon, AlertCircle, BookOpen, CalendarClock, Check, Film, FlaskConical, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ReviewItem } from "../../../shared/review";
 import type { GoalType } from "../../../shared/schemas";
 import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
 import { suggestSubject } from "../../../shared/subjects";
-import { MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";
+import { MAX_FILE_MB, MAX_MATERIALS_PER_SESSION, isMediaFile } from "../../../shared/filetypes";
 import { useDropTarget, usePending } from "../drop";
+import { transcribeMedia } from "../media";
 import { SessionTable } from "../components/SessionTable";
 import { SubjectPicker } from "../components/SubjectPicker";
 import { libraryChanged, useLibrary } from "../library";
@@ -53,6 +54,9 @@ function ProfileBanner({ onSkip }: { onSkip: () => void }) {
   );
 }
 
+/** Một file âm thanh/video trong form buổi học mới: đang chép lời, đã xong (có id job) hoặc lỗi. */
+type MediaEntry = { key: string; file: File; label: string; jobId: string | null; error: string | null; ac: AbortController };
+
 function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }: {
   subjects: Subject[];
   sessions: SessionSummary[];
@@ -65,31 +69,59 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
   const [context, setContext] = useState("");
   const [goalType, setGoalType] = useState<GoalType>("deep");
   const [files, setFiles] = useState<File[]>([]);
+  // Âm thanh/video: chép lời ngay khi được thêm (vài phút), buổi học chỉ tạo được khi đã xong.
+  const [media, setMedia] = useState<MediaEntry[]>([]);
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
+  // Rời trang khi còn đang chép lời thì hủy, cho máy rảnh.
+  useEffect(() => () => mediaRef.current.forEach((m) => m.ac.abort()), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const suggestion = useMemo(() => (goal.trim().length > 3 ? suggestSubject(goal, subjects, sessions) : null), [goal, subjects, sessions]);
 
+  const patchMedia = (key: string, patch: Partial<MediaEntry>) => setMedia((xs) => xs.map((m) => (m.key === key ? { ...m, ...patch } : m)));
+  const startMedia = (file: File) => {
+    const entry: MediaEntry = { key: `${Date.now()}-${Math.random()}`, file, label: "Đang gửi file…", jobId: null, error: null, ac: new AbortController() };
+    transcribeMedia(file, (label) => patchMedia(entry.key, { label }), entry.ac.signal).then(
+      (jobId) => patchMedia(entry.key, { jobId, label: "Đã chép lời xong" }),
+      (e: Error) => { if (!entry.ac.signal.aborted) patchMedia(entry.key, { error: e.message }); },
+    );
+    return entry;
+  };
   const addFiles = (list: FileList | File[] | null) => {
     if (!list) return;
     const picked = [...list];
-    const big = picked.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
+    const big = picked.find((f) => !isMediaFile(f.name, f.type) && f.size > MAX_FILE_MB * 1024 * 1024);
     if (big) return setError(`File ${big.name} lớn hơn ${MAX_FILE_MB} MB.`);
     // Hàm cập nhật của setFiles phải thuần (React có thể gọi nó lúc render, hai lần trong StrictMode), nên thông báo
-    // tính từ danh sách đang có, bên ngoài hàm đó.
-    setError(files.length + picked.length > MAX_MATERIALS_PER_SESSION ? `Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.` : null);
-    setFiles((old) => [...old, ...picked].slice(0, MAX_MATERIALS_PER_SESSION));
+    // và việc bắt đầu chép lời tính từ danh sách đang có, bên ngoài hàm đó.
+    const room = Math.max(0, MAX_MATERIALS_PER_SESSION - files.length - media.length);
+    setError(picked.length > room ? `Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.` : null);
+    const taken = picked.slice(0, room);
+    const docs = taken.filter((f) => !isMediaFile(f.name, f.type));
+    const fresh = taken.filter((f) => isMediaFile(f.name, f.type)).map(startMedia);
+    if (docs.length) setFiles((old) => [...old, ...docs]);
+    if (fresh.length) setMedia((old) => [...old, ...fresh]);
   };
-  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles, limit: Math.max(0, MAX_MATERIALS_PER_SESSION - files.length) });
+  const removeMedia = (key: string) => {
+    media.find((m) => m.key === key)?.ac.abort();
+    setMedia(media.filter((m) => m.key !== key));
+  };
+  const mediaPending = media.some((m) => !m.jobId && !m.error);
+  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles, limit: Math.max(0, MAX_MATERIALS_PER_SESSION - files.length - media.length) });
   usePending(addFiles);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!goal.trim()) return setError("Hãy nhập điều bạn muốn học.");
+    if (mediaPending) return setError("Đang chép lời âm thanh/video, chờ xong rồi bấm lại.");
+    const failed = media.find((m) => m.error);
+    if (failed) return setError(`Chưa chép lời được ${failed.file.name}. Bỏ file đó rồi thử lại.`);
     setBusy(true);
     setError(null);
     try {
-      go(`/s/${(await api.createSession({ goal, context, goalType, files, subjectId })).id}`);
+      go(`/s/${(await api.createSession({ goal, context, goalType, files, subjectId, mediaJobs: media.map((m) => m.jobId!) })).id}`);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -147,6 +179,21 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
       {goalType === "check" && files.length === 0 && (
         <p className="-mt-2 text-sm text-muted">Tải tài liệu bạn đang học dở lên, app sẽ hỏi để biết bạn đang ở đâu.</p>
       )}
+      {media.length > 0 && (
+        <ul className="-mt-1 flex flex-col gap-1.5" aria-live="polite">
+          {media.map((m) => (
+            <li key={m.key} className={cn("flex items-center gap-2 rounded-md border bg-raised py-1 pr-1.5 pl-2.5 text-[13px]", m.error ? "border-bad/40" : "border-line-strong")}>
+              {m.error ? <AlertCircle className="size-3.5 shrink-0 text-bad" /> : m.jobId ? <Check className="size-3.5 shrink-0 text-good" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-star" />}
+              <Film className="size-3.5 shrink-0 text-muted" />
+              <span className="min-w-0 truncate">{m.file.name}</span>
+              <span className={cn("min-w-0 flex-1 truncate text-xs", m.error ? "text-bad" : "text-muted")}>{m.error ?? m.label}</span>
+              <button type="button" aria-label={`Bỏ ${m.file.name}`} onClick={() => removeMedia(m.key)} className="rounded-full p-0.5 text-muted hover:text-text cursor-pointer">
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {files.length > 0 && (
         <ul className="-mt-1 flex flex-wrap gap-2">
           {files.map((f, i) => (
@@ -162,9 +209,9 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
       )}
       <ErrorNote message={error} />
       <div className="flex items-center gap-4 border-t border-line pt-4">
-        <Button type="submit" variant="primary" size="lg" disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />}
-          {busy ? (files.length ? "Đang đọc tài liệu…" : "Đang tạo…") : "Bắt đầu học"}
+        <Button type="submit" variant="primary" size="lg" disabled={busy || mediaPending}>
+          {(busy || mediaPending) && <Loader2 className="animate-spin" />}
+          {mediaPending ? "Chờ chép lời xong…" : busy ? (files.length ? "Đang đọc tài liệu…" : "Đang tạo…") : "Bắt đầu học"}
         </Button>
         <span className="text-xs text-faint"><kbd className="tabular rounded border border-line-strong px-1.5 py-0.5 text-[11px] text-muted">Ctrl</kbd> + <kbd className="tabular rounded border border-line-strong px-1.5 py-0.5 text-[11px] text-muted">Enter</kbd></span>
       </div>

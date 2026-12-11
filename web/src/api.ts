@@ -25,17 +25,21 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method };
-  if (body instanceof FormData) init.body = body;
-  else if (body !== undefined) {
+async function call<T>(method: string, path: string, body?: unknown, extra: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<T> {
+  const init: RequestInit = { method, signal: extra.signal };
+  // File (Blob) gửi nguyên làm thân request: trình duyệt đọc dần từ đĩa, không nạp cả file vào bộ nhớ.
+  if (body instanceof FormData || body instanceof Blob) {
+    init.body = body;
+    init.headers = extra.headers;
+  } else if (body !== undefined) {
     init.body = JSON.stringify(body);
-    init.headers = { "content-type": "application/json" };
+    init.headers = { "content-type": "application/json", ...extra.headers };
   }
   let r: Response;
   try {
     r = await fetch(`/api${path}`, init);
-  } catch {
+  } catch (e) {
+    if (extra.signal?.aborted) throw new ApiError("Đã hủy.", 0);
     throw new ApiError("Không kết nối được máy chủ LearnHarness. Kiểm tra server còn chạy không.", 0);
   }
   if (r.status === 204) return undefined as T;
@@ -44,7 +48,12 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
-export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null };
+export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null; mediaJobs?: string[] };
+/** Trạng thái một việc chép lời âm thanh/video (server/media/jobs.ts). */
+export type MediaStatus = {
+  id: string; name: string; stage: "queued" | "model" | "audio" | "transcribing" | "frames" | "reading" | "done" | "error" | "canceled";
+  progress: number | null; label: string; error: string | null; kind: "audio" | "video" | null;
+};
 export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
@@ -61,15 +70,24 @@ export const api = {
   sessions: () => call<SessionSummary[]>("GET", "/sessions"),
   session: (id: string) => call<Session>("GET", `/sessions/${id}`),
   createSession: (i: NewSessionInput) => {
-    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId });
+    const mediaJobs = i.mediaJobs ?? [];
+    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId, mediaJobs });
     const f = new FormData();
     f.append("goal", i.goal);
     f.append("context", i.context);
     f.append("goalType", i.goalType);
     if (i.subjectId) f.append("subjectId", i.subjectId);
     for (const file of i.files) f.append("files", file);
+    for (const id of mediaJobs) f.append("mediaJobs", id);
     return call<Session>("POST", "/sessions", f);
   },
+  /** Gửi file âm thanh/video để chép lời (chạy nền); trả trạng thái job. */
+  uploadMedia: (file: File, signal?: AbortSignal) =>
+    call<MediaStatus>("POST", "/media", file, { signal, headers: { "x-file-name": encodeURIComponent(file.name), "content-type": file.type || "application/octet-stream" } }),
+  mediaStatus: (id: string) => call<MediaStatus>("GET", `/media/${id}`),
+  cancelMedia: (id: string) => call<{ ok: boolean }>("DELETE", `/media/${id}`),
+  addMaterialFromJob: (id: string, mediaJob: string) => call<Session>("POST", `/sessions/${id}/materials`, { mediaJob }),
+  addSubjectMaterialFromJob: (id: string, mediaJob: string) => call<Subject>("POST", `/subjects/${id}/materials`, { mediaJob }),
   addMaterial: (id: string, file: File) => {
     const f = new FormData();
     f.append("file", file);

@@ -1,9 +1,10 @@
 import { FileText, Library, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS } from "../../../shared/filetypes";
+import { KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS, isMediaFile } from "../../../shared/filetypes";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
 import { useDropTarget, useUploader } from "../drop";
+import { transcribeMedia } from "../media";
 import { libraryChanged } from "../library";
 import { relTime } from "../labels";
 import { UploadQueue } from "./UploadQueue";
@@ -14,9 +15,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 export function SubjectLibrary({ subject }: { subject: Subject }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const up = useUploader(async (f) => {
-    if (f.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`Lớn hơn ${MAX_FILE_MB} MB.`);
-    await api.addSubjectMaterial(subject.id, f);
+  const up = useUploader(async (f, report, signal) => {
+    // Âm thanh/video: chép lời trên máy (vài phút) rồi mới thêm bản chép lời vào kho.
+    if (isMediaFile(f.name, f.type)) await api.addSubjectMaterialFromJob(subject.id, await transcribeMedia(f, report, signal));
+    else {
+      if (f.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`Lớn hơn ${MAX_FILE_MB} MB.`);
+      await api.addSubjectMaterial(subject.id, f);
+    }
     libraryChanged();
   });
   const room = Math.max(0, MAX_SUBJECT_MATERIALS - subject.materials.length);
@@ -56,7 +61,7 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
             ))}
           </ul>
         )}
-        <UploadQueue items={up.items} onDismiss={up.dismiss} />
+        <UploadQueue items={up.items} onDismiss={up.dismiss} onCancel={up.cancel} />
         <button type="button" disabled={room === 0} onClick={() => input.current?.click()}
           className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-3 py-3 text-[13px] text-muted transition-colors hover:border-faint hover:text-text disabled:cursor-default disabled:opacity-40">
           {up.busy ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}

@@ -2,9 +2,10 @@ import { Check, FileText, Loader2, Network, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
-import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
+import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION, isMediaFile } from "../../../../shared/filetypes";
 import { api } from "../../api";
 import { useDropTarget, useUploader } from "../../drop";
+import { transcribeMedia } from "../../media";
 import { UploadQueue } from "../UploadQueue";
 import { SourceList } from "../Sources";
 import { cn } from "../../lib/cn";
@@ -99,8 +100,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function MaterialsPanel({ s }: { s: Session }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const up = useUploader((f) => {
-    if (f.size > MAX_FILE_MB * 1024 * 1024) return Promise.reject(new Error(`Lớn hơn ${MAX_FILE_MB} MB.`));
+  const up = useUploader(async (f, report, signal) => {
+    // Âm thanh/video: chép lời trên máy (vài phút) rồi mới thêm bản chép lời làm tài liệu.
+    if (isMediaFile(f.name, f.type)) return api.addMaterialFromJob(s.id, await transcribeMedia(f, report, signal));
+    if (f.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`Lớn hơn ${MAX_FILE_MB} MB.`);
     return api.addMaterial(s.id, f);
   });
   const closed = s.turn.status === "running" || s.phase === "done" || s.kind !== "learn";
@@ -133,7 +136,7 @@ function MaterialsPanel({ s }: { s: Session }) {
           ))}
         </ul>
       )}
-      <UploadQueue items={up.items} onDismiss={up.dismiss} className="mb-2" />
+      <UploadQueue items={up.items} onDismiss={up.dismiss} onCancel={up.cancel} className="mb-2" />
       <button type="button" disabled={closed || room <= 0} onClick={() => input.current?.click()} className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-muted hover:text-text disabled:cursor-default disabled:opacity-40">
         {up.busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
         Đính kèm hoặc thả file vào đây

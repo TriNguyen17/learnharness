@@ -1,6 +1,7 @@
 // Bảng đuôi file → loại tài liệu, dùng chung cho server (lấy chữ) và giao diện (lọc file khi thả).
 export type MaterialKind =
-  "text" | "pdf" | "docx" | "document" | "slides" | "sheet" | "ebook" | "web" | "code" | "notebook" | "image" | "scan" | "archive";
+  "text" | "pdf" | "docx" | "document" | "slides" | "sheet" | "ebook" | "web" | "code" | "notebook" | "image" | "scan" | "archive"
+  | "audio" | "video";
 
 const CODE_LANG: Record<string, string> = {
   ".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx", ".java": "java", ".c": "c", ".cpp": "cpp",
@@ -30,13 +31,16 @@ const KIND: Record<string, MaterialKind> = {
   ".bmp": "image", ".tif": "image", ".tiff": "image", ".heic": "image", ".heif": "image", ".avif": "image",
   ".zip": "archive", ".rar": "archive", ".7z": "archive", ".tar": "archive", ".gz": "archive", ".tgz": "archive", ".bz2": "archive",
   ".xz": "archive", ".cab": "archive",
+  // Âm thanh, video: chép lời ngay trên máy (Whisper), video thì đọc thêm chữ trên các khung hình chính.
+  ".mp3": "audio", ".wav": "audio", ".m4a": "audio", ".m4b": "audio", ".aac": "audio", ".flac": "audio", ".ogg": "audio", ".oga": "audio",
+  ".opus": "audio", ".wma": "audio", ".amr": "audio", ".aif": "audio", ".aiff": "audio", ".weba": "audio",
+  ".mp4": "video", ".mkv": "video", ".mov": "video", ".avi": "video", ".webm": "video", ".wmv": "video", ".flv": "video", ".m4v": "video",
+  ".3gp": "video", ".mpg": "video", ".mpeg": "video", ".m2ts": "video", ".ogv": "video",
   ...Object.fromEntries(Object.keys(CODE_LANG).map((e) => [e, "code" as const])),
 };
 
 /** Loại app không đọc được, theo đuôi: dùng khi nội dung file không nhận ra, để báo cách xử lý thay vì lỗi chung chung. */
 const UNSUPPORTED: Record<string, string> = Object.fromEntries([
-  ...[".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".flv", ".m4v"]
-    .map((e) => [e, "App chưa nghe hoặc xem được âm thanh, video. Hãy gửi bản chép lời hoặc phụ đề (.srt, .vtt, .txt)."]),
   ...[".mobi", ".azw", ".azw3", ".kfx", ".djvu", ".djv", ".lit"]
     .map((e) => [e, "App chưa đọc được định dạng sách này. Hãy chuyển sang EPUB hoặc PDF (ví dụ bằng Calibre) rồi gửi lại."]),
   [".psd", "App chưa đọc được file Photoshop. Hãy xuất sang PNG hoặc JPG."],
@@ -62,9 +66,14 @@ export const unsupportedReason = (name: string): string | null => UNSUPPORTED[ex
  * file chắc chắn không phải tài liệu như chương trình hay file tạm của hệ điều hành.
  */
 export const isAccepted = (name: string) => !JUNK.has(extOf(name)) && !JUNK_NAMES.has(name.toLowerCase());
+/** File âm thanh/video: tải lên theo đường riêng (file lớn, chép lời mất vài phút, có tiến độ). */
+export const isMediaFile = (name: string, mime = "") => {
+  const k = fileKind(name);
+  return k === "audio" || k === "video" || /^(audio|video)\//.test(mime);
+};
 export const KIND_LABEL: Record<MaterialKind, string> = {
   text: "Văn bản", pdf: "PDF", docx: "Word", document: "Tài liệu văn phòng", slides: "Slide", sheet: "Bảng tính", ebook: "Sách điện tử",
-  web: "Trang web", code: "Code", notebook: "Notebook", image: "Ảnh", scan: "PDF scan", archive: "File nén",
+  web: "Trang web", code: "Code", notebook: "Notebook", image: "Ảnh", scan: "PDF scan", archive: "File nén", audio: "Âm thanh", video: "Video",
 };
 
 export const MAX_MATERIALS_PER_SESSION = 30;
@@ -74,3 +83,6 @@ export const MAX_SUBJECT_MATERIALS = 200;
 export const MAX_IMPORT_NOTES = 20;
 export const isNoteFile = (name: string): boolean => /\.(md|markdown|txt)$/i.test(name);
 export const MAX_FILE_MB = 20;
+/** Âm thanh/video: cỡ và thời lượng tối đa của một file. */
+export const MAX_MEDIA_MB = 2048;
+export const MAX_MEDIA_MINUTES = 240;

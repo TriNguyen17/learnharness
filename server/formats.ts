@@ -16,7 +16,7 @@ export class MaterialError extends Error {
 /** Cách đọc một file: mỗi giá trị ứng với một bộ đọc trong materials.ts (ảnh thì reader.ts nhờ AI chép). */
 export type Format =
   | "pdf" | "docx" | "doc" | "rtf" | "odt" | "odp" | "word-xml" | "xps" | "sheet" | "pptx" | "ppt" | "iwork" | "msg"
-  | "epub" | "html" | "mime" | "eml" | "notebook" | "code" | "text" | "zip" | "archive"
+  | "epub" | "html" | "mime" | "eml" | "notebook" | "code" | "text" | "zip" | "archive" | "media"
   | "png" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "heic" | "avif";
 
 /** Kết quả nhận dạng: loại hiện cho người học, cách đọc, và tên định dạng dùng trong thông báo. */
@@ -26,6 +26,8 @@ const KIND_OF: Record<Format, MaterialKind> = {
   pdf: "pdf", docx: "docx", doc: "document", rtf: "document", odt: "document", "word-xml": "document", xps: "document",
   iwork: "document", odp: "slides", pptx: "slides", ppt: "slides", sheet: "sheet", msg: "text", epub: "ebook",
   html: "web", mime: "web", eml: "text", notebook: "notebook", code: "code", text: "text", zip: "archive", archive: "archive",
+  // Âm thanh hay video còn tùy file có luồng hình không: ffmpeg xem lúc chép lời (server/media).
+  media: "video",
   png: "image", jpeg: "image", gif: "image", webp: "image", bmp: "image", tiff: "image", heic: "image", avif: "image",
 };
 const found = (format: Format, label: string): Detected => ({ kind: KIND_OF[format], format, label });
@@ -175,7 +177,7 @@ const at = (bytes: Uint8Array, sig: number[] | string, offset = 0) =>
   [...(typeof sig === "string" ? [...sig].map((c) => c.charCodeAt(0)) : sig)].every((b, i) => bytes[offset + i] === b);
 const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
 
-const MEDIA = "âm thanh hoặc video: app chưa nghe, xem được. Hãy gửi bản chép lời hoặc phụ đề (.srt, .vtt, .txt)";
+const MEDIA = found("media", "âm thanh/video");
 
 /**
  * Nhận dạng các định dạng nhị phân theo chữ ký; trả chuỗi khi biết đó là loại app không đọc (lý do). `text`: nội dung
@@ -211,7 +213,9 @@ async function binaryFormat(bytes: Uint8Array, text: boolean): Promise<Detected 
   if (at(bytes, "8BPS")) return "file Photoshop. Hãy xuất sang PNG hoặc JPG";
   if (at(bytes, "ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) || at(bytes, "fLaC") || at(bytes, "OggS") ||
     (at(bytes, "RIFF") && (at(bytes, "WAVE", 8) || at(bytes, "AVI ", 8))) || at(bytes, [0x1a, 0x45, 0xdf, 0xa3]) ||
-    at(bytes, [0x30, 0x26, 0xb2, 0x75]) || at(bytes, "FLV")) return MEDIA;
+    at(bytes, [0x30, 0x26, 0xb2, 0x75]) || at(bytes, "FLV") || at(bytes, [0x00, 0x00, 0x01, 0xba]) || at(bytes, "#!AMR") ||
+    (at(bytes, "FORM") && (at(bytes, "AIFF", 8) || at(bytes, "AIFC", 8))) || at(bytes, "caff") ||
+    (bytes[0] === 0x47 && bytes[188] === 0x47 && bytes[376] === 0x47)) return MEDIA;
   if (at(bytes, "\x7fELF") || at(bytes, "MZ")) return "chương trình, không phải tài liệu";
   if (at(bytes, "SQLite format 3\0")) return "cơ sở dữ liệu, không phải tài liệu";
   return null;
@@ -230,6 +234,9 @@ export async function detectFormat(name: string, bytes: Uint8Array): Promise<Det
   if (typeof bin === "string") throw new MaterialError(`${name} là ${bin}.`);
   if (bin) return bin;
   if (text) return textFormat(name, bytes);
+  // Đuôi âm thanh/video mà chữ ký lạ (định dạng hiếm): để ffmpeg thử, nó nhận được rất nhiều loại.
+  const byExt = fileKind(name);
+  if (byExt === "audio" || byExt === "video") return { ...MEDIA, kind: byExt };
   const reason = unsupportedReason(name);
   throw new MaterialError(reason ? `${name}: ${reason}` : `Không nhận ra định dạng của ${name}. Hãy lưu lại sang PDF, Word hoặc văn bản thường rồi gửi lại.`);
 }

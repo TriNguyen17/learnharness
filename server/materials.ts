@@ -35,7 +35,8 @@ async function archiveParts(name: string, bytes: Uint8Array, det: Detected, dept
     }
     try {
       const inner = await detectFormat(e.name, e.data);
-      if (inner.kind === "image") throw new Error("ảnh");
+      // Ảnh và âm thanh/video trong file nén không được đọc: mỗi cái tốn một lượt AI hoặc vài phút chép lời.
+      if (inner.kind === "image" || inner.format === "media") throw new Error("ảnh hoặc âm thanh/video");
       if (inner.kind === "archive") {
         if (depth >= MAX_ARCHIVE_DEPTH) throw new Error("nén lồng nhiều tầng");
         const sub = await archiveParts(e.name, e.data, inner, depth + 1, signal);
@@ -101,6 +102,7 @@ async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: Ab
 export async function extractText(name: string, bytes: Uint8Array, opts: ExtractOptions = {}): Promise<Extracted> {
   const det = opts.detected ?? await detectFormat(name, bytes);
   if (det.kind === "image") throw new MaterialError(`${name} là ảnh, cần AI chép lại thành chữ.`);
+  if (det.format === "media") throw new MaterialError(`${name} là âm thanh/video, cần chép lời.`);
   let raw: string;
   try {
     raw = await parse(name, bytes, det, opts.signal);

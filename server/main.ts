@@ -15,6 +15,9 @@ import { GraphStore } from "./store/graph";
 import { KeyStore } from "./store/keys";
 import { backupDaily } from "./store/backup";
 import { loadSettings } from "./store/settings";
+import { MediaJobs } from "./media/jobs";
+import { readMedia } from "./media/pipeline";
+import { WhisperTranscriber } from "./media/whisper";
 
 const dir = dataDir();
 // Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
@@ -31,6 +34,7 @@ const sync = new ObsidianSync({
   vaultPath: async () => (await loadSettings(dir)).vaultPath,
   sessions: async () => new Map((await sessions.all()).map((s) => [s.id, { title: s.title, createdAt: s.createdAt }])),
 });
+const engineFor = createEngineResolver(process.env, keys);
 const orch = new Orchestrator({
   dir,
   sessions,
@@ -38,12 +42,23 @@ const orch = new Orchestrator({
   loadSettings: () => loadSettings(dir),
   loadProfile: () => loadProfile(dir),
   saveProfile: (p) => saveProfile(dir, p),
-  engineFor: createEngineResolver(process.env, keys),
+  engineFor,
   hub,
   exporter: sync,
   shuffleChoices: true,
   autoResearch: true,
 });
+
+// Âm thanh/video: chép lời bằng Whisper trên máy (tiến trình con), chữ trên slide nhờ vai "Đọc ảnh"; mỗi lúc một file.
+const transcriber = new WhisperTranscriber(dir);
+const mediaTmp = join(dir, "media-tmp");
+const media = new MediaJobs({
+  tmpDir: mediaTmp,
+  process: (path, name, report, signal) => readMedia(path, name, {
+    loadSettings: () => loadSettings(dir), engineFor, cacheDir: join(dir, "ocr-cache"), signal, transcriber, tmpDir: mediaTmp,
+  }, report),
+});
+await media.init();
 
 /**
  * Tắt êm: dừng các lượt AI trước (tiến trình Claude Code con thoát theo) và chờ chúng lưu trạng thái; lượt bị dừng còn
@@ -54,6 +69,7 @@ async function shutdown(reason: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log(reason);
+  transcriber.stop();
   const drained = orch.stopAll(1500).catch(() => {}).then(() => sync.flush()).catch(() => {});
   await Promise.race([drained, new Promise((r) => setTimeout(r, 2500))]);
   process.exit(0);
@@ -69,7 +85,7 @@ if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đ
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
-  orch, dir, hub, staticDir, sync, cards, keys, status: () => getStatus(execRunner),
+  orch, dir, hub, staticDir, sync, cards, keys, media, status: () => getStatus(execRunner),
   onShutdown: () => void shutdown("Đã nhận lệnh tắt từ giao diện."),
 });
 
