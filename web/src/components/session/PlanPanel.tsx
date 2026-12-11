@@ -84,7 +84,8 @@ function MaterialsPanel({ s }: { s: Session }) {
     setError(files.length > room ? `Buổi học nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu; bỏ qua ${files.length - room} file.` : null);
     up.add(files.slice(0, Math.max(0, room)));
   };
-  useDropTarget(closed || room <= 0 ? null : { label: "Thả để thêm tài liệu vào buổi học này", onFiles: add });
+  // Thả file chỉ lấy số file còn chỗ: DropOverlay báo phần bỏ qua, không thì hai nơi báo hai con số khác nhau.
+  useDropTarget(closed || room <= 0 ? null : { label: "Thả để thêm tài liệu vào buổi học này", onFiles: add, limit: room });
   return (
     <Section title={`Tài liệu (${s.materials.length}/${MAX_MATERIALS_PER_SESSION})`}>
       {s.materials.length > 0 && (

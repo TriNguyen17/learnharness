@@ -12,6 +12,9 @@ import { MicButton } from "./Voice";
 import { askConfirm } from "../ConfirmDialog";
 import { useStoredState } from "../../lib/stored";
 
+/** Số ảnh bài làm chép vào ô suy nghĩ mỗi lần thả. */
+const MAX_PHOTOS = 3;
+
 export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", counterexample: "Phá khái niệm", reinvent: "Phát minh lại" } as const;
 
 /** Khung nộp suy nghĩ của buổi luyện: gửi từng đoạn, xin gợi ý, xem lời giải, sang bài khác, kết thúc. */
@@ -30,11 +33,12 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
   // Thả ảnh bài làm viết tay: AI chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
     label: "Thả ảnh hoặc file bài làm để chép vào ô suy nghĩ",
+    limit: MAX_PHOTOS,
     onFiles: async (files) => {
       setReading(true);
       setError(null);
       try {
-        for (const f of files.slice(0, 3)) {
+        for (const f of files.slice(0, MAX_PHOTOS)) {
           const { text: t } = await api.transcribe(f);
           setText((old) => (old ? `${old}\n\n${t}` : t));
         }
