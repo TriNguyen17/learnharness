@@ -11,7 +11,7 @@ import { wouldCycle, type Claim, type Edge, type GraphData } from "../shared/gra
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
-  claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, writeManaged,
+  claimFileName, isManaged, noteFileName, notesStart, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, writeManaged,
 } from "./obsidian";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
@@ -64,7 +64,7 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
   const t = raw.replace(/\r\n/g, "\n");
   const fm = t.match(/^---\n[\s\S]*?\n---\n?/);
   const body = fm ? t.slice(fm[0].length) : t;
-  const ni = body.indexOf(NOTES);
+  const ni = notesStart(body);
   const main = ni >= 0 ? body.slice(0, ni) : body;
   const text: string[] = [];
   const sections = new Map<string, string[]>();
@@ -92,7 +92,7 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
 /** Phần người học tự viết (sau "## Ghi chú của tôi") của một note bất kỳ do app tạo. */
 export function userNotesOf(raw: string): string {
   const t = raw.replace(/\r\n/g, "\n");
-  const i = t.indexOf(NOTES);
+  const i = notesStart(t);
   return i >= 0 ? t.slice(i + NOTES.length).trim() : "";
 }
 
@@ -298,7 +298,7 @@ export class ObsidianSync implements Exporter {
   pull(): Promise<SyncStatus> {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
-      if (!vault) return this.statusOf(await this.load(), false);
+      if (!vault) return this.statusOf(emptyState(), false);
       const st = await this.loadFor(vault);
       const errors: string[] = [];
       try {
@@ -315,9 +315,10 @@ export class ObsidianSync implements Exporter {
     });
   }
 
+  /** Trạng thái đồng bộ của vault đang dùng. Tắt Obsidian thì rỗng: note chờ xóa của vault cũ không hiện, cũng không xử lý được. */
   async status(): Promise<SyncStatus> {
     const vault = await this.d.vaultPath();
-    return this.statusOf(vault ? await this.loadFor(vault) : await this.load(), !!vault);
+    return vault ? this.statusOf(await this.loadFor(vault), true) : this.statusOf(emptyState(), false);
   }
 
   private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {
@@ -335,7 +336,8 @@ export class ObsidianSync implements Exporter {
   resolveDeletes(ids: string[], action: "delete" | "restore"): Promise<SyncStatus> {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
-      const st = vault ? await this.loadFor(vault) : await this.load();
+      if (!vault) return this.statusOf(emptyState(), false);
+      const st = await this.loadFor(vault);
       const chosen = ids.filter((id) => st.pendingDeletes.includes(id));
       const errors: string[] = [];
       if (chosen.length && action === "delete") {
@@ -350,15 +352,15 @@ export class ObsidianSync implements Exporter {
         await this.d.cards.unlinkClaims(chosen);
         for (const id of chosen) delete st.claims[id];
         st.pendingDeletes = st.pendingDeletes.filter((id) => !gone.has(id));
-        if (vault && neighbors.length) await this.writeClaims(vault, st, neighbors, await this.d.sessions(), errors);
-      } else if (chosen.length && vault) {
+        if (neighbors.length) await this.writeClaims(vault, st, neighbors, await this.d.sessions(), errors);
+      } else if (chosen.length) {
         // Bỏ khỏi danh sách chờ trước khi ghi, để chính các note này được ghi lại; hàng xóm còn chờ xóa thì vẫn không ghi.
         st.pendingDeletes = st.pendingDeletes.filter((id) => !chosen.includes(id));
         await this.writeClaims(vault, st, chosen, await this.d.sessions(), errors);
       }
       if (errors.length) st.errors = errors;
       await this.save(st);
-      return this.statusOf(st, !!vault);
+      return this.statusOf(st, true);
     });
   }
 

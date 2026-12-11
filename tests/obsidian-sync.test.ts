@@ -213,6 +213,11 @@ test("after switching or turning off the vault, the old vault's session notes an
   expect((await sync2.status()).pendingDeletes).toEqual([]);
   vault = null;
   expect(await sync2.sessionNotes()).toEqual({});
+  // Tắt Obsidian: không còn note chờ xóa nào hiện ra, và cũng không xóa được mệnh đề qua đó.
+  expect((await sync2.status()).pendingDeletes).toEqual([]);
+  expect((await sync2.pull()).pendingDeletes).toEqual([]);
+  await sync2.resolveDeletes([A.id], "delete");
+  expect((await t.graph.load()).claims.some((c) => c.id === A.id)).toBe(true);
 });
 
 test("switching to another vault does not report the old vault's notes as deleted", async () => {

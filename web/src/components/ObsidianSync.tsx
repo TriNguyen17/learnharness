@@ -27,11 +27,11 @@ function useSyncStatus(dep?: unknown) {
   return { st, busy, error, run };
 }
 
-/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. */
-export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
-  const { st, busy, error, run } = useSyncStatus(vaultSet);
+/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. Tải lại khi đổi vault, kể cả từ vault này sang vault khác. */
+export function ObsidianSyncRow({ vault }: { vault: string | null }) {
+  const { st, busy, error, run } = useSyncStatus(vault);
   const now = () => run(api.obsidianSyncNow);
-  if (!vaultSet) return <p className="text-[13px] text-muted">Nhập đường dẫn vault ở trên để bật.</p>;
+  if (!vault) return <p className="text-[13px] text-muted">Nhập đường dẫn vault ở trên để bật.</p>;
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
       <div className="flex items-center gap-3">
