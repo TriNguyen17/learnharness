@@ -27,13 +27,18 @@ export function htmlToText(html: string): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) =>
-      e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : (ENTITIES[e.toLowerCase()] ?? m))
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+      const cp = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      // Số ngoài dải Unicode (trang viết hỏng) thì để nguyên: String.fromCodePoint sẽ ném lỗi và làm hỏng cả file.
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+    })
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\u00a0/g, " ");
 }
 
-const xmlText = (xml: string) => [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => htmlToText(m[1])).join(" ");
+/** Chữ trong slide: mọi thẻ <a:t>, kể cả khi có thuộc tính (như xml:space="preserve"). */
+const xmlText = (xml: string) => [...xml.matchAll(/<a:t\b[^>]*>([^<]*)<\/a:t>/g)].map((m) => htmlToText(m[1])).join(" ");
 
 async function pptxText(bytes: Uint8Array): Promise<string> {
   const zip = await JSZip.loadAsync(bytes);
