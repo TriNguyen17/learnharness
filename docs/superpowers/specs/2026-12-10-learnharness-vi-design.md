@@ -681,3 +681,40 @@ Mỗi mục được kiểm lại với code trước khi sửa, và có test k�
 Không làm, kèm lý do:
 - **Đo DNS prefetch:** đã thêm `x-dns-prefetch-control: off` vào demo, nhưng chưa đo được tác dụng (không bắt được truy vấn DNS trên máy này).
 - **Ô "Neo cuộn" trong Phần A:** bảng bị cắt ở dấu `|` trong code, nên không đọc được trường hợp biên Gemini nhắc tới.
+
+
+## Sửa theo review ngoài lần 6 (Gemini, commit 21cb4db)
+
+Gemini đánh giá mọi bản sửa của lần 5 là đạt, kèm một lưu ý về loopback. Mỗi phát hiện được kiểm lại với code trước khi sửa, và có test kèm: test trượt khi bỏ bản sửa, đạt khi có (trừ phần giao diện). Đã sửa:
+- **Bảo mật, cửa sổ app còn tra DNS và chạm được cổng khác trên máy:**
+  - Gemini lưu ý: loopback đi thẳng, không qua proxy, nên demo vẫn mở được kết nối TURN tới cổng khác trên máy này. Đúng: trên Electron 45.7, TURN tới một cổng loopback khác tới nơi.
+  - Khi kiểm lưu ý này, tìm thêm một lỗ nặng hơn: bản khóa ở lần 5 không chặn DNS. Đo bằng NetLog của Electron (`--log-net-log`). Demo, kể cả khung con srcdoc, đặt một tên miền tùy ý vào `<link rel="dns-prefetch">` hay vào tên máy chủ TURN, và Electron gửi truy vấn DNS cho tên đó (`DNS_TRANSACTION_QUERY`). Dữ liệu giấu trong tên miền tới được máy chủ DNS của người đặt tên. CSP và `x-dns-prefetch-control: off` không chặn được `dns-prefetch`.
+  - Sửa trong `lockRendererNetwork(app, port)`:
+    - chỉ server của app (`127.0.0.1:port`) đi thẳng; `<-loopback>` bỏ luật mặc định của Chromium cho mọi địa chỉ loopback;
+    - `host-resolver-rules` `MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`: cửa sổ app không phân giải tên miền nào.
+  - Thử lại trên Electron 45.7 thật, với demo lách bằng khung con srcdoc:
+    - không có gói STUN;
+    - không có kết nối TURN nào: ra ngoài, tới cổng loopback khác, hay tới tên miền;
+    - không có request HTTP nào ra ngoài;
+    - NetLog không có truy vấn DNS nào cho các tên demo đặt;
+    - trang app, SSE và tải file lên (POST 100 KB) vẫn chạy.
+  - TURN tới chính server của app vẫn đi được, nhưng vô hại: server nhận một gói STUN nhị phân, bộ đọc HTTP của Node trả `400 Bad Request` rồi đóng kết nối, không handler nào chạy (đã thử).
+- **Ghi đồ thị cho buổi kiểm tra chưa dạy bước nào:**
+  - Buổi "Kiểm tra mức độ" kết thúc ngay sau bảng kết quả chỉ có câu dò. Nút "Ghi vào đồ thị" vẫn hiện; bấm vào thì extractor nhận một prompt chỉ có câu mục tiêu, mà vẫn phải trả ít nhất một mệnh đề.
+  - Sửa: `hasLesson` (`shared/graph.ts`) xét buổi có bài giảng hay tổng kết không. Server và giao diện dùng chung hàm này: `extract` từ chối, `DonePanel` ẩn hàng đồ thị, lượt ghi tự động cũng xét.
+  - Lượt ghi tự động vốn không chạy cho buổi này, vì `end_session` lưu thẳng, không qua `turn()`.
+- **Micro trong app desktop:** nút micro bị gỡ khỏi trang (rời trang, gửi bài) lúc đang nghe thì hủy vé nghe. Trước đây cửa sổ Chrome nghe tiếp tới 3 phút, và nút micro ở chỗ khác báo "Đang nghe ở một cửa sổ khác." Chữ về sau khi nút đã bị gỡ thì bỏ.
+- **Đọc tài liệu:**
+  - Chữ trong slide lấy từ mọi thẻ `<a:t>`, kể cả khi thẻ có thuộc tính (như `xml:space="preserve"`). Chưa thử với file .pptx thật có thuộc tính này; regex mới khớp cả hai dạng.
+  - Entity số ngoài dải Unicode (`&#9999999;`) được giữ nguyên. Trước đây `String.fromCodePoint` ném lỗi, và cả file bị báo không đọc được.
+- **Obsidian:**
+  - Ghi chú của buổi học (đưa vào prompt) và trạng thái đồng bộ chỉ lấy từ vault đang dùng.
+  - Trước đây, đổi vault thì vault cũ vẫn được dùng tới lần quét kế (tối đa một phút). Tắt Obsidian thì ghi chú của vault cũ vẫn vào prompt mãi.
+- **Kéo thả thư mục:**
+  - Mỗi nơi nhận file có giới hạn riêng. Kho tài liệu của môn nhận tới số chỗ còn trống trong 200 file; trước đây mọi nơi cắt ở 30.
+  - File vượt giới hạn được đếm vào thông báo "Bỏ qua …". Trước đây file trong thư mục bị cắt mà không báo gì.
+- **Neo cuộn `?e=`:** bỏ `?e=` khỏi địa chỉ thì quên neo cũ, để quay lại đúng neo đó (nút Back) vẫn cuộn tới.
+
+Không làm, kèm lý do:
+- **Phần B của Gemini:** Gemini cho rằng việc chưa đo DNS prefetch "đã được bù bằng `x-dns-prefetch-control: off` kết hợp khóa proxy tầng Electron". Đo bằng NetLog thì cả hai đều không chặn được (xem mục bảo mật ở trên). Đã sửa bằng `host-resolver-rules`.
+- **Mở app bằng trình duyệt** (không qua app desktop): demo vẫn lách được lớp gỡ `RTCPeerConnection` bằng khung con srcdoc, và vẫn tra DNS được qua `dns-prefetch`. Một trang web không tự khóa được những việc này. Muốn chặn đủ thì dùng app desktop.
