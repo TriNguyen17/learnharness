@@ -1,5 +1,5 @@
 import { RefreshCw, Trash2, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SyncStatus } from "../../../server/obsidian-sync";
 import { api } from "../api";
 import { relTime } from "../labels";
@@ -11,24 +11,28 @@ function useSyncStatus(dep?: unknown) {
   const [st, setSt] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Mỗi lần dep đổi (đổi vault) là một lượt mới: kết quả về trễ của lượt trước, kể cả của nút "Đồng bộ ngay", bị bỏ qua.
+  const gen = useRef(0);
   useEffect(() => {
-    // dep đổi (đổi vault): bỏ trạng thái và lỗi của lần trước, và bỏ qua kết quả về trễ của lần tải trước.
-    let dead = false;
+    const g = ++gen.current;
     setSt(null);
     setError(null);
-    api.obsidianSync().then((x) => { if (!dead) setSt(x); }, (e) => { if (!dead) setError((e as Error).message); });
-    return () => { dead = true; };
+    setBusy(false);
+    api.obsidianSync().then((x) => { if (gen.current === g) setSt(x); }, (e) => { if (gen.current === g) setError((e as Error).message); });
   }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
+    const g = gen.current;
     setBusy(true);
     setError(null);
     try {
-      setSt(await fn());
+      const next = await fn();
+      if (gen.current !== g) return;
+      setSt(next);
       after?.();
     } catch (e) {
-      setError((e as Error).message);
+      if (gen.current === g) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (gen.current === g) setBusy(false);
     }
   };
   return { st, busy, error, run };
