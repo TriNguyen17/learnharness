@@ -378,3 +378,42 @@ test("closing the request stops a side-role model call (research): the engine se
   expect(seen).not.toBeNull();
   expect(seen!.aborted).toBe(true);
 });
+
+test("PUT /api/sessions/:id/title renames a session; an empty or too long title is refused", async () => {
+  const t = await setup();
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "   " })).status).toBe(400);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "x".repeat(121) })).status).toBe(400);
+  const r = await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "  LLM:   toán  " });
+  expect(r.status).toBe(200);
+  expect((await t.sessions.load(s.id))!.title).toBe("LLM: toán");
+  expect((await t.json("PUT", "/api/sessions/nope/title", { title: "x" })).status).toBe(404);
+});
+
+test("system prompts: list, edit (used by the next turn), reset to the original; unknown names are 404", async () => {
+  const { setPromptOverrideDir } = await import("../server/prompt-files");
+  const { buildSystemPrompt } = await import("../server/agents/prompts");
+  const t = await setup();
+  setPromptOverrideDir(t.dir);
+  try {
+    const list = await (await t.json("GET", "/api/prompts")).json() as { name: string; edited: boolean }[];
+    expect(list.map((p) => p.name)).toContain("teacher");
+    expect(list.every((p) => !p.edited)).toBe(true);
+    const before = await buildSystemPrompt("reviewer", []);
+    const got = await (await t.json("GET", "/api/prompts/reviewer")).json();
+    expect(got).toMatchObject({ name: "reviewer", edited: false });
+    expect(before).toContain(got.original.trim().slice(0, 40));
+    const saved = await (await t.json("PUT", "/api/prompts/reviewer", { text: "Prompt soát bài của tôi." })).json();
+    expect(saved).toMatchObject({ edited: true, text: "Prompt soát bài của tôi." });
+    expect(await buildSystemPrompt("reviewer", [])).toContain("Prompt soát bài của tôi.");
+    const reset = await (await t.json("DELETE", "/api/prompts/reviewer")).json();
+    expect(reset.edited).toBe(false);
+    expect(await buildSystemPrompt("reviewer", [])).toBe(before);
+    expect((await t.json("GET", "/api/prompts/..%2Fsettings")).status).toBe(404);
+    expect((await t.json("PUT", "/api/prompts/nope", { text: "x" })).status).toBe(404);
+    expect((await t.json("PUT", "/api/prompts/reviewer", { text: "" })).status).toBe(400);
+  } finally {
+    setPromptOverrideDir(null);
+  }
+});

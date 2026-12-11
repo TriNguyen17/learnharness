@@ -5,7 +5,7 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
-import { Dumbbell, Eye, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
+import { Contrast, Dumbbell, Eye, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
 import { api } from "../../api";
 import { useEffect, useState } from "react";
 import type { LectureReview } from "../../../../shared/schemas";
@@ -105,19 +105,48 @@ function SvgFrame({ title, svg }: { title: string; svg: string }) {
   );
 }
 
+/** Minh họa nào đang đảo màu (demo nền trắng quá chói trên giao diện tối); nhớ trong trình duyệt. */
+const INVERT_KEY = "lh.illustration.invert";
+function useInverted(id: string): [boolean, () => void] {
+  const read = (): string[] => { try { return JSON.parse(localStorage.getItem(INVERT_KEY) ?? "[]") as string[]; } catch { return []; } };
+  const [on, setOn] = useState(() => read().includes(id));
+  return [on, () => {
+    const next = !on;
+    setOn(next);
+    try {
+      const all = read().filter((x) => x !== id);
+      localStorage.setItem(INVERT_KEY, JSON.stringify(next ? [...all, id].slice(-500) : all));
+    } catch { /* không lưu được thì thôi */ }
+  }];
+}
+
+function Figure({ x }: { x: Extract<Session["events"][number], { type: "illustration" }> }) {
+  const [inverted, toggle] = useInverted(x.id);
+  return (
+    <figure className="rounded-lg border border-line bg-[#090a0d] p-4">
+      <figcaption className="mb-2 flex items-center gap-2 text-xs text-muted">
+        <ImageIcon className="size-3.5 text-nebula" /><span className="text-text">{x.title}</span>{x.kind === "interactive" && <span className="text-faint">· tương tác</span>}
+        <button type="button" aria-pressed={inverted} onClick={toggle} title="Đảo màu (khi minh họa nền trắng quá chói)"
+          className={cn("ml-auto flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-raised", inverted ? "text-star" : "text-muted hover:text-text")}>
+          <Contrast className="size-3.5" />Đảo màu
+        </button>
+      </figcaption>
+      {/* Đảo màu rồi xoay sắc độ 180°: nền trắng thành tối mà màu vẫn gần như cũ. */}
+      <div style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}>
+        {x.kind === "svg"
+          ? <SvgFrame title={x.title} svg={x.content} />
+          : <iframe title={x.title} sandbox="allow-scripts" srcDoc={x.content} className="h-[380px] w-full rounded-md border-0" />}
+      </div>
+      {x.caption && <p className="mt-2 text-[13px] text-muted"><InlineMarkdown>{x.caption}</InlineMarkdown></p>}
+    </figure>
+  );
+}
+
 function Illustrations({ items }: { items: Extract<Session["events"][number], { type: "illustration" }>[] }) {
   if (!items.length) return null;
   return (
     <div className="mt-4 flex flex-col gap-4">
-      {items.map((x) => (
-        <figure key={x.id} className="rounded-lg border border-line bg-[#090a0d] p-4">
-          <figcaption className="mb-2 flex items-center gap-2 text-xs text-muted"><ImageIcon className="size-3.5 text-nebula" /><span className="text-text">{x.title}</span>{x.kind === "interactive" && <span className="text-faint">· tương tác</span>}</figcaption>
-          {x.kind === "svg"
-            ? <SvgFrame title={x.title} svg={x.content} />
-            : <iframe title={x.title} sandbox="allow-scripts" srcDoc={x.content} className="h-[380px] w-full rounded-md border-0" />}
-          {x.caption && <p className="mt-2 text-[13px] text-muted"><InlineMarkdown>{x.caption}</InlineMarkdown></p>}
-        </figure>
-      ))}
+      {items.map((x) => <Figure key={x.id} x={x} />)}
     </div>
   );
 }

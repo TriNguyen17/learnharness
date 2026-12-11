@@ -6,6 +6,7 @@ import { z } from "zod";
 import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
 import { premisesOf } from "../shared/graph";
+import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, savePrompt } from "./prompt-files";
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
@@ -92,7 +93,7 @@ export function createApp(d: AppDeps): Hono {
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
-    if (e instanceof NotFoundError || e instanceof SubjectNotFound || e instanceof CardNotFound) return c.json({ error: e.message }, 404);
+    if (e instanceof NotFoundError || e instanceof SubjectNotFound || e instanceof CardNotFound || e instanceof PromptNotFound) return c.json({ error: e.message }, 404);
     if (e instanceof SubjectInputError) return c.json({ error: e.message }, 400);
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
@@ -238,6 +239,10 @@ export function createApp(d: AppDeps): Hono {
     }
     return c.json(await createIn(await body(c, NewSession)), 201);
   });
+  app.put("/api/sessions/:id/title", async (c) => {
+    const { title } = await body(c, z.strictObject({ title: z.string().max(1000) }));
+    return c.json(await d.orch.rename(c.req.param("id"), title));
+  });
   app.put("/api/sessions/:id/subject", async (c) => {
     const { subjectId } = await body(c, SubjectAssign);
     if (!(await store.load(c.req.param("id")))) throw new NotFoundError();
@@ -307,6 +312,18 @@ export function createApp(d: AppDeps): Hono {
     }));
     // Người học đóng app giữa chừng thì request bị hủy: dừng luôn lượt AI, không tốn token vô ích.
     return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal, request ? { ...request, by: "learner" } : undefined), 201);
+  });
+  // Prompt hệ thống: xem, sửa, khôi phục bản gốc. Tên chỉ nhận theo danh sách prompt gốc.
+  app.get("/api/prompts", async (c) => c.json(await listPrompts(d.dir)));
+  app.get("/api/prompts/:name", async (c) => c.json(await getPrompt(d.dir, c.req.param("name"))));
+  app.put("/api/prompts/:name", async (c) => {
+    const { text } = await body(c, z.strictObject({ text: z.string().min(1).max(MAX_PROMPT_CHARS) }));
+    await savePrompt(d.dir, c.req.param("name"), text);
+    return c.json(await getPrompt(d.dir, c.req.param("name")));
+  });
+  app.delete("/api/prompts/:name", async (c) => {
+    await resetPrompt(d.dir, c.req.param("name"));
+    return c.json(await getPrompt(d.dir, c.req.param("name")));
   });
   app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"), c.req.raw.signal)));
   app.post("/api/subjects/:id/roadmap", async (c) => {

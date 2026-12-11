@@ -89,6 +89,8 @@ export type OrchestratorDeps = {
   newId?: () => string;
 };
 
+export const MAX_TITLE = 120;
+
 export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean; usage?: UsageEntry | null };
 
 /** Vai chạy trong lượt của buổi học (reader chạy riêng lúc đọc file). */
@@ -346,6 +348,23 @@ export class Orchestrator {
         if (!s.events.slice(i + 1).some((e) => e.type === "explanation")) throw new InputError("Chưa có bài giảng mới kể từ lần ghi trước.");
       }
       return await this.start(s, "extractor", "extract");
+    } finally {
+      release();
+    }
+  }
+
+  /** Đổi tên buổi học. Note Obsidian của buổi đổi tên file theo, giữ phần ghi chú của người học. */
+  async rename(id: string, title: string): Promise<Session> {
+    const t = title.replace(/\s+/g, " ").trim();
+    if (!t) throw new InputError("Tên buổi học không được để trống.");
+    if (t.length > MAX_TITLE) throw new InputError(`Tên buổi học tối đa ${MAX_TITLE} ký tự.`);
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.title === t) return s;
+      const next = this.patch(s, { title: t });
+      await this.save(next);
+      return next;
     } finally {
       release();
     }

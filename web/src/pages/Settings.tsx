@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Cpu, Library, Loader2, Power, TriangleAlert } from "lucide-react";
+import { Bot, CheckCircle2, Cpu, FileCode2, Library, Loader2, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
@@ -9,6 +9,7 @@ import { ErrorNote } from "../components/ErrorNote";
 import { ObsidianSyncRow } from "../components/ObsidianSync";
 import { requestShutdown } from "../components/Shutdown";
 import { PageHeader } from "../components/PageHeader";
+import { PromptEditor } from "../components/PromptEditor";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader, CardTitle } from "../components/ui/card";
 import { Input, Select, Switch } from "../components/ui/field";
@@ -90,6 +91,7 @@ const SECTIONS = [
   { id: "system", label: "Hệ thống", icon: <Cpu /> },
   { id: "models", label: "Model AI", icon: <Bot /> },
   { id: "methods", label: "Phương pháp học", icon: <Library /> },
+  { id: "prompts", label: "Prompt hệ thống", icon: <FileCode2 /> },
 ];
 
 export function Settings() {
@@ -226,6 +228,11 @@ export function Settings() {
                 );
               })}
             </ul>
+          </Card>
+
+          <Card id="prompts" className="scroll-mt-8">
+            <CardHeader icon={<FileCode2 />} meta="Lưu riêng từng prompt, không cần bấm Lưu cài đặt"><CardTitle>Prompt hệ thống</CardTitle></CardHeader>
+            <PromptEditor />
           </Card>
         </div>
       </div>

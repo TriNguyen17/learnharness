@@ -54,6 +54,45 @@ function SubjectSelect({ s }: { s: Session }) {
   );
 }
 
+/** Tên buổi; bấm bút chì để đổi (Enter lưu, Esc hủy). */
+function TitleEdit({ s }: { s: Session }) {
+  const [editing, setEditing] = useState(false);
+  const [v, setV] = useState(s.title);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    const t = v.trim();
+    if (!t || t === s.title) return setEditing(false);
+    try {
+      await api.rename(s.id, t);
+      libraryChanged();
+      setEditing(false);
+      setErr(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  if (editing) {
+    return (
+      <div className="flex items-center gap-2">
+        <input autoFocus aria-label="Tên buổi học" value={v} maxLength={120} onChange={(e) => setV(e.target.value)} onBlur={() => void save()}
+          onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") { setV(s.title); setEditing(false); setErr(null); } }}
+          className="min-w-0 flex-1 rounded-md border border-line-strong bg-void/60 px-2 py-0.5 text-[17px] font-semibold tracking-tight text-bright outline-none focus:border-star/60" />
+        {err && <span className="shrink-0 text-xs text-bad">{err}</span>}
+      </div>
+    );
+  }
+  return (
+    <div className="group flex min-w-0 items-center gap-1.5">
+      <h1 className="truncate text-[17px] font-semibold tracking-tight" title={s.title}>{s.title}</h1>
+      <button type="button" aria-label="Đổi tên buổi học" title={s.turn.status === "running" ? "Chờ lượt AI xong rồi đổi tên" : "Đổi tên buổi học"} disabled={s.turn.status === "running"}
+        onClick={() => { setV(s.title); setEditing(true); }}
+        className="shrink-0 cursor-pointer rounded p-1 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-text focus-visible:opacity-100 disabled:cursor-default">
+        <PencilLine className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
 function Header({ s, calibration, connected, focus }: { s: Session; calibration: Calibration | null; connected: boolean; focus: FocusState }) {
   const last = s.usage.at(-1);
   const gap = calibration?.gap ?? 0;
@@ -61,7 +100,7 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
     <header className="flex min-h-14 items-center gap-4 border-b border-line bg-void/85 px-10 py-3 backdrop-blur">
       {/* Tên buổi một hàng riêng để không bị nhãn và ô chọn môn ép còn vài chữ. */}
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[17px] font-semibold tracking-tight" title={s.title}>{s.title}</h1>
+        <TitleEdit s={s} />
         <div className="mt-1 flex min-w-0 items-center gap-2.5">
           <Badge tone={s.phase === "done" ? "good" : "star"}>{PHASE[s.phase]}</Badge>
           {s.kind === "learn" && <Badge>{GOAL_TYPE[s.goalType].label}</Badge>}

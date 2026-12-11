@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { setPromptOverrideDir } from "./prompt-files";
 import { join } from "node:path";
 import { createApp } from "./app";
 import { createEngineResolver } from "./engines/registry";
@@ -16,6 +17,8 @@ import { backupDaily } from "./store/backup";
 import { loadSettings } from "./store/settings";
 
 const dir = dataDir();
+// Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
+setPromptOverrideDir(dir);
 const port = Number(process.env.LH_PORT ?? 4321);
 const hub = new SessionHub();
 // Một GraphStore và một CardStore dùng chung, để mọi lần ghi (học, ôn thẻ, đồng bộ Obsidian) nối đuôi nhau.
