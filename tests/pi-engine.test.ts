@@ -92,10 +92,13 @@ test("PiAiEngine: a silent model times out with a clear message, Stop says 'Đã
   expect(timedOut.message).toContain("không phản hồi");
   expect(timedOut.retryable).toBe(true);
 
+  // Dừng phải tới được stream ngay. Không tới thì lượt chỉ kết thúc khi watchdog hết idleMs, vẫn với "Đã dừng.", nên phải đo giờ.
   const ac = new AbortController();
-  const stopping = make(silent).run(req({ signal: ac.signal })).catch((y) => y);
+  const t0 = Date.now();
+  const stopping = make(silent, 3000).run(req({ signal: ac.signal })).catch((y) => y);
   ac.abort();
   expect(((await stopping) as EngineError).message).toBe("Đã dừng.");
+  expect(Date.now() - t0).toBeLessThan(1000);
 
   const boom = (() => { throw new Error("không tìm thấy provider"); }) as never;
   const thrown = (await make(boom).run(req()).catch((y) => y)) as EngineError;
