@@ -39,6 +39,7 @@ const orch = new Orchestrator({
   hub,
   exporter: sync,
   shuffleChoices: true,
+  autoResearch: true,
 });
 
 /**

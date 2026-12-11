@@ -17,7 +17,7 @@ import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
-async function setup(opts: { exporterFails?: boolean; now?: () => string } = {}) {
+async function setup(opts: { exporterFails?: boolean; now?: () => string; autoResearch?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
   const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [], curriculum: [], illustrator: [], adapter: [] };
   const engine = new FakeEngine((req) => {
@@ -42,6 +42,7 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string } = {})
   const orch = new Orchestrator({
     dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
     engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
+    autoResearch: opts.autoResearch, checkLinks: async (urls) => urls.map(() => "ok" as const),
   });
   return { dir, queues, engine, hub, published, exported, orch, sessions };
 }
@@ -655,4 +656,70 @@ test("part of a session can be written to the graph mid-lesson; the final write 
   expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A", "Mệnh đề B"]);
   expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 1 });
   expect(g.edges).toEqual([{ from: a.id, to: g.claims[1].id }]);
+});
+
+async function until(check: () => Promise<boolean>) {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("hết giờ chờ");
+}
+
+test("a new learn session sends the researcher off in the background; the probe runs meanwhile and the sources land on the session", async () => {
+  const t = await setup({ autoResearch: true });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const src = (i: number) => ({ title: `Nguồn ${i}`, url: `https://example.org/${i}`, type: "article", why: "tốt", level: "beginner", priority: 1 });
+  t.queues.researcher.push(async () => { await gate; return { sources: [src(1), src(2), src(3)] }; });
+  t.queues.prober.push(probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "Hiểu transformer", context: "", goalType: "deep" });
+  expect(s0.researchStartedAt).not.toBeNull();
+  await t.orch.idle(s0.id);
+  // Câu dò đã ra trong lúc tìm nguồn còn chạy.
+  let s = (await t.sessions.load(s0.id))!;
+  expect(s.pending?.role).toBe("probe");
+  expect(s.researchStartedAt).not.toBeNull();
+  release();
+  await until(async () => (await t.sessions.load(s0.id))!.researchStartedAt === null);
+  s = (await t.sessions.load(s0.id))!;
+  expect(s.sources.map((x) => x.title)).toEqual(["Nguồn 1", "Nguồn 2", "Nguồn 3"]);
+  expect(s.pending?.role).toBe("probe");
+  expect(s.usage.some((u) => u.role === "researcher")).toBe(true);
+});
+
+test("background research that fails only clears its flag; nothing is sent when the setting is off", async () => {
+  const t = await setup({ autoResearch: true });
+  t.queues.researcher.push(() => { throw new EngineError("mạng hỏng", false); });
+  t.queues.prober.push(probeAsk(), probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "Hiểu transformer", context: "", goalType: "deep" });
+  await until(async () => (await t.sessions.load(s0.id))!.researchStartedAt === null);
+  await t.orch.idle(s0.id);
+  const s = (await t.sessions.load(s0.id))!;
+  expect(s.sources).toEqual([]);
+  expect(s.turn.status).toBe("idle");
+  const { saveSettings } = await import("../server/store/settings");
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), autoResearch: false });
+  const s1 = await t.orch.createLearnSession({ goal: "Học B", context: "", goalType: "deep" });
+  expect(s1.researchStartedAt).toBeNull();
+});
+
+test("a lecture the teacher marks for illustration is drawn in the background and tied to that lecture", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  const withPicture = { ...explain("a"), action: { ...explain("a").action, illustrate: { kind: "svg", idea: "Vẽ cát tuyến tiến về tiếp tuyến" } } };
+  t.queues.teacher.push(predict("a"), withPicture);
+  let idea = "";
+  t.queues.illustrator.push((r: EngineRequest) => { idea = r.prompt; return { kind: "svg", title: "Cát tuyến", caption: "c", content: '<svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" stroke="white"/></svg>' }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const lecture = s.events.findLast((e) => e.type === "explanation")!;
+  await until(async () => (await t.sessions.load(s.id))!.events.some((e) => e.type === "illustration"));
+  s = (await t.sessions.load(s.id))!;
+  expect(s.events.find((e) => e.type === "illustration")).toMatchObject({ forEventId: lecture.id, kind: "svg" });
+  expect(idea).toContain("Gia sư đề xuất");
+  expect(s.pending?.role).toBe("check");
 });

@@ -200,7 +200,7 @@ export function PlanPanel({ s }: { s: Session }) {
         ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}
       </Section>
       {s.kind === "learn" && <MaterialsPanel s={s} />}
-      {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact /></Section>}
+      {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact background={!!s.researchStartedAt} /></Section>}
     </aside>
   );
 }

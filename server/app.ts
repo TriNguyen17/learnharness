@@ -301,9 +301,12 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal }));
   });
   app.post("/api/sessions/:id/illustrate", async (c) => {
-    const { eventId } = await body(c, z.strictObject({ eventId: z.string() }));
+    const { eventId, request } = await body(c, z.strictObject({
+      eventId: z.string(),
+      request: z.strictObject({ kind: z.enum(["svg", "demo"]).nullable(), idea: z.string().max(500) }).optional(),
+    }));
     // Người học đóng app giữa chừng thì request bị hủy: dừng luôn lượt AI, không tốn token vô ích.
-    return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal), 201);
+    return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal, request ? { ...request, by: "learner" } : undefined), 201);
   });
   app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"), c.req.raw.signal)));
   app.post("/api/subjects/:id/roadmap", async (c) => {

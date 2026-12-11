@@ -126,14 +126,42 @@ function Illustrations({ items }: { items: Extract<Session["events"][number], { 
 function IllustrateButton({ sessionId, eventId, disabled }: { sessionId: string; eventId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [idea, setIdea] = useState("");
+  const [kind, setKind] = useState<"svg" | "demo" | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setOpen(false);
+    setError(null);
+    try {
+      await api.illustrate(sessionId, eventId, idea.trim() || kind ? { kind, idea: idea.trim() } : undefined);
+      setIdea("");
+      setKind(null);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
   return (
-    <span className="flex items-center gap-1.5">
+    <span className="relative flex items-center gap-1.5">
       {error && <span className="max-w-[260px] truncate text-[11px] text-bad" title={error}>{error}</span>}
-      <button type="button" disabled={busy || disabled} title="Nhờ AI vẽ minh họa (sơ đồ hoặc demo tương tác)"
-        onClick={async () => { setBusy(true); setError(null); try { await api.illustrate(sessionId, eventId); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}
+      <button type="button" disabled={busy || disabled} title="Nhờ AI vẽ minh họa (sơ đồ hoặc demo tương tác)" aria-expanded={open}
+        onClick={() => setOpen(!open)}
         className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-raised hover:text-text disabled:cursor-default disabled:opacity-40">
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ImageIcon className="size-3.5" />}{busy ? "Đang vẽ…" : "Minh họa"}
       </button>
+      {open && (
+        <span className="absolute top-full right-0 z-20 mt-1 flex w-80 flex-col gap-2 rounded-lg border border-line-strong bg-surface p-3 shadow-[0_20px_50px_-20px_#000]">
+          <textarea autoFocus rows={3} maxLength={500} value={idea} onChange={(e) => setIdea(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void run(); if (e.key === "Escape") setOpen(false); }}
+            placeholder="Muốn minh họa gì? Ví dụ: demo SGD chỉnh được điểm xuất phát và learning rate. Để trống thì AI tự chọn."
+            className="w-full resize-none rounded-md border border-line bg-void/60 px-2 py-1.5 text-[12.5px] text-text outline-none focus:border-star/50" />
+          <span className="flex items-center gap-1">
+            {([[null, "AI chọn"], ["svg", "Sơ đồ"], ["demo", "Demo tương tác"]] as const).map(([k, label]) => (
+              <button key={label} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}
+                className={cn("cursor-pointer rounded px-2 py-0.5 text-[11px]", kind === k ? "bg-raised text-bright" : "text-muted hover:text-text")}>{label}</button>
+            ))}
+            <button type="button" onClick={() => void run()} className="ml-auto cursor-pointer rounded bg-star px-2.5 py-1 text-[11px] font-medium text-void hover:brightness-110">Vẽ</button>
+          </span>
+        </span>
+      )}
     </span>
   );
 }

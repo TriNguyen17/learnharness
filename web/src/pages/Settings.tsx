@@ -181,6 +181,12 @@ export function Settings() {
               <Row title="Soát bài giảng" hint="Một model khác đọc lại từng bài giảng trước khi bạn thấy, sửa lỗi sai kiến thức. Tốn thêm một lượt AI mỗi bài.">
                 <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
               </Row>
+              <Row title="Tự tìm nguồn khi bắt đầu học" hint="Vừa tạo buổi học, AI tìm nguồn đáng tin trên web ở nền (trong lúc bạn trả lời câu dò), kiểm từng link, rồi lộ trình và bài giảng dựa trên các nguồn đó. Chủ đề học được gửi thành câu tìm kiếm; tốn thêm một lượt AI mỗi buổi. Chỉ chạy khi vai Tìm nguồn dùng Claude.">
+                <Switch checked={s.autoResearch} onChange={() => update({ ...s, autoResearch: !s.autoResearch })} label="Tự tìm nguồn khi bắt đầu học" />
+              </Row>
+              <Row title="Gia sư tự đề xuất minh họa" hint="Khi một hình giúp hiểu hơn chữ, gia sư đề xuất sơ đồ hoặc demo tương tác và AI vẽ ở nền; bạn vẫn học tiếp trong lúc chờ. Tốn thêm một lượt AI mỗi minh họa.">
+                <Switch checked={s.autoIllustrate} onChange={() => update({ ...s, autoIllustrate: !s.autoIllustrate })} label="Gia sư tự đề xuất minh họa" />
+              </Row>
               {ROLES.map((r) => (
                 <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
                   <div className="grid grid-cols-3 gap-3">

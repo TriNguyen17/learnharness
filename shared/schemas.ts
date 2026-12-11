@@ -45,6 +45,10 @@ export const Settings = z.strictObject({
     .default({ enabled: true, workMinutes: 25, breakMinutes: 5 }),
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
+  /** Bắt đầu buổi học thì tự gửi vai tìm nguồn chạy nền (song song lúc đo hiểu biết), để lộ trình và bài giảng dựa trên nguồn đã kiểm. */
+  autoResearch: z.boolean().default(true),
+  /** Teacher được tự đề xuất minh họa (sơ đồ SVG hoặc demo tương tác) khi bài giảng cần; vẽ ở nền. */
+  autoIllustrate: z.boolean().default(true),
   enabledMethods: z.array(MethodId),
   /** Các phương pháp người dùng đã từng thấy; phương pháp mới thêm sau được bật sẵn một lần. */
   knownMethods: z.array(z.string()).default([]),
@@ -206,12 +210,17 @@ export type PlanTurn = z.infer<typeof PlanTurn>;
 export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]) });
 export type QuestionUpdate = z.infer<typeof QuestionUpdate>;
 
+export const IllustrateRequest = z.strictObject({ kind: z.enum(["svg", "demo"]), idea: z.string() });
+export type IllustrateRequest = z.infer<typeof IllustrateRequest>;
+
 /** Từng loại hành động của teacher, theo kind: mỗi lượt chỉ gửi cho engine các loại lượt đó được dùng. */
 export const TEACH_ACTIONS = {
   predict: z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
   explain: z.strictObject({
     kind: z.literal("explain"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
     method: MethodId.nullable(),
+    /** Teacher đề xuất vẽ minh họa cho bài giảng này (vẽ ở nền, không chặn người học); null khi chữ là đủ. */
+    illustrate: IllustrateRequest.nullable().default(null),
   }),
   advance: z.strictObject({
     kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
@@ -343,6 +352,8 @@ export const Session = z.strictObject({
   graphedAt: z.string().nullable().default(null),
   /** Rút mệnh đề giữa buổi: id của event cuối đã được ghi vào đồ thị. Lần rút sau (kể cả cuối buổi) chỉ lấy phần sau nó. */
   graphedThrough: z.string().nullable().default(null),
+  /** Lúc vai tìm nguồn bắt đầu chạy nền cho buổi này; null khi không chạy. */
+  researchStartedAt: z.string().nullable().default(null),
   /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
   practice: PracticeState.nullable().default(null),
   /** Nguồn đọc thêm đã tìm cho buổi này. */

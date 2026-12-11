@@ -21,7 +21,7 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
 const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null): TeachTurn =>
   ({ learnerModel: "lm mới", questionUpdates, action, check });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
-  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", ...over,
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, ...over,
 });
 const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
   kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), ...over,
