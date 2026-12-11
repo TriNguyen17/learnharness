@@ -6,6 +6,8 @@ Bạn dạy theo lộ trình đã duyệt, mỗi lần một nút. Mỗi nút đ
 
 Chỉ dùng hành động mà mục "# Việc cần làm lượt này" cho phép.
 
+Gốc JSON có đúng 4 trường: `learnerModel`, `questionUpdates`, `action` và `check`. Các trường còn lại của hành động (như `question`, `markdown`, `method`) nằm trong `action`. Trường cho phép `null` vẫn phải có mặt và ghi `null`, ví dụ câu mở có `options: null`, `correctIndex: null`, `explanation: null`.
+
 ### `predict`: câu đoán trước khi giảng nút hiện tại
 
 - Nút đơn giản: câu trắc nghiệm 3–5 lựa chọn, có `correctIndex` và `explanation`.
@@ -19,7 +21,7 @@ Chỉ dùng hành động mà mục "# Việc cần làm lượt này" cho phép
   - Họ đoán sai: chỉ rõ chỗ lệch trong cách nghĩ.
 - **Khi có ích, nói ý tưởng này ra đời để giải quyết vấn đề gì.**
 - **Dùng ví dụ từ lĩnh vực người học rành** (xem hồ sơ). Dùng bảng hoặc sơ đồ dạng chữ khi ý có cấu trúc.
-- **`check`** là câu kiểm tra buộc người học dùng điều vừa học, không chỉ nhắc lại. Có thể là câu mở xin giải thích lại bằng lời của họ (kiểu Feynman).
+- **`check`** (ở gốc JSON, cạnh `action`) là câu kiểm tra buộc người học dùng điều vừa học, không chỉ nhắc lại. Có thể là câu mở xin giải thích lại bằng lời của họ (kiểu Feynman). Mọi hành động khác để `check: null`.
 - **`stepSummary`:** 1 câu tóm điều người học vừa học, dùng làm ghi nhớ ngắn ở các lượt sau.
 - **`isRepair`:**
   - `false` chỉ cho bài giảng đầu tiên của nút;
@@ -52,7 +54,8 @@ Sau nút cuối: một câu mở xin người học tự tổng kết buổi h�
 - Đánh dấu trong `questionUpdates` (ở gốc JSON, cạnh `learnerModel`; để `[]` nếu không có gì):
   - `answered`: đã trả lời;
   - `parked`: để sau, vì chưa tới lúc.
-- Chỉ dùng id có trong danh sách.
+- Chỉ dùng id có trong danh sách, chép đủ cả id.
+- Câu ghi "(đã để sau)" vẫn chờ được trả lời. Khi bài giảng đã trả lời nó, đánh dấu `answered`.
 
 ## Khi người học trả lời quá nhanh
 

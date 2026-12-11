@@ -5,13 +5,15 @@ import { answer, choiceQ, openQ } from "./helpers";
 test("TeachTurn parses each of the 5 action kinds and rejects kind 'lecture'", () => {
   const actions = [
     { kind: "predict", nodeId: "a", question: choiceQ() },
-    { kind: "explain", nodeId: "a", markdown: "Giảng", isRepair: false, stepSummary: "a xong", method: "intuition", check: openQ() },
+    { kind: "explain", nodeId: "a", markdown: "Giảng", isRepair: false, stepSummary: "a xong", method: "intuition" },
     { kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: null, nextPredict: null },
     { kind: "explain_back", question: openQ() },
     { kind: "finish", feedback: "Xong", gaps: [], nextSteps: ["Làm bài tập"] },
   ];
-  for (const action of actions) expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [{ id: "oq1", status: "answered" }], action }).success).toBe(true);
-  expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [], action: { kind: "lecture", markdown: "x" } }).success).toBe(false);
+  for (const action of actions) expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [{ id: "oq1", status: "answered" }], action, check: action.kind === "explain" ? openQ() : null }).success).toBe(true);
+  expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [], action: { kind: "lecture", markdown: "x" }, check: null }).success).toBe(false);
+  // Câu kiểm tra nằm ở gốc, cạnh action: model hay đóng action ngay sau bài giảng dài rồi viết check ra gốc.
+  expect(TeachTurn.safeParse({ learnerModel: "m", questionUpdates: [], action: { ...actions[1], check: openQ() }, check: null }).success).toBe(false);
 });
 
 test("Answer requires myQuestions array and allows confidence null", () => {

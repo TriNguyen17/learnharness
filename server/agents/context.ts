@@ -74,9 +74,10 @@ export function formatPlanStatus(s: Session): string {
 }
 
 export function formatOpenQuestions(s: Session): string {
-  const open = s.openQuestions.filter((q) => q.status === "open");
+  // Câu "để sau" vẫn chờ được trả lời: giấu nó đi thì không lượt nào đánh dấu được là đã trả lời.
+  const open = s.openQuestions.filter((q) => q.status !== "answered");
   if (!open.length) return "";
-  return ["# Câu hỏi đang mở", ...open.map((q) => `- (id: ${q.id}) ${q.text}`)].join("\n");
+  return ["# Câu hỏi đang mở", ...open.map((q) => `- (id: ${q.id}) ${q.text}${q.status === "parked" ? " (đã để sau)" : ""}`)].join("\n");
 }
 
 export function formatMaterials(excerpts: string): string {

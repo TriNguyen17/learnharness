@@ -726,7 +726,7 @@ export class Orchestrator {
         model: ref.model, effort: ref.effort, signal: controller.signal,
         meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: s.currentNodeId, nextNodeId: nextNodeId(s) },
         ...(draft ? { onDraft: draft.push } : {}),
-      }, role.schema, (out) => role.check(ctx, out));
+      }, role.schemaFor?.(expect) ?? role.schema, (out) => role.check(ctx, out));
       draft?.stop();
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
 

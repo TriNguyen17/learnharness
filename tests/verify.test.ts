@@ -125,8 +125,8 @@ async function setup(review: (req: EngineRequest) => unknown, on = true) {
     ] };
     if (req.role === "prober") return { learnerModel: "m", action: { kind: "done", summary: "s", assessment: null } };
     if (req.role === "planner") return { learnerModel: "m", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes };
-    if (req.expect === "predict") return { learnerModel: "m", questionUpdates: [], action: { kind: "predict", nodeId: "a", question: choiceQ() } };
-    return { learnerModel: "m", questionUpdates: [], action: { kind: "explain", nodeId: "a", markdown: "Đạo hàm của $x^2$ là $x$.", isRepair: false, stepSummary: "s", method: null, check: choiceQ({ id: "k1" }) } };
+    if (req.expect === "predict") return { learnerModel: "m", questionUpdates: [], action: { kind: "predict", nodeId: "a", question: choiceQ() }, check: null };
+    return { learnerModel: "m", questionUpdates: [], action: { kind: "explain", nodeId: "a", markdown: "Đạo hàm của $x^2$ là $x$.", isRepair: false, stepSummary: "s", method: null }, check: choiceQ({ id: "k1" }) };
   });
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();

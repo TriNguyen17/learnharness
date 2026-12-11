@@ -161,7 +161,7 @@ export function demoResponder(req: EngineRequest): unknown {
       const predict = (id: string) => choice(`(Demo) Đoán trước về "${NODES[id] ?? id}": độ dốc của $y = x^2$ tại $x = 1$ gần với số nào?`, ["1", "2", "4"], 1, "Đạo hàm $2x$ tại 1 bằng 2.", "intuition");
       switch (req.expect) {
         case "predict":
-          return { learnerModel: "Đang vào nút đầu.", questionUpdates: [], action: { kind: "predict", nodeId: node, question: predict(node) } };
+          return { learnerModel: "Đang vào nút đầu.", questionUpdates: [], action: { kind: "predict", nodeId: node, question: predict(node) }, check: null };
         case "explain":
           return {
             learnerModel: "Đã đoán, cần giảng.",
@@ -169,8 +169,8 @@ export function demoResponder(req: EngineRequest): unknown {
             action: {
               kind: "explain", nodeId: node, isRepair: false, method: "intuition", stepSummary: `Đã học: ${NODES[node] ?? node}.`,
               markdown: `**${NODES[node] ?? node}.** Lấy hai điểm rất gần nhau trên đồ thị $y = x^2$. Độ dốc giữa chúng là $\\frac{(x+h)^2 - x^2}{h} = 2x + h$. Khi $h$ nhỏ dần, nó tiến tới $2x$.`,
-              check: choice("Độ dốc của $y = x^2$ tại $x = 3$ là bao nhiêu?", ["3", "6", "9"], 1, "$2 \\cdot 3 = 6$.", "retrieval"),
             },
+            check: choice("Độ dốc của $y = x^2$ tại $x = 3$ là bao nhiêu?", ["3", "6", "9"], 1, "$2 \\cdot 3 = 6$.", "retrieval"),
           };
         case "explain_or_advance":
           return {
@@ -180,12 +180,14 @@ export function demoResponder(req: EngineRequest): unknown {
               kind: "advance", completedNodeId: node, feedback: "Đúng rồi, bạn đã dùng được ý vừa học.",
               nextNodeId, nextPredict: nextNodeId ? predict(nextNodeId) : null,
             },
+            check: null,
           };
         case "explain_back":
           return {
             learnerModel: "Xong mọi nút.",
             questionUpdates: [],
             action: { kind: "explain_back", question: open("Giải thích lại toàn bộ đạo hàm bằng lời của bạn, như cho một người chưa học. Rồi viết 3 điều rút ra và 3 bước tiếp theo.", "feynman") },
+            check: null,
           };
         default:
           return {
@@ -195,6 +197,7 @@ export function demoResponder(req: EngineRequest): unknown {
               kind: "finish", feedback: "(Demo) Bạn giải thích được ý chính.",
               gaps: ["Chưa nói vì sao lấy giới hạn khi h tiến về 0"], nextSteps: ["Thử đạo hàm của $x^3$"],
             },
+            check: null,
           };
       }
     }

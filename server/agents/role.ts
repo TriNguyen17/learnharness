@@ -36,6 +36,8 @@ export type ApplyResult = { session: Session; next: { role: RoleName; expect: Ex
 export interface Role<T> {
   name: RoleName;
   schema: z.ZodType<T>;
+  /** Schema hẹp hơn cho một loại lượt (chỉ các hành động lượt đó được dùng); không có thì dùng schema. */
+  schemaFor?(expect: Expect): z.ZodType<T>;
   prompt(ctx: RoleContext): string;
   check(ctx: RoleContext, out: T): string[];
   apply(ctx: RoleContext, out: T): ApplyResult;
