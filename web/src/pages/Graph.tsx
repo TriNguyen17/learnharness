@@ -160,7 +160,8 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const subjectById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const colorOf = (c: Claim) => (c.subjectId && subjectById.get(c.subjectId)?.color) || NEUTRAL;
   const sessionTitles = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions]);
-  const claims = useMemo(() => (g?.claims ?? []).filter((c) => !subject || (subject === "_none" ? !c.subjectId : c.subjectId === subject)), [g, subject]);
+  // Môn đã xóa mà mệnh đề còn giữ id (dữ liệu cũ) cũng tính là chưa xếp môn.
+  const claims = useMemo(() => (g?.claims ?? []).filter((c) => !subject || (subject === "_none" ? !c.subjectId || !subjectById.has(c.subjectId) : c.subjectId === subject)), [g, subject, subjectById]);
   const edges = useMemo(() => {
     const ids = new Set(claims.map((c) => c.id));
     return (g?.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to));

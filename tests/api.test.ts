@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -302,6 +302,27 @@ test("subject library: add and remove files; a new session in that subject sees 
   expect((await del.json()).materials).toEqual([]);
   expect((await t.json("DELETE", `/api/subjects/${sub.id}/materials/nope`)).status).toBe(404);
   expect((await t.app.request(`/api/subjects/khong-co/materials`, { method: "POST", body: f })).status).toBe(404);
+});
+
+test("deleting a subject removes its library files; its claims and cards stay, with no subject", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const f = new FormData();
+  f.append("file", new File(["Giới hạn dạng 0/0."], "gt.md"));
+  expect((await t.app.request(`/api/subjects/${sub.id}/materials`, { method: "POST", body: f })).status).toBe(201);
+  const lib = join(t.dir, "materials", `subject-${sub.id}`);
+  expect((await readdir(lib)).length).toBe(1);
+  const at = "2026-12-01T00:00:00.000Z";
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [
+    { id: "c1", text: "Đạo hàm là giới hạn", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 1, total: 1 }, createdAt: at, updatedAt: at },
+    { id: "c2", text: "Khác môn", kind: "concept", subjectId: "khac", sources: [], evidence: { correct: 1, total: 1 }, createdAt: at, updatedAt: at },
+  ] }, out: null }));
+  expect((await t.json("POST", "/api/cards", { front: "Hỏi", back: "Đáp", kind: "basic", subjectId: sub.id })).status).toBe(201);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  await expect(readdir(lib)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await t.orch.graph.load()).claims.map((c) => [c.id, c.subjectId])).toEqual([["c1", null], ["c2", "khac"]]);
+  const cards = await (await t.json("GET", "/api/cards")).json();
+  expect(cards.map((c: { subjectId: string | null }) => c.subjectId)).toEqual([null]);
 });
 
 

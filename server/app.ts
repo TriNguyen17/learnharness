@@ -347,7 +347,11 @@ export function createApp(d: AppDeps): Hono {
   });
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
   app.delete("/api/subjects/:id", async (c) => {
-    await subjects.remove(c.req.param("id"));
+    const id = c.req.param("id");
+    await subjects.remove(id);
+    // Mệnh đề và thẻ của môn vẫn giữ, thành "chưa xếp môn".
+    await graphStore.change((g) => ({ graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }));
+    await cards.clearSubject(id);
     return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {

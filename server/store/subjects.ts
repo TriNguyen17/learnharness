@@ -5,7 +5,7 @@ import { SUBJECT_COLORS, fold } from "../../shared/subjects";
 import { Roadmap } from "../../shared/roadmap";
 import { MaterialMeta, Source } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
-import { deleteMaterialText, saveMaterialText } from "./materials";
+import { deleteAllMaterials, deleteMaterialText, saveMaterialText } from "./materials";
 
 export const MAX_SUBJECT_MATERIALS = 200;
 /** Thư mục chữ tài liệu của kho môn, cạnh thư mục của từng buổi học. */
@@ -96,12 +96,14 @@ export class SubjectStore {
     });
   }
 
-  remove(id: string): Promise<void> {
-    return this.change((f) => {
+  /** Xóa môn, gỡ các buổi khỏi môn và xóa kho tài liệu của môn. */
+  async remove(id: string): Promise<void> {
+    await this.change((f) => {
       if (!f.subjects.some((s) => s.id === id)) throw new SubjectNotFound();
       f.subjects = f.subjects.filter((s) => s.id !== id);
       for (const [k, v] of Object.entries(f.assignments)) if (v === id) delete f.assignments[k];
     });
+    await deleteAllMaterials(this.dir, subjectOwner(id));
   }
 
   /** Thêm tài liệu vào kho môn: ghi chữ trước, rồi ghi thông tin mô tả. */
