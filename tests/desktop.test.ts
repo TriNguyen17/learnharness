@@ -10,7 +10,7 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   isExternal(url: string, base: string): boolean;
   isAppUrl(url: string, base: string): boolean;
   stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
-  lockRendererNetwork(app: unknown): void;
+  lockRendererNetwork(app: unknown, port: number): void;
 };
 
 test("serveArgs starts serve.sh in the right distro with port and node", () => {
@@ -112,14 +112,18 @@ test("isExternal lets obsidian://open links through to Obsidian, but no other cu
   expect(lib.isExternal("ms-settings:privacy", base)).toBe(false);
 });
 
-test("lockRendererNetwork: the window reaches only this machine, and WebRTC may not send UDP around the proxy", () => {
+test("lockRendererNetwork: the window reaches only the app's server, resolves no names, and WebRTC may not send UDP around the proxy", () => {
   const switches: [string, string][] = [];
   let onCreated: ((e: unknown, wc: { setWebRTCIPHandlingPolicy(p: string): void }) => void) | null = null;
   lib.lockRendererNetwork({
     commandLine: { appendSwitch: (k: string, v: string) => switches.push([k, v]) },
     on: (ev: string, fn: typeof onCreated) => { if (ev === "web-contents-created") onCreated = fn; },
+  }, 4321);
+  expect(Object.fromEntries(switches)).toEqual({
+    "proxy-server": "http://127.0.0.1:9",
+    "proxy-bypass-list": "<-loopback>;127.0.0.1:4321",
+    "host-resolver-rules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
   });
-  expect(Object.fromEntries(switches)).toEqual({ "proxy-server": "http://127.0.0.1:9", "proxy-bypass-list": "127.0.0.1;localhost;[::1]" });
   const policies: string[] = [];
   onCreated!({}, { setWebRTCIPHandlingPolicy: (p) => policies.push(p) });
   expect(policies).toEqual(["disable_non_proxied_udp"]);

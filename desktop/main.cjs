@@ -11,7 +11,7 @@ const stateFile = path.join(app.getPath("userData"), "window.json");
 
 app.setName("LearnHarness");
 app.setAppUserModelId("LearnHarness");
-lockRendererNetwork(app);
+lockRendererNetwork(app, cfg.port);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;

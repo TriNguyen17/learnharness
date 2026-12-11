@@ -53,8 +53,10 @@ export function sanitizeSvg(input: string): string | null {
 
 /**
  * Script chạy trước demo: CSP không chặn WebRTC (Chromium chưa có chỉ thị nào cho nó), nên gỡ RTCPeerConnection khỏi
- * trang demo. Demo vẫn lách được bằng một khung con srcdoc có script riêng; lớp chặn đủ nằm ở app desktop
- * (lockRendererNetwork trong desktop/lib.cjs). Lớp này che trường hợp thường gặp, kể cả khi mở app bằng trình duyệt.
+ * trang demo. Demo vẫn lách được bằng một khung con srcdoc có script riêng. CSP và x-dns-prefetch-control cũng không
+ * chặn được <link rel="dns-prefetch"> (đã đo bằng NetLog trên Electron 45): tên miền do demo đặt vẫn được tra DNS.
+ * Lớp chặn đủ nằm ở app desktop (lockRendererNetwork trong desktop/lib.cjs); lớp này che trường hợp thường gặp, kể cả
+ * khi mở app bằng trình duyệt.
  */
 export const NO_WEBRTC = `<script>for(const k of ["RTCPeerConnection","webkitRTCPeerConnection"])try{delete window[k]}catch(e){}</script>`;
 
