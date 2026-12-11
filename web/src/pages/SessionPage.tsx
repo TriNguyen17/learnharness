@@ -153,12 +153,13 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   useEffect(() => { api.methods().then((ms) => setMethods(new Map(ms.map((m) => [m.id, m])))).catch(() => {}); }, []);
   useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
   // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
-  const anchored = useRef(false);
+  // Nhớ neo đã cuộn tới, để mở neo khác trong cùng buổi (cùng component) vẫn cuộn.
+  const anchored = useRef<string | null>(null);
   const seen = useRef<number | null>(null);
   useEffect(() => {
     if (!s) return;
-    if (eventId && !anchored.current) {
-      anchored.current = true;
+    if (eventId && anchored.current !== eventId) {
+      anchored.current = eventId;
       setTimeout(() => document.getElementById(`ev-${eventId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
       return;
     }

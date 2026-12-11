@@ -66,12 +66,13 @@ export function useFocus(sessionId: string, cfg: Cfg | null, autoRitual: boolean
     else sessionStorage.setItem(storeKey(sessionId), JSON.stringify({ phase, endAt, paused, intention } satisfies Saved));
   }, [sessionId, phase, endAt, paused, intention]);
 
-  // Mỗi buổi chỉ tự mời một lần trong lần mở app này.
+  // Mỗi buổi chỉ tự mời một lần trong lần mở app này, và không mời khi đang có phiên chạy dở (mời sẽ xóa đồng hồ đó).
   useEffect(() => {
     if (!cfg?.enabled || !autoRitual) return;
     const key = `lh.focus.asked.${sessionId}`;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
+    if (saved) return;
     setPhase("ritual");
   }, [cfg?.enabled, autoRitual, sessionId]);
 
@@ -116,7 +117,7 @@ export function useFocus(sessionId: string, cfg: Cfg | null, autoRitual: boolean
     openRitual: () => setPhase("ritual"),
     start,
     pause: () => setPaused(endAt - Date.now()),
-    resume: () => { if (paused !== null) { setEndAt(Date.now() + paused); setPaused(null); } },
+    resume: () => { if (paused !== null) { const t = Date.now(); setEndAt(t + paused); setNow(t); setPaused(null); } },
     stop,
     endBreak: () => setPhase("recall"),
     takeBreak: () => { if (cfg) { setEndAt(Date.now() + cfg.breakMinutes * 60_000); setNow(Date.now()); setPhase("break"); } },

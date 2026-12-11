@@ -69,11 +69,15 @@ export function VoicePage({ id }: { id: string }) {
     start();
     const cancel = () => { if (!sent.current) navigator.sendBeacon(`/api/voice/${id}/cancel`); };
     window.addEventListener("pagehide", cancel);
-    // App hủy phiên nghe (bấm lại nút mic) hoặc vé hết hạn: thôi nghe và đóng cửa sổ, không để micro mở.
+    // App hủy phiên nghe (bấm lại nút mic), vé hết hạn, hoặc server đã tắt (mất kết nối 3 lần liền):
+    // thôi nghe và đóng cửa sổ, không để micro mở.
+    let fails = 0;
     const watch = setInterval(async () => {
       if (sent.current) return;
-      const r = await fetch(`/api/voice/${id}/state`).then((x) => x.json() as Promise<{ status: string }>, () => null);
-      if (r && (r.status === "cancelled" || r.status === "missing") && !sent.current) {
+      const r = await fetch(`/api/voice/${id}/state`).then((x) => (x.ok ? (x.json() as Promise<{ status: string }>) : null), () => null).catch(() => null);
+      fails = r ? 0 : fails + 1;
+      const over = r ? r.status === "cancelled" || r.status === "missing" : fails >= 3;
+      if (over && !sent.current) {
         sent.current = true;
         rec.current?.stop();
         window.close();
