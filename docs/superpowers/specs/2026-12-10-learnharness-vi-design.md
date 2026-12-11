@@ -870,3 +870,13 @@ Lần này Gemini soát bốn phần đã nhờ từ lần 10: thẻ ôn và l�
 
 Không làm, kèm lý do:
 - **Kiểm hai mặt của bản sửa cả khi thẻ đạt** (đề xuất của Gemini): khi thẻ đạt, màn hình không dùng bản sửa, nên bắt AI trả lời lại chỉ tốn thêm một lượt.
+
+## Sửa theo review ngoài lần 13 (Gemini, commit b63e347)
+
+Lần này Gemini soát năm phần mà từ lần 9 chưa lần nào nêu tên file: đồ thị kiến thức, lưu buổi học và cập nhật trực tiếp, ngữ cảnh gửi cho AI, hiển thị nội dung do AI sinh ra, khởi động và tắt app cùng micro. Gemini đánh giá cả hai bản sửa lần 12 đạt, đồng ý với mục "Không làm" của lần 12, và không thấy lỗi mới. Những gì Gemini dẫn làm bằng chứng đã được kiểm lại với code, ví dụ mọi chỗ đọc cài đặt trên server đều qua `loadSettings`. Năm phần trên chưa được soát lại độc lập.
+
+Gemini nhắc một việc spec đã ghi ở mục `PiAiEngine`: chưa thử một lượt dạy với key Gemini thật, nên chưa biết bản nháp qua `toolcall_delta` hiện ra thế nào. Việc này cần key thật, chưa làm được.
+
+Đã sửa: không có.
+
+Không làm, kèm lý do: không có.
