@@ -166,6 +166,8 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
       return;
     }
     if (eventId) return;
+    // Đã bỏ neo khỏi địa chỉ (trang không mount lại): quên neo cũ, để quay lại đúng neo đó (nút Back) vẫn cuộn tới.
+    anchored.current = null;
     // Có bài giảng / bài luyện / tổng kết mới: cuộn tới đầu của nó để đọc từ trên xuống, không đẩy nó trôi lên.
     const prev = seen.current;
     seen.current = s.events.length;

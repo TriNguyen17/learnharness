@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_MATERIALS_PER_SESSION, isAccepted } from "../../shared/filetypes";
 
-/** Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. */
-export type DropTarget = { label: string; onFiles: (files: File[]) => void };
+/** Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định như một buổi học). */
+export type DropTarget = { label: string; onFiles: (files: File[]) => void; limit?: number };
 const stack: { current: DropTarget }[] = [];
 
 export function currentTarget(): DropTarget | null {
@@ -48,12 +48,15 @@ const MAX_SCAN = 3000;
 
 type Walk = { files: File[]; skipped: number; scanned: number; limit: number };
 
-/** Duyệt một mục: chỉ đọc file app nhận được, dừng khi đủ limit hoặc đã duyệt MAX_SCAN mục; file lỗi thì bỏ qua. */
+/**
+ * Duyệt một mục: chỉ đọc file app nhận được, dừng khi đã duyệt MAX_SCAN mục; file lỗi thì bỏ qua. Đủ limit thì không
+ * đọc thêm nhưng vẫn đếm các file còn lại vào skipped, để người học biết có file không được lấy.
+ */
 async function walk(e: Entry, w: Walk): Promise<void> {
-  if (w.files.length >= w.limit || w.scanned >= MAX_SCAN || e.name.startsWith(".")) return;
+  if (w.scanned >= MAX_SCAN || e.name.startsWith(".")) return;
   w.scanned++;
   if (e.isFile && e.file) {
-    if (!isAccepted(e.name)) return void w.skipped++;
+    if (!isAccepted(e.name) || w.files.length >= w.limit) return void w.skipped++;
     try {
       w.files.push(await new Promise<File>((ok, err) => e.file!(ok, err)));
     } catch {
@@ -70,7 +73,7 @@ async function walk(e: Entry, w: Walk): Promise<void> {
       }
       if (!batch.length) break;
       for (const c of batch) await walk(c, w);
-      if (w.files.length >= w.limit || w.scanned >= MAX_SCAN) return;
+      if (w.scanned >= MAX_SCAN) return;
     }
   }
 }

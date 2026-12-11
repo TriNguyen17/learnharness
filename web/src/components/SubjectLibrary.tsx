@@ -1,6 +1,6 @@
 import { FileText, Library, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB } from "../../../shared/filetypes";
+import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS } from "../../../shared/filetypes";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
 import { useDropTarget, useUploader } from "../drop";
@@ -19,7 +19,7 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
     await api.addSubjectMaterial(subject.id, f);
     libraryChanged();
   });
-  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, onFiles: up.add });
+  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, onFiles: up.add, limit: Math.max(0, MAX_SUBJECT_MATERIALS - subject.materials.length) });
   const total = subject.materials.reduce((n, m) => n + m.chars, 0);
   return (
     <Card>

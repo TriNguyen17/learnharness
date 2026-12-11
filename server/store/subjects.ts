@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
+import { MAX_SUBJECT_MATERIALS } from "../../shared/filetypes";
 import { SUBJECT_COLORS, fold } from "../../shared/subjects";
 import { Roadmap } from "../../shared/roadmap";
 import { MaterialMeta, Source } from "../../shared/schemas";
 import { readJson, writeJsonAtomic } from "./files";
 import { deleteAllMaterials, deleteMaterialText, saveMaterialText } from "./materials";
 
-export const MAX_SUBJECT_MATERIALS = 200;
+export { MAX_SUBJECT_MATERIALS };
 /** Thư mục chữ tài liệu của kho môn, cạnh thư mục của từng buổi học. */
 export const subjectOwner = (subjectId: string) => `subject-${subjectId}`;
 

@@ -27,7 +27,7 @@ export function DropOverlay() {
       setLabel(null);
       let got: Awaited<ReturnType<typeof collectFiles>>;
       try {
-        got = await collectFiles(e.dataTransfer!);
+        got = await collectFiles(e.dataTransfer!, currentTarget()?.limit);
       } catch (err) {
         setNote(`Không đọc được các file vừa thả: ${(err as Error).message}`);
         return;

@@ -29,4 +29,6 @@ export const KIND_LABEL: Record<MaterialKind, string> = {
 };
 
 export const MAX_MATERIALS_PER_SESSION = 30;
+/** Số file tối đa trong kho tài liệu của một môn. */
+export const MAX_SUBJECT_MATERIALS = 200;
 export const MAX_FILE_MB = 20;

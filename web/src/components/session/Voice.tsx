@@ -32,7 +32,19 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
   onTextRef.current = onText;
   const C = Ctor();
   const lh = desktop();
-  useEffect(() => () => rec.current?.stop(), []);
+  // Đang nghe qua cửa sổ Chrome của app desktop không, và nút còn trên trang không.
+  const listening = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      rec.current?.stop();
+      // Rời trang hay gửi bài lúc đang nghe: hủy vé nghe để cửa sổ Chrome đóng và tắt micro ngay, thay vì nghe tiếp
+      // tới 3 phút và chặn nút micro ở chỗ khác ("Đang nghe ở một cửa sổ khác.").
+      if (listening.current) void desktop()?.cancelListen?.();
+    };
+  }, []);
   if (!C && !lh) return null;
 
   const toggle = async () => {
@@ -41,13 +53,16 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
       if (on) return void lh.cancelListen?.();
       setError(null);
       setOn(true);
+      listening.current = true;
       try {
         const text = await lh.listen();
-        if (text) onTextRef.current(text);
+        // Nút đã bị gỡ thì bỏ chữ: ô nhập của nó không còn trên trang.
+        if (text && mounted.current) onTextRef.current(text);
       } catch (e) {
-        setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+        if (mounted.current) setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
       } finally {
-        setOn(false);
+        listening.current = false;
+        if (mounted.current) setOn(false);
       }
       return;
     }
