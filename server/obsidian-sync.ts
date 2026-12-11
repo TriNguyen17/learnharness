@@ -166,7 +166,7 @@ export function applyClaimNote(
 }
 
 /**
- * Ghi note do app quản lý vào dir/file. Tên file đổi (tiêu đề hoặc câu mệnh đề đổi) thì mang nội dung cũ sang
+ * Ghi note do app quản lý vào dir/file. Tên file đổi (tiêu đề buổi học đổi; note mệnh đề giữ tên từ lần ghi đầu) thì mang nội dung cũ sang
  * để giữ phần ghi chú của người học, rồi xóa file cũ (chỉ khi đó là note của app).
  */
 async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string): Promise<{ text: string; mtime: number }> {
@@ -446,7 +446,7 @@ export class ObsidianSync implements Exporter {
   }
 
   /**
-   * Ghi note của các mệnh đề `ids` và hàng xóm của chúng; đổi tên file khi câu mệnh đề đổi.
+   * Ghi note của các mệnh đề `ids` và hàng xóm của chúng. Tên file giữ nguyên từ lần ghi đầu, kể cả khi câu mệnh đề đổi.
    * Mệnh đề đang chờ xác nhận xóa không bao giờ được ghi lại: người học đã xóa note đó và chưa quyết định.
    */
   private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[]): Promise<void> {

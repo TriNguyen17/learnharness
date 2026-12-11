@@ -794,3 +794,22 @@ Không làm, kèm lý do:
 - **Truyền tín hiệu hủy vào vòng chờ của `waitVoice`:** không cần.
   - Hủy vé thì server đánh thức ngay lượt hỏi đang chờ (`VoiceRelay.put` gọi các waiter), nên vòng chờ thoát ngay.
   - Khi đóng app, `app.exit(0)` kết thúc tiến trình, không đợi lượt hỏi đó.
+
+## Sửa theo review ngoài lần 9 (Gemini, commit 9087a41)
+
+Gemini đánh giá bản sửa lần 8 phần lớn là đạt, và đồng ý với cả ba mục "Không làm" của lần 8. Hai mục chưa đủ: frontmatter rỗng và nút "Đồng bộ ngay" khi đổi vault. Mỗi phát hiện được kiểm lại với code trước khi sửa. Mỗi bản sửa có test trượt khi bỏ bản sửa, đạt khi có, trừ phần giao diện. Đã sửa:
+- **Frontmatter rỗng (dòng `---` rồi `---` ngay dòng sau):**
+  - Khối này không được nhận ra, nên phần thân note tới đường kẻ ngang `---` đầu tiên bị coi là frontmatter. Khi nhập ghi chú, phần đó bị cắt mất trước khi gửi cho AI.
+  - Lỗi có từ trước lần 8: các biểu thức cũ trong `cleanNote` và `isManaged` cũng vậy.
+  - Nay `splitFrontmatter` thử khối rỗng trước. Gemini đề xuất tìm dòng mở và dòng đóng theo hai bước; một biểu thức có phần nội dung tùy chọn, được thử bỏ qua trước, cho cùng kết quả.
+- **Lượt ghi đồ thị bị gián đoạn vì server tắt đột ngột:**
+  - `recover()` chuyển lượt đó thành lỗi như mọi lượt khác, nên khung lỗi che phần cuối buổi (lịch ôn, luyện tập, thẻ ôn). Muốn thấy lại phải bấm "Thử lại", tức chạy thêm một lượt AI.
+  - Nay lượt đó được xử lý như khi nó lỗi lúc đang chạy: buổi rảnh, kèm ghi chú bảo bấm "Ghi vào đồ thị". Hai chỗ dùng chung một hàm.
+  - Gemini nói người học bị kẹt nếu "Thử lại" cũng lỗi. Không đúng: lượt ghi đồ thị lỗi thì nhánh `catch` của `turn` đã đưa buổi về trạng thái rảnh.
+- **Liệt kê note trong vault để nhập:** một lối tắt gãy, hay một file vừa bị xóa trong lúc liệt kê, làm cả danh sách lỗi 500. Nay file đó bị bỏ qua. Lối tắt trỏ vào thư mục cũng bị bỏ qua; trước đây nó hiện như một note.
+- **Nút "Đồng bộ ngay" khi đổi vault:** kết quả về trễ của vault cũ không còn ghi đè trạng thái của vault mới trong Cài đặt. Lần tải trạng thái và nút này dùng chung một bộ đếm lượt.
+- **Tài liệu nói khác code:**
+  - Chú thích của `writeClaims` và `writeRenamed` còn nói note mệnh đề đổi tên khi câu mệnh đề đổi. Thực tế tên file giữ nguyên từ lần ghi đầu.
+  - README: thư mục `%LOCALAPPDATA%\LearnHarness` nay chứa app desktop và hồ sơ Chrome cho nút micro, không còn launcher cũ. Danh sách file dữ liệu thêm `subjects.json`, `focus.json` và `backups/`.
+
+Không làm, kèm lý do: không có.

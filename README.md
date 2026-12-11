@@ -62,8 +62,8 @@ npm run smoke               # gọi thử Claude một lần
 
 ## Dữ liệu nằm ở đâu
 
-- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `graph.json`, `cards.json`, `obsidian-sync.json`, `materials/` (chữ trích từ tài liệu), `server.log`, và `keys.json` (API key, quyền chỉ bạn đọc).
-- Launcher và hồ sơ trình duyệt riêng của app: `%LOCALAPPDATA%\LearnHarness` trên Windows.
+- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `graph.json`, `cards.json`, `subjects.json`, `focus.json`, `obsidian-sync.json`, `materials/` (chữ trích từ tài liệu của buổi học và kho tài liệu của môn), `backups/` (bản sao lưu mỗi ngày của các file nhỏ, giữ 7 ngày, không gồm `keys.json`), `server.log`, và `keys.json` (API key, quyền chỉ bạn đọc).
+- App desktop (`app\`) và hồ sơ Chrome riêng cho nút micro (`voice\`): `%LOCALAPPDATA%\LearnHarness` trên Windows.
 
 ## Lưu ý riêng tư và sử dụng
 
