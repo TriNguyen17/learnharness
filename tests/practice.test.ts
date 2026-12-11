@@ -10,7 +10,7 @@ import { InputError, Orchestrator } from "../server/orchestrator";
 import { GraphStore } from "../server/store/graph";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
-import { loadSettings } from "../server/store/settings";
+import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import { SubjectStore } from "../server/store/subjects";
 import type { Claim } from "../shared/graph";
 
@@ -131,6 +131,31 @@ test("the coach sees the checked sources of the subject, like the planner and th
     sources: [{ title: "Giáo trình Giải tích", url: "https://example.com/gt", type: "book" as const, why: "đủ bài tập", level: "beginner" as const, priority: 1, link: "ok" as const, checkedAt: "t" }],
   };
   expect(coach.prompt(ctx)).toContain("[Giáo trình Giải tích](https://example.com/gt)");
+});
+
+test("a new exercise lists the one just done under earlier exercises, not again as the current one; the verbatim rounds count only attempts and replies", async () => {
+  const t = await setup();
+  const practice = { claimIds: ["c2"], level: 2, solved: 1, attempts: 2, hintsUsed: 0, exHints: 0, exOffTrack: 0 };
+  const ex = { type: "exercise", exerciseKind: "apply", level: 2, markdown: "BÀI MỘT: tính đạo hàm", claimIds: ["c2"] };
+  const attempt = (text: string) => ({ type: "attempt", text, wantHint: false, solution: false });
+  const reply = (verdict: string) => ({ type: "coach", verdict, hint: "", feedback: `phản hồi ${verdict}`, solution: null });
+  const ctx = (events: unknown[], expect: "exercise" | "coach") => ({
+    session: { events, practice } as never, profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null },
+    settings: DEFAULT_SETTINGS, expect, now: "n", newId: () => "i", materials: [],
+  });
+  const next = coach.prompt(ctx([ex, attempt("thử một"), reply("progress"), attempt("thử hai"), reply("solved")], "exercise"));
+  expect(next).toContain("# Các bài trước\n- vận dụng, level 2: giải được");
+  expect(next).toContain("Chọn loại bài khác các bài trước");
+  expect(next).not.toContain("# Bài hiện tại");
+  expect(next).not.toContain("BÀI MỘT");
+  // Lượt phản hồi vẫn thấy bài đang làm; tranh minh họa hay ghi chú lúc nghỉ không chiếm chỗ của 4 vòng nộp–phản hồi gần nhất.
+  const rounds = [1, 2, 3, 4].flatMap((i) => [attempt(`thử ${i}`), reply("progress")]);
+  const extras = [{ type: "illustration" }, { type: "reflection", text: "ghi chú" }];
+  const respond = coach.prompt(ctx([ex, ...rounds.slice(0, 4), ...extras, ...rounds.slice(4), attempt("thử năm")], "coach"));
+  expect(respond).toContain("# Bài hiện tại (vận dụng, level 2)\nBÀI MỘT");
+  expect(respond).not.toContain("# Các bài trước");
+  expect(respond).toContain("## Các vòng trước (tóm tắt)\n- Người học: thử 1\n");
+  expect(respond).toContain("## Người học\nthử 2");
 });
 
 test("no claims to practise → InputError; practising a single claim by id works", async () => {

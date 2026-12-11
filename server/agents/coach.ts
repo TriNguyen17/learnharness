@@ -15,10 +15,12 @@ export function nextLevel(level: number, verdict: CoachVerdict, exHints: number,
   return level;
 }
 
-/** Các event của bài hiện tại (từ event exercise cuối). */
+/** Bài hiện tại (event exercise cuối) và các vòng nộp–phản hồi của nó. Chỉ giữ attempt và coach: tranh minh họa hay ghi chú
+ *  lúc nghỉ nằm xen giữa không được chiếm chỗ của các vòng giữ nguyên văn. */
 function currentExercise(s: Session) {
   const i = s.events.findLastIndex((e) => e.type === "exercise");
-  return i < 0 ? { ex: null, after: [] as Session["events"] } : { ex: s.events[i], after: s.events.slice(i + 1) };
+  if (i < 0) return { ex: null, after: [] as Session["events"] };
+  return { ex: s.events[i], after: s.events.slice(i + 1).filter((e) => e.type === "attempt" || e.type === "coach") };
 }
 
 /** Giữ nguyên văn 4 vòng nộp–phản hồi gần nhất (8 sự kiện); các vòng trước chỉ tóm tắt, để prompt không phình khi kẹt lâu. */
@@ -39,16 +41,19 @@ export const coach: Role<CoachTurn> = {
     const s = ctx.session;
     const p = s.practice!;
     const claims = ctx.practice?.claims ?? [];
-    const { ex, after } = currentExercise(s);
+    // Ra bài mới thì bài vừa làm đã xong: nó vào danh sách các bài trước, không gửi lại nguyên văn như bài hiện tại.
+    const newExercise = ctx.expect === "exercise";
+    const { ex, after } = newExercise ? { ex: null, after: [] } : currentExercise(s);
     const done: string[] = [];
     let cur: { kind: string; level: number; verdict: string } | null = null;
     for (const e of s.events) {
       if (e.type === "exercise") { if (cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`); cur = { kind: KIND_VI[e.exerciseKind], level: e.level, verdict: "chưa xong" }; }
       if (e.type === "coach" && cur) cur.verdict = VERDICT_VI[e.verdict];
     }
+    if (newExercise && cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`);
     const lastAttempt = after.findLast((e) => e.type === "attempt");
     const task =
-      ctx.expect === "exercise"
+      newExercise
         ? `Ra một bài mới ở level ${p.level}. ${done.length ? "Chọn loại bài khác các bài trước nếu hợp." : ""} \`claimIds\` là các mệnh đề bài này luyện.`
         : ctx.expect === "practice_finish"
           ? "Người học kết thúc buổi luyện. Viết `summary` (đã vững gì, còn yếu gì, dựa trên các bài ở trên) và `project`: gợi ý một dự án nhỏ để làm ra sản phẩm dùng các ý này."
