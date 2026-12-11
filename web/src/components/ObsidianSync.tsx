@@ -12,6 +12,7 @@ function useSyncStatus(dep?: unknown) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Mỗi lần dep đổi (đổi vault) là một lượt mới: kết quả về trễ của lượt trước, kể cả của nút "Đồng bộ ngay", bị bỏ qua.
+  // Rời trang cũng kết thúc lượt, để thao tác còn chờ không gọi after() (tải lại đồ thị) cho trang đã đóng.
   const gen = useRef(0);
   useEffect(() => {
     const g = ++gen.current;
@@ -19,6 +20,7 @@ function useSyncStatus(dep?: unknown) {
     setError(null);
     setBusy(false);
     api.obsidianSync().then((x) => { if (gen.current === g) setSt(x); }, (e) => { if (gen.current === g) setError((e as Error).message); });
+    return () => { gen.current++; };
   }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
     const g = gen.current;
