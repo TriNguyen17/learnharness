@@ -199,8 +199,11 @@ export class Orchestrator {
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
    * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string }): Promise<Session> {
     const g = await this.graph.load();
+    const focus = i.focus?.trim() || null;
+    const own = i.ownProblem?.trim() || null;
+    if (own) return this.createOwnProblemSession(own, focus, i.claimIds ?? [], i.subjectId ?? null);
     let picked = i.claimIds?.length ? g.claims.filter((c) => i.claimIds!.includes(c.id))
       : i.sessionId ? g.claims.filter((c) => c.sources.some((x) => x.sessionId === i.sessionId))
       : g.claims.filter((c) => !i.subjectId || c.subjectId === i.subjectId);
@@ -219,7 +222,8 @@ export class Orchestrator {
       for (let round = 0; round < perSubject && out.length < 5; round++) for (const g of groups.values()) if (g[round] && out.length < 5) out.push(g[round]);
       picked = out;
     }
-    picked = picked.slice(0, 5);
+    // Người học tự chọn thì luyện đủ số đã chọn (API giới hạn 10); app tự chọn thì 5 mệnh đề yếu nhất.
+    picked = picked.slice(0, i.claimIds?.length ? 10 : 5);
     if (!picked.length) throw new InputError("Chưa có mệnh đề nào để luyện. Học xong một buổi để AI ghi kiến thức vào đồ thị trước.");
     const subjects = new Set(picked.map((c) => c.subjectId));
     const subjectId = i.subjectId ?? (subjects.size === 1 ? picked.find((c) => c.subjectId)?.subjectId ?? null : null);
@@ -228,9 +232,24 @@ export class Orchestrator {
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
       goal: picked.map((c) => c.text).join("\n"), phase: "practice",
-      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave },
+      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave, focus, ownProblem: null },
     });
     if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
+    return this.start(s, "coach", "exercise");
+  }
+
+  /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */
+  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null): Promise<Session> {
+    const g = await this.graph.load();
+    const picked = g.claims.filter((c) => claimIds.includes(c.id)).slice(0, 10);
+    const head = own.replace(/[$#*_`>\s]+/g, " ").trim();
+    const title = `Bài của tôi: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}`;
+    const s = this.blank("practice", title, this.now(), {
+      goal: own.slice(0, 2_000), phase: "practice",
+      practice: { claimIds: picked.map((c) => c.id), level: 3, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus, ownProblem: own },
+    });
+    const sid = subjectId ?? (new Set(picked.map((c) => c.subjectId)).size === 1 ? picked[0]?.subjectId ?? null : null);
+    if (sid && (await this.subjects.load()).subjects.some((x) => x.id === sid)) await this.subjects.assign(s.id, sid);
     return this.start(s, "coach", "exercise");
   }
 

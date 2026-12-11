@@ -24,7 +24,7 @@ const learned = (id: string, correct: boolean, repairs: number): Session => make
 });
 
 test("behaviorStats summarises accuracy by question type, repairs, practice and cards without any AI call", () => {
-  const practice = makeSession({ id: "p", kind: "practice", phase: "done", practice: { claimIds: [], level: 4, solved: 3, attempts: 5, hintsUsed: 2, exHints: 0, exOffTrack: 0, interleave: false } });
+  const practice = makeSession({ id: "p", kind: "practice", phase: "done", practice: { claimIds: [], level: 4, solved: 3, attempts: 5, hintsUsed: 2, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null } });
   const st = behaviorStats({
     sessions: [learned("a", true, 0), learned("b", false, 2), practice],
     cards: [{ srs: { lapses: 3, reps: 5 } }, { srs: { lapses: 0, reps: 2 } }],
@@ -38,7 +38,7 @@ test("behaviorStats summarises accuracy by question type, repairs, practice and 
 });
 
 test("a practice session with no attempt yet is reported as such, not as \"null\" hints per attempt", () => {
-  const practice = makeSession({ id: "p", kind: "practice", phase: "practice", practice: { claimIds: [], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false } });
+  const practice = makeSession({ id: "p", kind: "practice", phase: "practice", practice: { claimIds: [], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null } });
   const text = formatBehavior(behaviorStats({ sessions: [practice], cards: [], focus: [] }));
   expect(text).toContain("- Luyện tập: 1 buổi");
   expect(text).toContain("chưa nộp lần nào");

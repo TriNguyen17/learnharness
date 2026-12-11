@@ -7,7 +7,7 @@ import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
 import { premisesOf } from "../shared/graph";
 import { reviewSchedule } from "../shared/review";
-import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
+import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError } from "./materials";
 import { METHODS } from "./methods/catalog";
@@ -245,7 +245,10 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true });
   });
   app.post("/api/practice", async (c) => {
-    const i = await body(c, z.strictObject({ claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional() }));
+    const i = await body(c, z.strictObject({
+      claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional(),
+      focus: z.string().max(MAX_PRACTICE_FOCUS).optional(), ownProblem: z.string().max(MAX_OWN_PROBLEM).optional(),
+    }));
     return c.json(await d.orch.createPracticeSession(i), 201);
   });
   /** Chép chữ từ một file (ảnh bài làm viết tay…) mà không lưu lại; dùng để điền vào ô suy nghĩ. */

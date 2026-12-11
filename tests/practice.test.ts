@@ -215,3 +215,30 @@ test("interleaving within one subject (filtered, or all weak claims in one subje
   expect(prompt).toContain("buổi luyện xen kẽ:");
   expect(prompt).not.toContain("nhiều môn");
 });
+
+test("picked claims are all practised (up to 10), and the learner's focus reaches the coach prompt", async () => {
+  const t = await setup();
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return exercise(); });
+  const s = await t.orch.createPracticeSession({ claimIds: ["c1", "c2", "c3", "c4"], focus: "thiên về chứng minh" });
+  await t.orch.idle(s.id);
+  const p = (await t.sessions.load(s.id))!.practice!;
+  expect(p.claimIds.sort()).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(p.focus).toBe("thiên về chứng minh");
+  expect(prompt).toContain('"thiên về chứng minh"');
+});
+
+test("a practice session from the learner's own problem starts with that problem; exercises may target no claim", async () => {
+  const t = await setup();
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return { action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=1} \\frac{dz}{z}$.", claimIds: [] } }; });
+  const s = await t.orch.createPracticeSession({ ownProblem: "Tính tích phân đường của 1/z quanh đường tròn đơn vị." });
+  await t.orch.idle(s.id);
+  const done = (await t.sessions.load(s.id))!;
+  expect(done.title).toContain("Bài của tôi");
+  expect(done.practice).toMatchObject({ claimIds: [], ownProblem: "Tính tích phân đường của 1/z quanh đường tròn đơn vị." });
+  expect(prompt).toContain("<bai_cua_nguoi_hoc>");
+  expect(prompt).toContain("Trình bày lại **đúng** bài người học tự đưa");
+  expect(done.events.some((e) => e.type === "exercise")).toBe(true);
+  expect(done.turn.status).not.toBe("error");
+});

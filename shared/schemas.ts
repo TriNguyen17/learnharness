@@ -1,5 +1,6 @@
 // Mọi kiểu dữ liệu dùng chung giữa server và web. Object do model trả về dùng z.strictObject.
 import { z } from "zod";
+import { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS } from "./practice";
 
 // claude: gói thuê bao qua Claude Code. gemini: API key Google qua pi-ai (server/engines/pi.ts).
 export const EngineId = z.enum(["claude", "gemini"]);
@@ -131,6 +132,7 @@ export const CoachTurn = z.strictObject({
   ]),
 });
 export type CoachTurn = z.infer<typeof CoachTurn>;
+export { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS };
 export const PracticeState = z.strictObject({
   claimIds: z.array(z.string()),
   level: z.number().int().min(1).max(5),
@@ -142,6 +144,10 @@ export const PracticeState = z.strictObject({
   exOffTrack: z.number().int(),
   /** Luyện xen kẽ nhiều môn/chủ đề (Rohrer). */
   interleave: z.boolean().default(false),
+  /** Trọng tâm người học muốn cho buổi luyện ("thiên về toán", "chỉ bài code"…). */
+  focus: z.string().max(MAX_PRACTICE_FOCUS).nullable().default(null),
+  /** Đề bài người học tự đưa (dán hoặc chép từ file); bài đầu tiên của buổi là đúng đề này. */
+  ownProblem: z.string().max(MAX_OWN_PROBLEM).nullable().default(null),
 });
 export type PracticeState = z.infer<typeof PracticeState>;
 

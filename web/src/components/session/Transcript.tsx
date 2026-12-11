@@ -7,12 +7,35 @@ import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
 import { Dumbbell, Eye, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
 import { api } from "../../api";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
 
 type Methods = Map<string, MethodCard>;
+
+/** Các mệnh đề một bài luyện nhắm tới; bấm để mở trên đồ thị. Chữ mệnh đề lấy từ đồ thị (tải một lần cho mỗi bộ id). */
+function ExerciseTargets({ ids }: { ids: string[] }) {
+  const [texts, setTexts] = useState<Map<string, string>>(new Map());
+  const key = ids.join(",");
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    api.graph().then((g) => { if (live) setTexts(new Map(g.claims.filter((c) => ids.includes(c.id)).map((c) => [c.id, c.text]))); }).catch(() => {});
+    return () => { live = false; };
+  }, [key]);
+  if (!ids.length) return null;
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
+      <span className="text-[11px] text-faint">Bài này luyện:</span>
+      {ids.map((id) => (
+        <a key={id} href={`#/graph?c=${id}`} className="max-w-[40ch] truncate rounded-full border border-line px-2 py-0.5 text-[11.5px] text-muted hover:border-star/50 hover:text-text">
+          <InlineMarkdown>{texts.get(id) ?? "mệnh đề đã xóa"}</InlineMarkdown>
+        </a>
+      ))}
+    </div>
+  );
+}
 type AnswerEv = Extract<SessionEvent, { type: "answer" }>;
 const LETTER = "ABCDEF";
 
@@ -230,6 +253,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
             <p className="mb-3 flex items-center gap-2 text-xs text-star"><Dumbbell className="size-3.5" />Bài luyện: {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} />
+            <ExerciseTargets ids={e.claimIds} />
           </article>
         );
       case "attempt":
