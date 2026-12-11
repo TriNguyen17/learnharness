@@ -50,11 +50,11 @@ const probeAsk = (n = 2) => ({ learnerModel: "lm-probe", action: { kind: "ask", 
 const probeDone = (assessment: Assessment | null = null) => ({ learnerModel: "lm-done", action: { kind: "done", summary: "Biết chắc A", assessment } });
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
 const planOut = (ns = nodes) => ({ learnerModel: "lm-plan", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: ns });
-const predict = (nodeId: string) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "predict", nodeId, question: choiceQ() } });
-const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null, check: choiceQ() } });
-const advance = (from: string, to: string | null) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null } });
-const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) } };
-const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] } };
+const predict = (nodeId: string) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "predict", nodeId, question: choiceQ() }, check: null });
+const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null }, check: choiceQ() });
+const advance = (from: string, to: string | null) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null }, check: null });
+const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) }, check: null };
+const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] }, check: null };
 const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
 
 function answersFor(s: Session, extra: Partial<Answer> = {}): Answer[] {
@@ -207,6 +207,8 @@ test("teacher and coach turns stream drafts; other roles do not", async () => {
   expect(by("planner").every((c) => c.onDraft === undefined)).toBe(true);
   expect(by("teacher").length).toBeGreaterThan(0);
   expect(by("teacher").every((c) => typeof c.onDraft === "function")).toBe(true);
+  // Lượt ra câu đoán chỉ nhận schema của predict: model không thấy trường của các loại lượt khác để trộn vào.
+  expect((by("teacher")[0].schema as { properties: { action: { anyOf?: unknown; properties: { kind: { const: string } } } } }).properties.action).toMatchObject({ properties: { kind: { const: "predict" } } });
 });
 
 test("draftSink sends the field text at most every ms, only when it changes, and stop() cancels the pending send", async () => {

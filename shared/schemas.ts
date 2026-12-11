@@ -199,22 +199,28 @@ export type PlanTurn = z.infer<typeof PlanTurn>;
 export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]) });
 export type QuestionUpdate = z.infer<typeof QuestionUpdate>;
 
-export const TeachAction = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
-  z.strictObject({
+/** Từng loại hành động của teacher, theo kind: mỗi lượt chỉ gửi cho engine các loại lượt đó được dùng. */
+export const TEACH_ACTIONS = {
+  predict: z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
+  explain: z.strictObject({
     kind: z.literal("explain"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
-    method: MethodId.nullable(), check: Question,
+    method: MethodId.nullable(),
   }),
-  z.strictObject({
+  advance: z.strictObject({
     kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
     nextPredict: Question.nullable(),
   }),
-  z.strictObject({ kind: z.literal("explain_back"), question: Question }),
-  z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+  explain_back: z.strictObject({ kind: z.literal("explain_back"), question: Question }),
+  finish: z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+};
+export const TeachAction = z.discriminatedUnion("kind", [
+  TEACH_ACTIONS.predict, TEACH_ACTIONS.explain, TEACH_ACTIONS.advance, TEACH_ACTIONS.explain_back, TEACH_ACTIONS.finish,
 ]);
 export type TeachAction = z.infer<typeof TeachAction>;
 // questionUpdates nói về cả lượt nên nằm ở gốc, cạnh learnerModel: để trong action thì model hay đặt nhầm ra gốc, SDK bắt viết lại cả lượt.
-export const TeachTurn = z.strictObject({ learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction });
+// check (câu kiểm tra sau bài giảng) cũng ở gốc vì cùng lý do: model hay đóng action ngay sau bài giảng dài rồi viết check ra ngoài.
+// Có giá trị khi action là explain, còn lại null.
+export const TeachTurn = z.strictObject({ learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable() });
 export type TeachTurn = z.infer<typeof TeachTurn>;
 
 export const Trait = z.strictObject({

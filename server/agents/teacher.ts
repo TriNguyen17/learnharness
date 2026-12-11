@@ -1,6 +1,7 @@
 import { topoOrder } from "../../shared/plan";
 import { claimLine } from "../../shared/graph";
-import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
+import { z } from "zod";
+import { Question, TEACH_ACTIONS, TeachTurn, type Expect, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { wrapupParts } from "../../shared/wrapup";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
@@ -40,6 +41,11 @@ function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQues
   const m = new Map(updates.map((u) => [resolveQuestionId(list, u.id), u.status]));
   return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
 }
+
+/** Các loại hành động mỗi loại lượt được dùng. */
+const ALLOWED: Partial<Record<Expect, (keyof typeof TEACH_ACTIONS)[]>> = {
+  predict: ["predict"], explain: ["explain"], explain_or_advance: ["explain", "advance"], explain_back: ["explain_back"], finish: ["finish"],
+};
 
 /**
  * Gán kết quả cho câu kiểm tra vừa trả lời, nếu đó là câu mở (chưa có điểm), để mức hiểu và lịch ôn tính được.
@@ -129,6 +135,15 @@ export const teacher: Role<TeachTurn> = {
   name: "teacher",
   schema: TeachTurn,
 
+  // Schema gồm cả 5 loại hành động khiến model hay trộn trường của loại này vào loại khác, và SDK bắt viết lại.
+  schemaFor(expect) {
+    const kinds = (ALLOWED[expect] ?? []).map((k) => TEACH_ACTIONS[k]);
+    if (!kinds.length) return TeachTurn;
+    const action = kinds.length === 1 ? kinds[0] : z.discriminatedUnion("kind", kinds as [typeof kinds[number], ...typeof kinds]);
+    // Lượt chỉ giảng thì bắt buộc có câu kiểm tra; lượt có thể sang bước mới thì null khi sang bước.
+    return TeachTurn.extend({ action, ...(expect === "explain" ? { check: Question } : {}) }) as unknown as z.ZodType<TeachTurn>;
+  },
+
   prompt(ctx) {
     const s = ctx.session;
     const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
@@ -156,11 +171,9 @@ export const teacher: Role<TeachTurn> = {
   check(ctx, out) {
     const s = ctx.session;
     const a = out.action;
-    const allowed: Record<string, string[]> = {
-      predict: ["predict"], explain: ["explain"], explain_or_advance: ["explain", "advance"], explain_back: ["explain_back"], finish: ["finish"],
-    };
-    if (!(allowed[ctx.expect] ?? []).includes(a.kind)) {
-      return [`Lượt này chỉ được dùng kind: ${(allowed[ctx.expect] ?? []).join(" hoặc ")} (đang là '${a.kind}').`];
+    const allowed = ALLOWED[ctx.expect] ?? [];
+    if (!allowed.includes(a.kind)) {
+      return [`Lượt này chỉ được dùng kind: ${allowed.join(" hoặc ")} (đang là '${a.kind}').`];
     }
     const errs: string[] = [];
     switch (a.kind) {
@@ -176,7 +189,8 @@ export const teacher: Role<TeachTurn> = {
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
-        errs.push(...checkQuestion(a.check, "check"));
+        if (!out.check) errs.push("Lượt giảng cần check (ở gốc JSON, cạnh action) là câu kiểm tra.");
+        else errs.push(...checkQuestion(out.check, "check"));
         break;
       case "advance": {
         const next = nextNodeId(s);
@@ -218,7 +232,7 @@ export const teacher: Role<TeachTurn> = {
         };
       }
       case "explain": {
-        const check = { ...a.check, id: ctx.newId() };
+        const check = { ...out.check!, id: ctx.newId() };
         return {
           session: withEvents(ctx, s, [
             { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },

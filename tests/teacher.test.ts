@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import type { RoleContext } from "../server/agents/role";
 import { teacher } from "../server/agents/teacher";
+import { toEngineSchema } from "../server/engines/schema";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { METHOD_IDS, type MethodId, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
@@ -17,9 +18,10 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
   session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
   expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
 });
-const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = []): TeachTurn => ({ learnerModel: "lm mới", questionUpdates, action });
+const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null): TeachTurn =>
+  ({ learnerModel: "lm mới", questionUpdates, action, check });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
-  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", check: choiceQ(), ...over,
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", ...over,
 });
 const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
   kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), ...over,
@@ -40,7 +42,8 @@ test("expect explain: only kind explain with isRepair false, markdown ≤ 4000 c
   expect(teacher.check(c, turn(explain()))).toEqual([]);
   expect(teacher.check(c, turn(explain({ isRepair: true }))).length).toBeGreaterThan(0);
   expect(teacher.check(c, turn(explain({ markdown: "x".repeat(4001) }))).length).toBeGreaterThan(0);
-  expect(teacher.check(c, turn(explain({ check: choiceQ({ correctIndex: null }) }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [], choiceQ({ correctIndex: null }))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain(), [], null)).length).toBeGreaterThan(0);
   expect(teacher.check(c, turn(explain({ nodeId: "c" }))).length).toBeGreaterThan(0);
   expect(teacher.check(c, turn(advance())).length).toBeGreaterThan(0);
 });
@@ -83,6 +86,22 @@ test("a shortened question id is accepted when it starts exactly one unanswered 
   expect(teacher.check(c, turn(explain(), [{ id: "aaaa1111", status: "parked" }])).length).toBeGreaterThan(0);
   const twins = ctx(teachSession({ openQuestions: [q("edfa54f800000000"), q("edfa54f811111111")] }), "explain");
   expect(teacher.check(twins, turn(explain(), [{ id: "edfa54f8", status: "answered" }])).length).toBeGreaterThan(0);
+});
+
+test("each teacher turn gets a schema with only the action kinds that turn may use", () => {
+  const kinds = (e: RoleContext["expect"]) => {
+    const action = (toEngineSchema(teacher.schemaFor!(e)) as { properties: { action: { anyOf?: { properties: { kind: { const: string } } }[]; properties?: { kind: { const: string } } } } }).properties.action;
+    return (action.anyOf ?? [action]).map((a) => a.properties!.kind.const);
+  };
+  expect(kinds("predict")).toEqual(["predict"]);
+  expect(kinds("explain")).toEqual(["explain"]);
+  expect(kinds("explain_or_advance")).toEqual(["explain", "advance"]);
+  expect(kinds("explain_back")).toEqual(["explain_back"]);
+  expect(kinds("finish")).toEqual(["finish"]);
+  // Lượt chỉ giảng thì câu kiểm tra ở gốc là bắt buộc; lượt có thể sang bước mới thì được null.
+  expect(teacher.schemaFor!("explain").safeParse(turn(explain(), [], null)).success).toBe(false);
+  expect(teacher.schemaFor!("explain_or_advance").safeParse(turn(advance(), [], null)).success).toBe(true);
+  expect(teacher.schemaFor!("explain").safeParse(turn(advance())).success).toBe(false);
 });
 
 test("apply predict: question event role 'predict', pending role 'predict'", () => {
