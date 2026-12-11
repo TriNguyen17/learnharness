@@ -39,7 +39,9 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
     mounted.current = true;
     return () => {
       mounted.current = false;
-      rec.current?.stop();
+      // Gỡ các callback trước khi dừng: stop() vẫn bắn kết quả cuối và onend, mà ô nhập của nút này đã không còn.
+      const r = rec.current;
+      if (r) { r.onresult = null; r.onerror = null; r.onend = null; r.stop(); }
       // Rời trang hay gửi bài lúc đang nghe: hủy vé nghe để cửa sổ Chrome đóng và tắt micro ngay, thay vì nghe tiếp
       // tới 3 phút và chặn nút micro ở chỗ khác ("Đang nghe ở một cửa sổ khác.").
       if (listening.current) void desktop()?.cancelListen?.();
@@ -49,8 +51,8 @@ export function MicButton({ onText, label = "Nói thay vì gõ", disabled, class
 
   const toggle = async () => {
     if (lh) {
-      // Bấm lại khi đang nghe: hủy phiên nghe (cửa sổ Chrome tự đóng, listen() trả null).
-      if (on) return void lh.cancelListen?.();
+      // Bấm lại khi đang nghe: hủy phiên nghe (cửa sổ Chrome tự đóng, listen() trả null). Xét bằng cùng ref với bước dọn dẹp.
+      if (listening.current) return void lh.cancelListen?.();
       setError(null);
       setOn(true);
       listening.current = true;

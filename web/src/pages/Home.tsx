@@ -82,7 +82,7 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
       return next.slice(0, MAX_MATERIALS_PER_SESSION);
     });
   };
-  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles });
+  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles, limit: Math.max(0, MAX_MATERIALS_PER_SESSION - files.length) });
   usePending(addFiles);
 
   const submit = async (e: FormEvent) => {

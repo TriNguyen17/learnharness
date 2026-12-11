@@ -77,10 +77,11 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
 export function PracticePanel({ s }: { s: Session }) {
   const [claims, setClaims] = useState<Claim[]>([]);
   const ids = s.practice?.claimIds.join(",") ?? "";
-  // Tải lại sau mỗi lần chấm để thấy mức hiểu trong đồ thị thay đổi.
+  // Tải lại sau mỗi lượt chấm để thấy mức hiểu trong đồ thị thay đổi, kể cả khi xem lời giải (không tăng số lần nộp hay số bài giải được).
+  const graded = s.events.filter((e) => e.type === "coach").length;
   useEffect(() => {
     api.graph().then((g) => setClaims(g.claims.filter((c) => ids.split(",").includes(c.id)))).catch(() => {});
-  }, [ids, s.practice?.solved, s.practice?.attempts]);
+  }, [ids, graded]);
   const p = s.practice;
   if (!p) return null;
   return (

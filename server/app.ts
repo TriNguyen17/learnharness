@@ -3,6 +3,7 @@ import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
+import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
@@ -314,7 +315,7 @@ export function createApp(d: AppDeps): Hono {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
       if (tooBig(c, MAX_IMPORT * 2_000_000)) throw new TooLarge("Ghi chú quá lớn.");
       const form = await c.req.parseBody({ all: true });
-      const files = asFiles(form.files).filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+      const files = asFiles(form.files).filter((f) => isNoteFile(f.name));
       if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
       return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }, c.req.raw.signal));
     }

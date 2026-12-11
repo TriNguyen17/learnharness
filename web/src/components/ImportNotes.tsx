@@ -1,4 +1,5 @@
 import { FileText, Loader2, NotebookPen } from "lucide-react";
+import { MAX_IMPORT_NOTES } from "../../../shared/filetypes";
 import { useEffect, useRef, useState } from "react";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
@@ -8,7 +9,7 @@ import { ErrorNote } from "./ErrorNote";
 import { Button } from "./ui/button";
 import { Label, Select } from "./ui/field";
 
-const MAX = 20;
+const MAX = MAX_IMPORT_NOTES;
 const STATUS = { new: "mới", changed: "đã sửa từ lần nhập trước", imported: "đã nhập" } as const;
 
 /** Nhập ghi chú tự viết vào đồ thị: chọn note trong vault Obsidian, hoặc file .md/.txt thả vào. */

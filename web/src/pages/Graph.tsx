@@ -5,6 +5,7 @@ import { useDropTarget } from "../drop";
 import { CardEditor } from "../components/CardEditor";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../../../shared/graph";
+import { MAX_IMPORT_NOTES, isNoteFile } from "../../../shared/filetypes";
 import { fold } from "../../../shared/subjects";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
@@ -142,8 +143,9 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const [vaultName, setVaultName] = useState<string | null>(null);
   useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
   const [importing, setImporting] = useState<File[] | null>(null);
-  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", onFiles: (fs) => {
-    const notes = fs.filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+  // Chỉ nhận ghi chú, tối đa số ghi chú một lần nhập: thư mục vault có cả ảnh đính kèm, file thừa được báo là bỏ qua.
+  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", limit: MAX_IMPORT_NOTES, accept: isNoteFile, onFiles: (fs) => {
+    const notes = fs.filter((f) => isNoteFile(f.name));
     // Không có file ghi chú nào: báo rõ thay vì mở danh sách note trong vault.
     if (!notes.length) return setError("Chỉ nhập được ghi chú .md, .markdown hoặc .txt vào đồ thị.");
     setError(null);

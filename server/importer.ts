@@ -1,4 +1,5 @@
 // Nhập ghi chú người học tự viết (vault Obsidian hoặc file .md/.txt thả vào) thành mệnh đề trong đồ thị.
+import { MAX_IMPORT_NOTES, isNoteFile } from "../shared/filetypes";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { claimLine, relatedClaims, type GraphData } from "../shared/graph";
@@ -9,8 +10,7 @@ import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import type { Extraction } from "./graph";
 
-export const MAX_IMPORT = 20;
-const NOTE_EXT = /\.(md|markdown|txt)$/i;
+export const MAX_IMPORT = MAX_IMPORT_NOTES;
 /** Ngân sách chữ cho mỗi lượt AI; nhiều note thì chia lượt. */
 const BATCH_CHARS = 24_000;
 
@@ -27,7 +27,7 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
       const full = join(dir, e.name);
       const rel = relative(vault, full).split(sep).join("/");
       if (e.isDirectory()) { if (rel !== "LearnHarness") await walk(full); continue; }
-      if (!NOTE_EXT.test(e.name)) continue;
+      if (!isNoteFile(e.name)) continue;
       const st = await stat(full);
       const mtime = st.mtime.toISOString();
       out.push({ path: rel, mtime, size: st.size, status: !imported[rel] ? "new" : imported[rel] < mtime ? "changed" : "imported" });
@@ -41,7 +41,7 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
 export async function readVaultNote(vault: string, rel: string): Promise<{ path: string; text: string; mtime: string }> {
   const root = resolve(vault);
   const full = resolve(root, rel);
-  if (!full.startsWith(root + sep) || !NOTE_EXT.test(full)) throw new Error(`Đường dẫn không hợp lệ: ${rel}`);
+  if (!full.startsWith(root + sep) || !isNoteFile(full)) throw new Error(`Đường dẫn không hợp lệ: ${rel}`);
   const norm = relative(root, full).split(sep).join("/");
   if (norm.startsWith("LearnHarness/") || norm.split("/").some((p) => p.startsWith("."))) throw new Error(`Không nhập note trong thư mục của app hoặc thư mục ẩn: ${rel}`);
   const [text, st] = await Promise.all([readFile(full, "utf8"), stat(full)]);

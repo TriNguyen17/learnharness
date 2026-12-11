@@ -23,3 +23,12 @@ test("a dropped folder over the limit takes the first files and counts the rest 
   expect(library.files).toHaveLength(45);
   expect(library.skipped).toBe(2);
 });
+
+test("the graph page takes only notes, up to one import's worth: attachments in a vault folder do not use up the places", async () => {
+  const { MAX_IMPORT_NOTES, isNoteFile } = await import("../shared/filetypes");
+  const vault = folder("Vault", [...Array.from({ length: 5 }, (_, i) => file(`anh-${i}.png`)), ...Array.from({ length: 25 }, (_, i) => file(`ghi-chu-${i}.md`))]);
+  const got = await collectFiles(drop(vault), MAX_IMPORT_NOTES, isNoteFile);
+  expect(got.files).toHaveLength(20);
+  expect(got.files.every((f) => f.name.endsWith(".md"))).toBe(true);
+  expect(got.skipped).toBe(10);
+});

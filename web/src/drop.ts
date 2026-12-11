@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_MATERIALS_PER_SESSION, isAccepted } from "../../shared/filetypes";
 
-/** Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định như một buổi học). */
-export type DropTarget = { label: string; onFiles: (files: File[]) => void; limit?: number };
+/**
+ * Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định
+ * như một buổi học); accept: loại file nơi này nhận (mặc định mọi loại app đọc được). Chỉ file được nhận mới tính vào limit.
+ */
+export type DropTarget = { label: string; onFiles: (files: File[]) => void; limit?: number; accept?: (name: string) => boolean };
 const stack: { current: DropTarget }[] = [];
 
 export function currentTarget(): DropTarget | null {
@@ -46,7 +49,7 @@ const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv", ".venv", "dist
 /** Trần số mục được duyệt trong một lần thả, kể cả file bị lọc bỏ. */
 const MAX_SCAN = 3000;
 
-type Walk = { files: File[]; skipped: number; scanned: number; limit: number };
+type Walk = { files: File[]; skipped: number; scanned: number; limit: number; accept: (name: string) => boolean };
 
 /**
  * Duyệt một mục: chỉ đọc file app nhận được, dừng khi đã duyệt MAX_SCAN mục; file lỗi thì bỏ qua. Đủ limit thì không
@@ -56,7 +59,7 @@ async function walk(e: Entry, w: Walk): Promise<void> {
   if (w.scanned >= MAX_SCAN || e.name.startsWith(".")) return;
   w.scanned++;
   if (e.isFile && e.file) {
-    if (!isAccepted(e.name) || w.files.length >= w.limit) return void w.skipped++;
+    if (!w.accept(e.name) || w.files.length >= w.limit) return void w.skipped++;
     try {
       w.files.push(await new Promise<File>((ok, err) => e.file!(ok, err)));
     } catch {
@@ -79,15 +82,15 @@ async function walk(e: Entry, w: Walk): Promise<void> {
 }
 
 /** Lấy file từ một lần thả, kể cả trong thư mục; lọc theo loại app đọc được. */
-export async function collectFiles(dt: DataTransfer, limit = MAX_MATERIALS_PER_SESSION): Promise<{ files: File[]; skipped: number }> {
+export async function collectFiles(dt: DataTransfer, limit = MAX_MATERIALS_PER_SESSION, accept: (name: string) => boolean = isAccepted): Promise<{ files: File[]; skipped: number }> {
   // Phải lấy entry ngay, trước lần await đầu tiên: sau đó DataTransfer không còn dùng được.
   const entries = [...dt.items].map((i) => (i.kind === "file" ? (i as DataTransferItem & { webkitGetAsEntry?(): Entry | null }).webkitGetAsEntry?.() ?? null : null));
   const plain = [...dt.files];
   if (!entries.some(Boolean)) {
-    const ok = plain.filter((f) => isAccepted(f.name));
+    const ok = plain.filter((f) => accept(f.name));
     return { files: ok.slice(0, limit), skipped: plain.length - Math.min(ok.length, limit) };
   }
-  const w: Walk = { files: [], skipped: 0, scanned: 0, limit };
+  const w: Walk = { files: [], skipped: 0, scanned: 0, limit, accept };
   for (const e of entries) if (e) await walk(e, w);
   return { files: w.files, skipped: w.skipped };
 }
