@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -11,6 +11,7 @@ import { GraphStore } from "../server/store/graph";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, saveSettings, loadSettings } from "../server/store/settings";
 import { writeJsonAtomic } from "../server/store/files";
+import { listVaultNotes } from "../server/importer";
 
 async function setup(respond?: (req: EngineRequest) => unknown) {
   const dir = await mkdtemp(join(tmpdir(), "lh-notes-"));
@@ -115,4 +116,13 @@ test("a subject deleted while its notes are being read is not written onto the n
   subjectId = (await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json()).id;
   expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId })).status).toBe(200);
   expect((await new GraphStore(t.dir).load()).claims.map((c) => c.subjectId)).toEqual([null]);
+});
+
+test("a broken link or a file that vanishes while listing the vault is skipped, not a failure of the whole list", async () => {
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-"));
+  await writeFile(join(vault, "Đạo hàm.md"), "# Đạo hàm");
+  await symlink(join(vault, "đã xóa.md"), join(vault, "Lối tắt.md"));
+  await mkdir(join(vault, "Thư mục.md"));
+  await symlink(join(vault, "Thư mục.md"), join(vault, "Lối tắt thư mục.md"));
+  expect((await listVaultNotes(vault, {})).map((n) => n.path)).toEqual(["Đạo hàm.md"]);
 });

@@ -29,7 +29,9 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
       const rel = relative(vault, full).split(sep).join("/");
       if (e.isDirectory()) { if (rel !== "LearnHarness") await walk(full); continue; }
       if (!isNoteFile(e.name)) continue;
-      const st = await stat(full);
+      // Lối tắt gãy hay trỏ vào thư mục, file vừa bị xóa hay không đọc được: bỏ qua file đó, không làm hỏng cả danh sách.
+      const st = await stat(full).catch(() => null);
+      if (!st?.isFile()) continue;
       const mtime = st.mtime.toISOString();
       out.push({ path: rel, mtime, size: st.size, status: !imported[rel] ? "new" : imported[rel] < mtime ? "changed" : "imported" });
     }
