@@ -813,3 +813,28 @@ Gemini đánh giá bản sửa lần 8 phần lớn là đạt, và đồng ý v
   - README: thư mục `%LOCALAPPDATA%\LearnHarness` nay chứa app desktop và hồ sơ Chrome cho nút micro, không còn launcher cũ. Danh sách file dữ liệu thêm `subjects.json`, `focus.json` và `backups/`.
 
 Không làm, kèm lý do: không có.
+
+## Sửa theo review ngoài lần 10 (Gemini, commit f7651cb)
+
+Lần này Gemini dành phần lớn thời gian cho luồng buổi học, prompt và cách dạy. Bản sửa lần 9 được đánh giá đạt, trừ một chỗ: `useSyncStatus` bỏ mất phần dọn dẹp khi rời trang. Mỗi phát hiện được kiểm lại với code trước khi sửa. Mỗi bản sửa có test trượt khi bỏ bản sửa, đạt khi có, trừ phần giao diện. Đã sửa:
+- **Lời dặn ghi trường `method`:**
+  - Thẻ phương pháp được đưa vào prompt của 7 vai, kèm câu dặn ghi id phương pháp vào trường `method`. Trong 7 vai đó, chỉ schema của prober và teacher có trường này.
+  - Với planner, coach, extractor, curriculum và adapter, làm theo lời dặn là thêm một khóa lạ, nên lượt bị trả về và phải viết lại.
+  - Nay chỉ vai có trường `method` mới được dặn ghi. Test so lời dặn với JSON Schema gửi cho engine của từng vai.
+- **Bấm "Đủ rồi" khi chưa trả lời câu nào:**
+  - Ở buổi phỏng vấn hồ sơ, AI phải tổng hợp hồ sơ từ con số không, rồi hồ sơ bịa này ghi đè hồ sơ thật đang có. Ở buổi kiểm tra mức độ, AI phải viết bảng đánh giá không có bằng chứng.
+  - Nay server từ chối hai trường hợp này. Ở hai loại buổi đó, nút "Đủ rồi" chỉ hiện khi đã có câu trả lời.
+  - Ở buổi học thường, dừng dò ngay từ đầu vẫn được, vì nó chỉ bỏ qua bước dò để sang lập lộ trình.
+- **Prompt của coach khi ra bài mới:**
+  - Bài vừa làm không nằm trong "Các bài trước", mà được gửi lại nguyên văn như bài hiện tại, kèm tới 8 lượt nộp và phản hồi. Sau bài đầu tiên, câu nhắc đổi loại bài cũng không xuất hiện.
+  - Nay bài vừa làm vào danh sách các bài trước, và lượt ra bài mới không còn khối bài hiện tại.
+  - Ở lượt phản hồi, 8 sự kiện giữ nguyên văn nay chỉ tính lượt nộp và phản hồi. Trước đây tranh minh họa và ghi chú lúc nghỉ cũng chiếm chỗ.
+- **Bước tự tổng kết cuối buổi theo công tắc phương pháp:**
+  - Tắt Feynman thì buổi học bỏ bước giải thích lại. Nhưng lượt tổng kết vẫn dặn AI đọc lời giải thích lại của người học, dù không có.
+  - Công tắc "3 điều rút ra, 3 bước tiếp" chỉ đổi thẻ trong prompt. Tắt nó, người học vẫn được hỏi 3 điều rút ra; bật nó mà tắt Feynman thì không được hỏi.
+  - Nay bước tự tổng kết có phần giải thích lại khi bật Feynman, và phần 3 điều rút ra, 3 bước tiếp khi bật công tắc kia. Tắt cả hai thì bỏ qua bước này, và lượt tổng kết dựa trên các bước đã học cùng mô hình người học.
+  - Nhãn của bước này đổi từ "Giải thích lại" thành "Tổng kết", vì nó có thể không có phần giải thích lại.
+- **Cờ `stoppedByLearner` của hồ sơ:** hết 30 câu phỏng vấn cũng bị ghi là người học tự dừng. Nay tính như bước dò hiểu biết: chạm trần thì không phải tự dừng.
+- **Rời trang Đồ thị khi một thao tác đồng bộ còn chờ:** thao tác xong sau đó vẫn tải lại đồ thị cho trang đã đóng. Bộ đếm lượt của lần 9 lẽ ra chặn được việc này, nhưng lần 9 bỏ mất bước dọn dẹp khi rời trang, nên bộ đếm không đổi. Nay rời trang cũng kết thúc lượt.
+
+Không làm, kèm lý do: không có.
