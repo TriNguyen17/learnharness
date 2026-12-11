@@ -86,6 +86,7 @@ export const coach: Role<CoachTurn> = {
       const last = currentExercise(ctx.session).after.findLast((e) => e.type === "attempt");
       const askedSolution = last?.type === "attempt" && last.solution;
       if (askedSolution && a.verdict !== "gave_up") errs.push('Người học xin lời giải: verdict phải là "gave_up".');
+      if (!askedSolution && a.verdict === "gave_up") errs.push('Người học chưa xin lời giải: không được trả verdict "gave_up" (gave_up đưa lời giải đầy đủ).');
       if (a.verdict === "gave_up" && !a.solution?.trim()) errs.push("verdict gave_up cần solution là lời giải đầy đủ.");
       if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
     }

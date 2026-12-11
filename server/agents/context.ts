@@ -107,7 +107,8 @@ export function formatSourceSession(src: Session): string {
   for (const e of src.events) if (e.type === "explanation") steps.set(e.nodeId, e.stepSummary);
   const nodes = (src.plan?.nodes ?? []).filter((n) => src.completedNodeIds.includes(n.id) || steps.has(n.id));
   const questions = new Map<string, Question>();
-  for (const e of src.events) if (e.type === "question") questions.set(e.question.id, e.question);
+  // Câu đoán trước khi học (predict) sai là bình thường: không đưa vào danh sách câu từng sai.
+  for (const e of src.events) if (e.type === "question" && e.role !== "predict") questions.set(e.question.id, e.question);
   const wrong: string[] = [];
   for (const e of src.events) {
     if (e.type !== "answer" || e.correct !== false) continue;

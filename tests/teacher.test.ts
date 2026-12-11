@@ -108,6 +108,29 @@ test("an open check is graded by the teacher's decision: advance marks the answe
   expect(first.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: null });
 });
 
+test("a repair after a check must say isRepair: true, so open checks are graded and repairs counted", () => {
+  const c = ctx(teachSession(), "explain_or_advance");
+  expect(teacher.check(c, turn(explain({ isRepair: false }))).join()).toMatch(/isRepair: true/);
+});
+
+test("only the latest check of the node is graded, and an open 'Không biết' is never graded correct", () => {
+  // Câu mở cũ chưa có điểm, rồi một câu trắc nghiệm mới hơn: sang bước không được chấm câu mở cũ là đúng.
+  const s = teachSession({ events: [
+    { id: "q1", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "a1", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "sai" }), correct: null },
+    { id: "q2", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
+    { id: "a2", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: 1 }), correct: true },
+  ] });
+  const r = teacher.apply(ctx(s, "explain_or_advance"), turn(advance()));
+  expect(r.session.events.find((e) => e.id === "a1")).toMatchObject({ correct: null });
+  const dk = teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", dontKnow: true }), correct: null },
+  ] });
+  const moved = teacher.apply(ctx(dk, "explain_or_advance"), turn(advance()));
+  expect(moved.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
+});
+
 test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when feynman enabled, teacher/finish when disabled", () => {
   const s = teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] });
   const last = turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null }));

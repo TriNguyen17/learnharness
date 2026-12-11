@@ -123,6 +123,19 @@ test("passing reviews past the last interval do not pile up: one failed review a
   expect(reviewSchedule([done("s1", at), ...good, bad], at)[0]).toMatchObject({ step: 2, reviewsDone: 7, dueAt: day(at, 139) });
 });
 
+test("the source session lists wrong checks but not wrong guesses made before the lesson (predict)", () => {
+  const src = done("s1", at, {
+    events: [
+      { id: "qp", at, type: "question", role: "predict", nodeId: "a", dimension: null, question: choiceQ({ id: "p1", prompt: "Đoán trước?" }) },
+      { id: "ap", at, type: "answer", answer: answer({ questionId: "p1", choiceIndex: 0 }), correct: false },
+      ...graded("c1", false, "Hệ số góc là gì?"),
+    ],
+  });
+  const out = formatSourceSession(src);
+  expect(out).toContain("Hệ số góc là gì?");
+  expect(out).not.toContain("Đoán trước?");
+});
+
 test("the source session shows what the learner wrote for an open check they got wrong, not '(không chọn)'", () => {
   const src = done("s1", at, {
     events: [

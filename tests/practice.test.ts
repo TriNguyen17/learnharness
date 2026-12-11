@@ -118,6 +118,8 @@ test("coach check: the action must match what was asked, and exercise claimIds m
   expect(coach.check(c, respond("solved") as never).join()).toMatch(/exercise/);
   expect(coach.check(c, { action: { ...exercise().action, claimIds: ["zz"] } } as never).join()).toContain("zz");
   expect(coach.check({ ...c, expect: "coach" }, respond("gave_up", "", null) as never).join()).toMatch(/solution/);
+  // Chưa xin lời giải thì không được tự đưa lời giải.
+  expect(coach.check({ ...c, expect: "coach" }, respond("gave_up", "", "Lời giải đầy đủ") as never).join()).toMatch(/chưa xin lời giải/);
 });
 
 test("no claims to practise → InputError; practising a single claim by id works", async () => {

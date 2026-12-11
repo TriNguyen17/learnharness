@@ -28,13 +28,19 @@ function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQues
   return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
 }
 
-/** Gán kết quả cho câu trả lời gần nhất của câu kiểm tra mở ở nút hiện tại (chưa có điểm), để mức hiểu và lịch ôn tính được. */
+/**
+ * Gán kết quả cho câu kiểm tra vừa trả lời, nếu đó là câu mở (chưa có điểm), để mức hiểu và lịch ôn tính được.
+ * Chỉ xét câu kiểm tra mới nhất của nút: câu mở cũ hơn không được chấm theo quyết định về câu sau. "Không biết" luôn là chưa đạt.
+ */
 function gradeOpenCheck(s: Session, correct: boolean): Session {
-  const open = new Set(s.events.flatMap((e) => (e.type === "question" && e.role === "check" && e.question.kind === "open" && e.nodeId === s.currentNodeId ? [e.question.id] : [])));
-  const i = s.events.findLastIndex((e) => e.type === "answer" && open.has(e.answer.questionId) && e.correct === null);
+  const q = s.events.findLast((e) => e.type === "question" && e.role === "check" && e.nodeId === s.currentNodeId);
+  if (q?.type !== "question" || q.question.kind !== "open") return s;
+  const id = q.question.id;
+  const i = s.events.findLastIndex((e) => e.type === "answer" && e.answer.questionId === id && e.correct === null);
   if (i < 0) return s;
+  const ev = s.events[i] as Extract<Session["events"][number], { type: "answer" }>;
   const events = s.events.slice();
-  events[i] = { ...events[i], correct } as Session["events"][number];
+  events[i] = { ...ev, correct: ev.answer.dontKnow ? false : correct };
   return { ...s, events };
 }
 
@@ -144,6 +150,8 @@ export const teacher: Role<TeachTurn> = {
       case "explain":
         if (a.nodeId !== s.currentNodeId) errs.push(`nodeId phải là nút hiện tại "${s.currentNodeId}".`);
         if (ctx.expect === "explain" && a.isRepair) errs.push("Bài giảng đầu tiên của nút phải có isRepair: false.");
+        // Giảng lại sau câu kiểm tra là sửa hiểu sai: chấm câu kiểm tra mở và đếm số lần giảng lại đều dựa vào cờ này.
+        if (ctx.expect === "explain_or_advance" && !a.isRepair) errs.push("Giảng lại sau câu kiểm tra phải có isRepair: true.");
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
