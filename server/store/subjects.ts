@@ -96,14 +96,17 @@ export class SubjectStore {
     });
   }
 
-  /** Xóa môn, gỡ các buổi khỏi môn và xóa kho tài liệu của môn. */
+  /**
+   * Xóa môn, gỡ các buổi khỏi môn và xóa kho tài liệu của môn. Môn đã xóa khỏi danh sách thì không gọi lại được
+   * (404), nên lỗi khi xóa file chỉ ghi log: nơi gọi vẫn dọn tiếp mệnh đề và thẻ của môn.
+   */
   async remove(id: string): Promise<void> {
     await this.change((f) => {
       if (!f.subjects.some((s) => s.id === id)) throw new SubjectNotFound();
       f.subjects = f.subjects.filter((s) => s.id !== id);
       for (const [k, v] of Object.entries(f.assignments)) if (v === id) delete f.assignments[k];
     });
-    await deleteAllMaterials(this.dir, subjectOwner(id));
+    await deleteAllMaterials(this.dir, subjectOwner(id)).catch((e) => console.error(`Không xóa được kho tài liệu của môn ${id}:`, e));
   }
 
   /** Thêm tài liệu vào kho môn: ghi chữ trước, rồi ghi thông tin mô tả. */

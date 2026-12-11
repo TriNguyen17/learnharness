@@ -210,11 +210,13 @@ export class Orchestrator {
       picked = (weak.length ? weak : picked).sort((a, b) => (mastery(a) === "shaky" ? 0 : 1) - (mastery(b) === "shaky" ? 0 : 1) || ratio(a) - ratio(b));
     }
     if (i.interleave) {
-      // Xen kẽ: lấy lần lượt từ từng môn, tối đa 2 mệnh đề mỗi môn.
+      // Xen kẽ: lấy lần lượt từ từng môn, tối đa 2 mệnh đề mỗi môn. Chỉ có một môn (lọc theo môn, hoặc mọi mệnh đề yếu
+      // cùng môn) thì xen kẽ giữa các mệnh đề và loại bài của môn đó, đủ 5 mệnh đề như buổi luyện thường.
       const groups = new Map<string, typeof picked>();
       for (const c of picked) groups.set(c.subjectId ?? "", [...(groups.get(c.subjectId ?? "") ?? []), c]);
+      const perSubject = groups.size > 1 ? 2 : 5;
       const out: typeof picked = [];
-      for (let round = 0; round < 2 && out.length < 5; round++) for (const g of groups.values()) if (g[round] && out.length < 5) out.push(g[round]);
+      for (let round = 0; round < perSubject && out.length < 5; round++) for (const g of groups.values()) if (g[round] && out.length < 5) out.push(g[round]);
       picked = out;
     }
     picked = picked.slice(0, 5);
@@ -393,12 +395,14 @@ export class Orchestrator {
     }
     const subjectId = i.subjectId && (await this.subjects.load()).subjects.some((x) => x.id === i.subjectId) ? i.subjectId : null;
     const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor, signal });
+    // Môn có thể bị xóa trong lúc AI đọc ghi chú (vài chục giây): xét lại trước khi ghi, để không gắn mệnh đề vào môn đã mất.
+    const liveSubjectId = subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId) ? subjectId : null;
     let added = 0;
     const touched = new Set<string>();
     await this.graph.change((g) => {
       let cur = g;
       for (const x of extractions) {
-        const r = mergeExtraction(cur, x, subjectId, this.now(), () => this.newId());
+        const r = mergeExtraction(cur, x, liveSubjectId, this.now(), () => this.newId());
         cur = r.graph;
         added += r.added;
         r.touched.forEach((t) => touched.add(t));

@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { claimLine, relatedClaims, type GraphData } from "../shared/graph";
 import { ExtractTurn, type ModelRef, type Settings } from "../shared/schemas";
+import { extractionErrors } from "./agents/extractor";
 import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
@@ -47,8 +48,8 @@ export async function readVaultNote(vault: string, rel: string): Promise<{ path:
   return { path: norm, text, mtime: st.mtime.toISOString() };
 }
 
-/** Bỏ frontmatter YAML, cắt note quá dài. */
-const clean = (t: string) => t.replace(/^---\n[\s\S]*?\n---\n/, "").trim().slice(0, 12_000);
+/** Bỏ frontmatter YAML, cắt note quá dài. Note viết trên Windows có thể xuống dòng kiểu CRLF. */
+export const cleanNote = (t: string) => t.replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/, "").trim().slice(0, 12_000);
 
 /** Chia note thành các lượt AI; mỗi lượt trả một Extraction với nguồn là note. */
 export async function extractNotes(
@@ -59,7 +60,7 @@ export async function extractNotes(
 ): Promise<Extraction[]> {
   const batches: { path: string; text: string }[][] = [];
   let cur: { path: string; text: string }[] = [], size = 0;
-  for (const n of notes.map((x) => ({ ...x, text: clean(x.text) })).filter((x) => x.text)) {
+  for (const n of notes.map((x) => ({ ...x, text: cleanNote(x.text) })).filter((x) => x.text)) {
     if (cur.length && size + n.text.length > BATCH_CHARS) { batches.push(cur); cur = []; size = 0; }
     cur.push(n);
     size += n.text.length;
@@ -82,11 +83,8 @@ export async function extractNotes(
       meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
     }, ExtractTurn, (o) => {
       const errs: string[] = [];
-      const keys = new Set(o.claims.map((c) => c.key));
       for (const c of o.claims) if (!c.nodeId || !labels.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} phải là nhãn ghi chú (${[...labels.keys()].join(", ")}).`);
-      for (const x of o.same) if (!oldIds.has(x.id)) errs.push(`same: id ${x.id} không có trong mệnh đề đã có.`);
-      for (const e of o.edges) for (const end of [e.from, e.to]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`edges: ${end} không phải key mới hay id đã có.`);
-      return errs;
+      return [...errs, ...extractionErrors(o, oldIds)];
     });
     out.push({
       sessionId: null,
