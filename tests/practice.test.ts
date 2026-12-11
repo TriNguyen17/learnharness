@@ -133,21 +133,27 @@ test("the coach sees the checked sources of the subject, like the planner and th
   expect(coach.prompt(ctx)).toContain("[Giáo trình Giải tích](https://example.com/gt)");
 });
 
-test("a new exercise lists the one just done under earlier exercises, not again as the current one; the verbatim rounds count only attempts and replies", async () => {
+test("a new exercise and the end of practice list the one just done under earlier exercises, not again as the current one; the verbatim rounds count only attempts and replies", async () => {
   const t = await setup();
   const practice = { claimIds: ["c2"], level: 2, solved: 1, attempts: 2, hintsUsed: 0, exHints: 0, exOffTrack: 0 };
   const ex = { type: "exercise", exerciseKind: "apply", level: 2, markdown: "BÀI MỘT: tính đạo hàm", claimIds: ["c2"] };
   const attempt = (text: string) => ({ type: "attempt", text, wantHint: false, solution: false });
   const reply = (verdict: string) => ({ type: "coach", verdict, hint: "", feedback: `phản hồi ${verdict}`, solution: null });
-  const ctx = (events: unknown[], expect: "exercise" | "coach") => ({
+  const ctx = (events: unknown[], expect: "exercise" | "coach" | "practice_finish") => ({
     session: { events, practice } as never, profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null },
     settings: DEFAULT_SETTINGS, expect, now: "n", newId: () => "i", materials: [],
   });
-  const next = coach.prompt(ctx([ex, attempt("thử một"), reply("progress"), attempt("thử hai"), reply("solved")], "exercise"));
+  const solved = [ex, attempt("thử một"), reply("progress"), attempt("thử hai"), reply("solved")];
+  const next = coach.prompt(ctx(solved, "exercise"));
   expect(next).toContain("# Các bài trước\n- vận dụng, level 2: giải được");
   expect(next).toContain("Chọn loại bài khác các bài trước");
   expect(next).not.toContain("# Bài hiện tại");
   expect(next).not.toContain("BÀI MỘT");
+  // Nút kết thúc buổi luyện chỉ hiện khi bài cuối đã xong: bài đó được tính như các bài khác.
+  const end = coach.prompt(ctx(solved, "practice_finish"));
+  expect(end).toContain("# Các bài trước\n- vận dụng, level 2: giải được");
+  expect(end).not.toContain("# Bài hiện tại");
+  expect(end).not.toContain("thử hai");
   // Lượt phản hồi vẫn thấy bài đang làm; tranh minh họa hay ghi chú lúc nghỉ không chiếm chỗ của 4 vòng nộp–phản hồi gần nhất.
   const rounds = [1, 2, 3, 4].flatMap((i) => [attempt(`thử ${i}`), reply("progress")]);
   const extras = [{ type: "illustration" }, { type: "reflection", text: "ghi chú" }];

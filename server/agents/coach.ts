@@ -41,19 +41,20 @@ export const coach: Role<CoachTurn> = {
     const s = ctx.session;
     const p = s.practice!;
     const claims = ctx.practice?.claims ?? [];
-    // Ra bài mới thì bài vừa làm đã xong: nó vào danh sách các bài trước, không gửi lại nguyên văn như bài hiện tại.
-    const newExercise = ctx.expect === "exercise";
-    const { ex, after } = newExercise ? { ex: null, after: [] } : currentExercise(s);
+    // Ra bài mới hay kết thúc buổi luyện thì bài vừa làm đã xong (hai nút này chỉ hiện khi bài đã giải được hoặc đã xem lời
+    // giải): nó vào danh sách các bài trước như mọi bài khác, không gửi lại nguyên văn như bài hiện tại.
+    const closed = ctx.expect === "exercise" || ctx.expect === "practice_finish";
+    const { ex, after } = closed ? { ex: null, after: [] } : currentExercise(s);
     const done: string[] = [];
     let cur: { kind: string; level: number; verdict: string } | null = null;
     for (const e of s.events) {
       if (e.type === "exercise") { if (cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`); cur = { kind: KIND_VI[e.exerciseKind], level: e.level, verdict: "chưa xong" }; }
       if (e.type === "coach" && cur) cur.verdict = VERDICT_VI[e.verdict];
     }
-    if (newExercise && cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`);
+    if (closed && cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`);
     const lastAttempt = after.findLast((e) => e.type === "attempt");
     const task =
-      newExercise
+      ctx.expect === "exercise"
         ? `Ra một bài mới ở level ${p.level}. ${done.length ? "Chọn loại bài khác các bài trước nếu hợp." : ""} \`claimIds\` là các mệnh đề bài này luyện.`
         : ctx.expect === "practice_finish"
           ? "Người học kết thúc buổi luyện. Viết `summary` (đã vững gì, còn yếu gì, dựa trên các bài ở trên) và `project`: gợi ý một dự án nhỏ để làm ra sản phẩm dùng các ý này."
