@@ -29,4 +29,9 @@ export const KIND_LABEL: Record<MaterialKind, string> = {
 };
 
 export const MAX_MATERIALS_PER_SESSION = 30;
+/** Số file tối đa trong kho tài liệu của một môn. */
+export const MAX_SUBJECT_MATERIALS = 200;
+/** Số ghi chú tối đa trong một lần nhập vào đồ thị, và các file được coi là ghi chú. */
+export const MAX_IMPORT_NOTES = 20;
+export const isNoteFile = (name: string): boolean => /\.(md|markdown|txt)$/i.test(name);
 export const MAX_FILE_MB = 20;

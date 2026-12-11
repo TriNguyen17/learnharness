@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -11,8 +11,9 @@ import { GraphStore } from "../server/store/graph";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, saveSettings, loadSettings } from "../server/store/settings";
 import { writeJsonAtomic } from "../server/store/files";
+import { listVaultNotes } from "../server/importer";
 
-async function setup() {
+async function setup(respond?: (req: EngineRequest) => unknown) {
   const dir = await mkdtemp(join(tmpdir(), "lh-notes-"));
   const vault = join(dir, "vault");
   await mkdir(join(vault, "Toán"), { recursive: true });
@@ -24,13 +25,13 @@ async function setup() {
   await writeFile(join(vault, ".obsidian", "app.json"), "{}");
   await writeFile(join(vault, "ảnh.png"), "x");
   await saveSettings(dir, { ...DEFAULT_SETTINGS, vaultPath: vault });
-  const engine = new FakeEngine((req: EngineRequest) => {
+  const engine = new FakeEngine(respond ?? ((req: EngineRequest) => {
     const labels = [...req.prompt.matchAll(/^## \[(n\d+)\]/gm)].map((m) => m[1]);
     return {
       claims: labels.map((l, i) => ({ key: `k${i + 1}`, text: `Mệnh đề từ ${l}`, kind: "concept", nodeId: l })),
       same: [], edges: labels.length > 1 ? [{ from: "k2", to: "k1" }] : [],
     };
-  });
+  }));
   const hub = new SessionHub();
   const orch = new Orchestrator({ dir, sessions: new SessionStore(dir), loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
@@ -81,4 +82,47 @@ test("import refuses paths outside the vault, inside LearnHarness/, and more tha
   expect((await r.json()).added).toBe(1);
   const g = await new GraphStore(t.dir).load();
   expect(g.claims[0].sources[0].note).toBe("tich-phan.md");
+});
+
+test("notes written on Windows (CRLF, BOM) lose their YAML frontmatter before going to the model", async () => {
+  const t = await setup();
+  await writeFile(join(t.vault, "Toán", "Tích phân.md"), "\uFEFF---\r\ntags: [toan]\r\naliases: [x]\r\n---\r\n# Tích phân\r\nTích phân là diện tích có dấu.");
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Tích phân.md"], subjectId: null })).status).toBe(200);
+  const prompt = t.engine.calls[0].prompt;
+  expect(prompt).toContain("Tích phân là diện tích có dấu.");
+  expect(prompt).not.toContain("tags:");
+  expect(prompt).not.toContain("\r");
+});
+
+test("an import with empty claims or duplicate keys is sent back to the model instead of being written", async () => {
+  let n = 0;
+  const t = await setup(() => (++n === 1
+    ? { claims: [{ key: "k1", text: "  ", kind: "concept", nodeId: "n1" }, { key: "k1", text: "Trùng key", kind: "fact", nodeId: "n1" }], same: [], edges: [{ from: "k1", to: "k1" }] }
+    : { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], edges: [] }));
+  const r = await (await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null })).json();
+  expect(r.added).toBe(1);
+  expect(t.engine.calls).toHaveLength(2);
+  expect(t.engine.calls[1].prompt + JSON.stringify(t.engine.calls[1])).toMatch(/rỗng|trùng/);
+  expect((await new GraphStore(t.dir).load()).claims.map((c) => c.text)).toEqual(["Đạo hàm là độ dốc tức thời"]);
+});
+
+test("a subject deleted while its notes are being read is not written onto the new claims", async () => {
+  let t!: Awaited<ReturnType<typeof setup>>;
+  let subjectId = "";
+  t = await setup(async () => {
+    expect((await t.json("DELETE", `/api/subjects/${subjectId}`)).status).toBe(200);
+    return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], edges: [] };
+  });
+  subjectId = (await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json()).id;
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId })).status).toBe(200);
+  expect((await new GraphStore(t.dir).load()).claims.map((c) => c.subjectId)).toEqual([null]);
+});
+
+test("a broken link or a file that vanishes while listing the vault is skipped, not a failure of the whole list", async () => {
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-"));
+  await writeFile(join(vault, "Đạo hàm.md"), "# Đạo hàm");
+  await symlink(join(vault, "đã xóa.md"), join(vault, "Lối tắt.md"));
+  await mkdir(join(vault, "Thư mục.md"));
+  await symlink(join(vault, "Thư mục.md"), join(vault, "Lối tắt thư mục.md"));
+  expect((await listVaultNotes(vault, {})).map((n) => n.path)).toEqual(["Đạo hàm.md"]);
 });

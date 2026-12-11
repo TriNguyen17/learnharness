@@ -178,7 +178,8 @@ test("ClaudeEngine streams StructuredOutput partial_json to onDraft only when as
 test("ClaudeEngine stops a turn when Claude Code goes silent for too long, with a retryable Vietnamese error", async () => {
   const silent = (opts: any) => (async function* () {
     yield init;
-    await new Promise<void>((resolve) => opts.abortController.signal.addEventListener("abort", () => resolve()));
+    const signal: AbortSignal = opts.abortController.signal;
+    if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
     throw new Error("aborted by SDK");
   })();
   const t0 = Date.now();
@@ -192,4 +193,11 @@ test("ClaudeEngine stops a turn when Claude Code goes silent for too long, with 
   setTimeout(() => ac.abort(), 20);
   const stopped = await new ClaudeEngine({ query: fakeQuery(silent).fn, idleMs: 5000, totalMs: 5000 }).run(req({ signal: ac.signal })).catch((x) => x);
   expect(stopped.message).toBe("Đã dừng.");
+  // Bấm Dừng ngay lúc engine đang chuẩn bị (tạo thư mục tạm): không được mất tín hiệu và chờ tới hết giờ.
+  const early = new AbortController();
+  const t1 = Date.now();
+  const running = new ClaudeEngine({ query: fakeQuery(silent).fn, idleMs: 5000, totalMs: 5000 }).run(req({ signal: early.signal })).catch((x) => x);
+  early.abort();
+  expect((await running).message).toBe("Đã dừng.");
+  expect(Date.now() - t1).toBeLessThan(2000);
 });

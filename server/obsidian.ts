@@ -15,7 +15,7 @@ export const PROFILE_FILE = "Hồ sơ của tôi.md";
 const LEVEL = { beginner: "Mới bắt đầu", basic: "Cơ bản", solid: "Vững", advanced: "Nâng cao" } as const;
 const TOPIC = { solid: "vững", shaky: "lung lay", misconception: "hiểu sai", unknown: "chưa biết" } as const;
 const GOAL = { deep: "Hiểu sâu", task: "Đủ để làm việc", review: "Ôn lại", check: "Kiểm tra mức độ" } as const;
-const ROLE = { profile: "Hồ sơ", probe: "Dò", predict: "Đoán trước", check: "Kiểm tra", explain_back: "Giải thích lại" } as const;
+const ROLE = { profile: "Hồ sơ", probe: "Dò", predict: "Đoán trước", check: "Kiểm tra", explain_back: "Tổng kết" } as const;
 const DIM: Record<string, string> = {
   goals: "Mục tiêu và ý nghĩa", background: "Nền tảng", approach: "Cách tiếp cận cái mới", difficulty: "Khi gặp khó",
   metacognition: "Tự đánh giá", pace: "Nhịp độ và lịch học", representation: "Cách trình bày ưa thích",
@@ -35,10 +35,20 @@ function frontmatter(fields: Record<string, string | null>): string {
   return `---\nlh_managed: true\n${lines.join("\n")}\n---\n`;
 }
 
-/** Giữ phần người học tự ghi (từ "## Ghi chú của tôi" trở xuống); thiếu thì thêm mục rỗng. */
+/** Dòng mở phần người học tự viết: đúng "## Ghi chú của tôi" trên một dòng riêng. */
+const NOTES_LINE = /^## Ghi chú của tôi[ \t]*\r?$/m;
+/** Vị trí phần người học tự viết trong một note do app tạo: dòng NOTES đầu tiên, -1 nếu không có. */
+export const notesStart = (text: string): number => text.search(NOTES_LINE);
+
+/**
+ * Giữ phần người học tự ghi (từ "## Ghi chú của tôi" trở xuống); thiếu thì thêm mục rỗng. Phần app viết (bài giảng,
+ * câu trả lời…) có dòng y hệt tiêu đề đó thì hạ một cấp, để mốc chỉ có một: không thì lần ghi sau lấy nhầm mốc trong
+ * bài giảng, coi phần sau nó là ghi chú của người học, và note phình ra mỗi lần ghi lại.
+ */
 function withNotes(body: string, existing: string | null): string {
-  const i = existing?.indexOf(NOTES) ?? -1;
-  return i >= 0 ? `${body}\n${existing!.slice(i)}` : `${body}\n${NOTES}\n`;
+  const own = body.replace(new RegExp(NOTES_LINE.source, "gm"), "### Ghi chú của tôi");
+  const i = existing === null ? -1 : notesStart(existing);
+  return i >= 0 ? `${own}\n${existing!.slice(i)}` : `${own}\n${NOTES}\n`;
 }
 
 function answerLine(q: Question, s: Session): string {
@@ -178,8 +188,24 @@ export async function readOrNull(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch(() => null);
 }
 
-/** Note do LearnHarness tạo: frontmatter có lh_managed: true. */
-export const isManaged = (text: string) => /^---\r?\n(?:[^\n]*\n)*?lh_managed: true\r?\n/.test(text);
+/**
+ * Tách frontmatter (khối --- ở đầu file) khỏi thân note. Bỏ BOM và đổi CRLF thành LF trước, vì trình soạn thảo trên
+ * Windows có thể lưu note như vậy. Mọi chỗ đọc frontmatter dùng chung hàm này: chỗ nhận BOM, chỗ không thì một note
+ * vừa được coi là của app vừa không đọc được lh_id, nên bị báo là đã xóa. fm là null nếu note không có frontmatter.
+ */
+export function splitFrontmatter(raw: string): { fm: string | null; body: string } {
+  const t = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  // Khối đóng ở dòng "---" đầu tiên sau dòng mở. Phần nội dung (kèm dấu xuống dòng của nó) được thử bỏ qua trước, để
+  // khối rỗng ("---" ngay dòng sau) không kéo dài tới một đường kẻ ngang "---" ở thân note.
+  const m = t.match(/^---[ \t]*\n(?:([\s\S]*?)\n)??---[ \t]*(?:\n|$)/);
+  return m ? { fm: m[1] ?? "", body: t.slice(m[0].length) } : { fm: null, body: t };
+}
+
+/** Note do LearnHarness tạo: frontmatter có dòng lh_managed: true; dòng đó ở thân note thì không tính. */
+export const isManaged = (text: string): boolean => {
+  const { fm } = splitFrontmatter(text);
+  return fm !== null && /^lh_managed: true[ \t]*$/m.test(fm);
+};
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
 export async function writeManaged(path: string, render: (existing: string | null) => string): Promise<string> {

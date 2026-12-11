@@ -1,8 +1,10 @@
 import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Layers3, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { hasLesson } from "../../../shared/graph";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Answer, Calibration, LearnerInput, Session } from "../../../shared/schemas";
+import { wrapupParts } from "../../../shared/wrapup";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { SubjectDialog, SubjectDot } from "../components/SubjectDialog";
@@ -121,7 +123,8 @@ function DonePanel({ s }: { s: Session }) {
           try { go(`/s/${(await api.review(s.id)).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
         }}>{busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}Ôn lại buổi này</Button>
       </div>
-      <div className="flex items-center gap-4 border-t border-line pt-3">
+      {/* Buổi kiểm tra kết thúc ngay sau bảng kết quả không có bài giảng nào để ghi vào đồ thị. */}
+      {(s.graphedAt || hasLesson(s)) && <div className="flex items-center gap-4 border-t border-line pt-3">
         <Network className="size-5 text-nebula" />
         <p className="flex-1 text-[13.5px] text-muted">{s.graphedAt ? "Đã ghi các mệnh đề của buổi này vào đồ thị tri thức." : "Buổi này chưa có trong đồ thị tri thức."}</p>
         {s.graphedAt && <Button size="sm" disabled={busy} onClick={async () => {
@@ -132,7 +135,7 @@ function DonePanel({ s }: { s: Session }) {
         {s.graphedAt
           ? <Button size="sm" onClick={() => go("/graph")}>Xem đồ thị</Button>
           : <Button size="sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.extract(s.id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><Network />Ghi vào đồ thị</Button>}
-      </div>
+      </div>}
       <ErrorNote message={error} />
     </div>
   );
@@ -141,7 +144,9 @@ function DonePanel({ s }: { s: Session }) {
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
   const { session: s, connected, draft, error: loadError } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
-  useEffect(() => { api.settings().then((x) => setFocusCfg(x.focus)).catch(() => {}); }, []);
+  // Phần nào của bước tự tổng kết cuối buổi hiện ra, theo công tắc phương pháp. Chưa tải được Cài đặt thì hiện đủ cả hai.
+  const [wrapup, setWrapup] = useState({ explain: true, reflect: true });
+  useEffect(() => { api.settings().then((x) => { setFocusCfg(x.focus); setWrapup(wrapupParts(x.enabledMethods)); }).catch(() => {}); }, []);
   const focus = useFocus(id, focusCfg, !!s && s.kind !== "profile" && s.phase !== "done" && !eventId);
   const [methods, setMethods] = useState(new Map<string, MethodCard>());
   const [calibration, setCalibration] = useState<Calibration | null>(null);
@@ -153,16 +158,19 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   useEffect(() => { api.methods().then((ms) => setMethods(new Map(ms.map((m) => [m.id, m])))).catch(() => {}); }, []);
   useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
   // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
-  const anchored = useRef(false);
+  // Nhớ neo đã cuộn tới, để mở neo khác trong cùng buổi (cùng component) vẫn cuộn.
+  const anchored = useRef<string | null>(null);
   const seen = useRef<number | null>(null);
   useEffect(() => {
     if (!s) return;
-    if (eventId && !anchored.current) {
-      anchored.current = true;
+    if (eventId && anchored.current !== eventId) {
+      anchored.current = eventId;
       setTimeout(() => document.getElementById(`ev-${eventId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
       return;
     }
     if (eventId) return;
+    // Đã bỏ neo khỏi địa chỉ (trang không mount lại): quên neo cũ, để quay lại đúng neo đó (nút Back) vẫn cuộn tới.
+    anchored.current = null;
     // Có bài giảng / bài luyện / tổng kết mới: cuộn tới đầu của nó để đọc từ trên xuống, không đẩy nó trôi lên.
     const prev = seen.current;
     seen.current = s.events.length;
@@ -206,8 +214,10 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     const p = s.pending;
     dock = (
       <div className="rounded-xl border border-star/30 bg-surface p-6">
-        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
-        {(p.role === "probe" || p.role === "profile") && (
+        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} parts={wrapup} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
+        {/* Dò hiểu biết ở buổi học thì dừng ngay cũng được (bỏ qua bước dò). Phỏng vấn hồ sơ và kiểm tra mức độ cần ít nhất
+            một câu trả lời để tổng hợp, server từ chối nếu chưa có, nên chỉ hiện nút khi đã trả lời. */}
+        {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (
           <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
             <span>{p.role === "probe" ? "Đủ để AI hiểu bạn đang ở đâu rồi?" : "Muốn dừng phỏng vấn ở đây?"}</span>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" })}><Hand />Đủ rồi</Button>

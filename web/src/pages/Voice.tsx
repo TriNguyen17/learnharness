@@ -51,10 +51,17 @@ export function VoicePage({ id }: { id: string }) {
     };
     r.onerror = (e) => setError(e.error === "not-allowed" ? "Chrome chưa được phép dùng micro. Bấm biểu tượng ổ khóa trên thanh địa chỉ để cho phép." : e.error === "no-speech" ? "Chưa nghe thấy gì. Bấm mic để nói lại." : `Lỗi micro: ${e.error}`);
     r.onend = () => setListening(false);
+    // Phiên nghe cũ (nếu còn) thôi báo về trước khi dừng, để onend của nó không tắt trạng thái của phiên mới.
+    const old = rec.current;
+    if (old) { old.onresult = null; old.onerror = null; old.onend = null; old.stop(); }
     rec.current = r;
     setError(null);
-    setListening(true);
-    r.start();
+    try {
+      r.start();
+      setListening(true);
+    } catch (e) {
+      setError(`Lỗi micro: ${(e as Error).message}`);
+    }
   };
 
   useEffect(() => {
@@ -62,7 +69,25 @@ export function VoicePage({ id }: { id: string }) {
     start();
     const cancel = () => { if (!sent.current) navigator.sendBeacon(`/api/voice/${id}/cancel`); };
     window.addEventListener("pagehide", cancel);
-    return () => window.removeEventListener("pagehide", cancel);
+    // App hủy phiên nghe (bấm lại nút mic), vé hết hạn, hoặc server đã tắt (mất kết nối 3 lần liền):
+    // thôi nghe và đóng cửa sổ, không để micro mở.
+    let fails = 0;
+    const watch = setInterval(async () => {
+      if (sent.current) return;
+      const r = await fetch(`/api/voice/${id}/state`).then((x) => (x.ok ? (x.json() as Promise<{ status: string }>) : null), () => null).catch(() => null);
+      fails = r ? 0 : fails + 1;
+      const over = r ? r.status === "cancelled" || r.status === "missing" : fails >= 3;
+      if (over && !sent.current) {
+        sent.current = true;
+        rec.current?.stop();
+        window.close();
+      }
+    }, 1000);
+    return () => {
+      clearInterval(watch);
+      window.removeEventListener("pagehide", cancel);
+      rec.current?.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 

@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl } = require("./lib.cjs");
+const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -11,6 +11,7 @@ const stateFile = path.join(app.getPath("userData"), "window.json");
 
 app.setName("LearnHarness");
 app.setAppUserModelId("LearnHarness");
+lockRendererNetwork(app, cfg.port);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
@@ -99,37 +100,42 @@ async function createWindow() {
   await win.loadURL(`${base}/`);
 }
 
-/** Nút mic: mở cửa sổ Chrome nhỏ nghe tiếng Việt, chờ chữ gửi về qua server. */
-/** Vé nghe đang mở (chỉ một phiên nghe một lúc); nút micro bấm lần nữa thì hủy vé này. */
-let voiceId = null;
-ipcMain.handle("lh:cancelListen", async () => {
-  if (voiceId) await fetch(`${base}/api/voice/${voiceId}/cancel`, { method: "POST" }).catch(() => {});
+/** Nút mic: mở cửa sổ Chrome nhỏ nghe tiếng Việt, chờ chữ gửi về qua server. Chỉ một phiên nghe một lúc; nút micro bấm lần nữa thì hủy phiên. */
+const cancelTicket = (id) => fetch(`${base}/api/voice/${id}/cancel`, { method: "POST" }).then(() => {}, () => {});
+const voice = voiceSessions({
+  create: async () => {
+    const created = await fetch(`${base}/api/voice`, { method: "POST" });
+    if (!created.ok) throw new Error("Không tạo được phiên nghe.");
+    return (await created.json()).id;
+  },
+  cancel: cancelTicket,
 });
+ipcMain.handle("lh:cancelListen", () => voice.cancel());
 ipcMain.handle("lh:listen", async () => {
-  if (voiceId) throw new Error("Đang nghe ở một cửa sổ khác.");
   const chrome = chromePath(process.env, (p) => fs.existsSync(p));
   if (!chrome) throw new Error("Cần cài Google Chrome để nói thay vì gõ.");
-  const created = await fetch(`${base}/api/voice`, { method: "POST" });
-  if (!created.ok) throw new Error("Không tạo được phiên nghe.");
-  const { id } = await created.json();
-  voiceId = id;
-  try {
-    return await waitVoice(id, chrome);
-  } finally {
-    voiceId = null;
-  }
+  return voice.listen((id) => waitVoice(id, chrome));
 });
 
 async function waitVoice(id, chrome) {
   const profile = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "LearnHarness", "voice");
-  spawn(chrome, chromeArgs(`${base}/#/voice/${id}`, profile), { detached: true, stdio: "ignore" }).unref();
+  const child = spawn(chrome, chromeArgs(`${base}/#/voice/${id}`, profile), { detached: true, stdio: "ignore" });
+  // Chrome không chạy được (đang cập nhật, bị chặn…): hủy vé để vòng chờ dưới thoát ngay và báo lỗi, thay vì chờ đủ 3 phút.
+  // Không có listener này thì lỗi của spawn thành ngoại lệ không ai bắt trong tiến trình main.
+  let failed = null;
+  child.on("error", (e) => { failed = e; void cancelTicket(id); });
+  child.unref();
   const until = Date.now() + 180_000;
   while (Date.now() < until && !quitting) {
     const res = await fetch(`${base}/api/voice/${id}`).catch(() => null);
     if (!res || res.status === 404) return null;
     const r = await res.json();
     if (r.status === "done") { win?.focus(); return r.text; }
-    if (r.status === "cancelled") { win?.focus(); return null; }
+    if (r.status === "cancelled") {
+      if (failed) throw new Error(`Không mở được Chrome: ${failed.message}`);
+      win?.focus();
+      return null;
+    }
   }
   return null;
 }
@@ -140,12 +146,12 @@ app.on("second-instance", () => {
   win.focus();
 });
 
-// Đóng app là tắt hẳn: báo server tự tắt (lỗi thì bỏ qua, ví dụ server đã tắt từ nút nguồn).
+// Đóng app là tắt hẳn: báo server tự tắt và chờ nó lưu xong rồi mới thoát (lỗi thì bỏ qua, ví dụ server đã tắt từ nút nguồn).
 app.on("before-quit", (e) => {
   if (quitting) return;
   quitting = true;
   e.preventDefault();
-  fetch(`${base}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(2000) }).catch(() => {}).finally(() => app.exit(0));
+  stopServer(base).catch(() => {}).finally(() => app.exit(0));
 });
 
 app.whenReady().then(() => {

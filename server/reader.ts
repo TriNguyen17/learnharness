@@ -25,10 +25,14 @@ export type ReaderDeps = {
 
 const MAX_CACHE = 300;
 
-/** Chép một file (ảnh/PDF scan) có dùng bộ nhớ đệm theo sha1 của nội dung gửi đi. Lần trùng thì usage là null. */
-async function transcribeCached(name: string, file: { mediaType: string; data: string }, note: string, d: ReaderDeps): Promise<{ text: string; usage: UsageEntry | null }> {
+/**
+ * Chép một file (ảnh/PDF scan) có dùng bộ nhớ đệm theo sha1 của file người học thả vào (`source`). Lần trùng thì usage là null.
+ * Không băm phần gửi đi: bản cắt 20 trang đầu do pdf-lib tạo mang giờ tạo file, nên mỗi lần cắt ra bytes khác nhau.
+ */
+async function transcribeCached(name: string, file: { mediaType: string; data: string }, source: Uint8Array, note: string, d: ReaderDeps): Promise<{ text: string; usage: UsageEntry | null }> {
   if (!d.cacheDir) return transcribe(name, file, note, d);
-  const key = createHash("sha1").update(file.mediaType).update(file.data).update(note).digest("hex");
+  // Băm dạng base64 như trước: ảnh và PDF ngắn (gửi nguyên file) giữ đúng khóa cũ, bộ nhớ đệm đã có vẫn dùng được.
+  const key = createHash("sha1").update(file.mediaType).update(Buffer.from(source).toString("base64")).update(note).digest("hex");
   const path = join(d.cacheDir, `${key}.json`);
   const hit = await readJson(path, Transcript).catch(() => null);
   if (hit) return { text: hit.text, usage: null };
@@ -64,7 +68,7 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
   const kind = fileKind(name);
   if (kind === "image") {
     if (bytes.length > MAX_IMAGE_BYTES) throw new MaterialError(`Ảnh ${name} lớn hơn 5 MB.`);
-    const r = await transcribeCached(name, { mediaType: MIME[extOf(name)], data: Buffer.from(bytes).toString("base64") }, "", d);
+    const r = await transcribeCached(name, { mediaType: MIME[extOf(name)], data: Buffer.from(bytes).toString("base64") }, bytes, "", d);
     return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: false, usage: r.usage };
   }
   try {
@@ -88,6 +92,6 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
     send = await part.save();
   }
   const note = total > MAX_SCAN_PAGES ? ` Đây là ${MAX_SCAN_PAGES} trang đầu của bản scan ${total} trang.` : ` Đây là bản scan ${total} trang.`;
-  const r = await transcribeCached(name, { mediaType: "application/pdf", data: Buffer.from(send).toString("base64") }, note, d);
+  const r = await transcribeCached(name, { mediaType: "application/pdf", data: Buffer.from(send).toString("base64") }, bytes, note, d);
   return { name, kind: "scan", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: total > MAX_SCAN_PAGES, usage: r.usage };
 }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -8,7 +8,7 @@ import { loadMaterialTexts, saveMaterialText } from "../server/store/materials";
 import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../server/store/settings";
-import type { LearnerProfile, MaterialMeta } from "../shared/schemas";
+import type { LearnerProfile, MaterialMeta, Session } from "../shared/schemas";
 import { makeSession } from "./helpers";
 
 let dir: string;
@@ -96,12 +96,23 @@ test("updateProfile serializes read-modify-write: two concurrent edits both surv
 test("SessionStore.all reuses unchanged sessions but sees changes and deletions made through another instance", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lh-cache-"));
   const a = new SessionStore(dir), b = new SessionStore(dir);
+  const file = join(dir, "sessions", "s1.json");
+  const s1 = (xs: Session[]) => xs.find((s) => s.id === "s1")!;
+  // Hai lần ghi cùng cỡ trong cùng một nhịp đồng hồ của hệ thống file: đặt cùng mtime, chỉ còn inode khác nhau.
+  const tick = new Date("2026-12-10T08:00:00.000Z");
   await a.save(makeSession({ id: "s1", title: "Một" }));
+  await utimes(file, tick, tick);
   await a.save(makeSession({ id: "s2", title: "Hai" }));
   const first = await a.all();
-  expect((await a.all())[0]).toBe(first[0]);
+  expect(s1(await a.all())).toBe(s1(first));
+  const before = await stat(file);
+  await b.save(makeSession({ id: "s1", title: "Mốt" }));
+  await utimes(file, tick, tick);
+  const after = await stat(file);
+  expect([after.size, after.mtimeMs, after.ino === before.ino]).toEqual([before.size, before.mtimeMs, false]);
+  expect(s1(await a.all()).title).toBe("Mốt");
   await b.save(makeSession({ id: "s1", title: "Một (sửa thêm dài hơn)" }));
-  expect((await a.all()).find((s) => s.id === "s1")!.title).toBe("Một (sửa thêm dài hơn)");
+  expect(s1(await a.all()).title).toBe("Một (sửa thêm dài hơn)");
   await rm(join(dir, "sessions", "s2.json"));
   expect((await a.all()).map((s) => s.id)).toEqual(["s1"]);
 });
@@ -120,4 +131,22 @@ test("backupDaily copies small data files once a day, never keys.json, and keeps
   expect(days).toHaveLength(7);
   expect(days[0]).toBe("2026-12-03");
   expect(await readdir(join(dir, "backups", "2026-12-09"))).toEqual(["graph.json"]);
+});
+
+test("a backup that fails halfway leaves no folder, so a later start the same day backs up again", async () => {
+  const { backupDaily } = await import("../server/store/backup");
+  const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  const day = new Date(Date.UTC(2026, 11, 10, 12));
+  await writeFile(join(dir, "graph.json"), '{"version":1}');
+  // Một thư mục mang tên profile.json: chép nó lỗi (EISDIR) sau khi đã chép vài file trước nó.
+  await mkdir(join(dir, "profile.json"));
+  await expect(backupDaily(dir, 7, day)).rejects.toMatchObject({ code: "EISDIR" });
+  expect(await readdir(join(dir, "backups"))).toEqual([]);
+  await rm(join(dir, "profile.json"), { recursive: true });
+  await writeFile(join(dir, "profile.json"), "{}");
+  // Thư mục tạm sót lại từ một lần máy tắt giữa chừng hôm trước cũng được dọn.
+  await mkdir(join(dir, "backups", ".tmp-2026-12-01"));
+  expect(await backupDaily(dir, 7, day)).toBe("2026-12-10");
+  expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-10"]);
+  expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
 });

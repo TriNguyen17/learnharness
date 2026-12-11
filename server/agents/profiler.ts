@@ -69,7 +69,9 @@ export const profiler: Role<ProfileTurn> = {
       });
       return { session, next: null };
     }
-    const session = withEvents(ctx, s, [{ type: "profile_done", stoppedByLearner: ctx.expect === "done" }], { phase: "done", pending: null });
+    // Chạm trần MAX_INTERVIEW câu thì orchestrator cũng gọi "done", nhưng đó không phải người học tự dừng.
+    const stoppedByLearner = ctx.expect === "done" && questionCount(s, "profile") < MAX_INTERVIEW;
+    const session = withEvents(ctx, s, [{ type: "profile_done", stoppedByLearner }], { phase: "done", pending: null });
     return { session, next: null, profile: a.profile };
   },
 };

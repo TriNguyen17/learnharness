@@ -37,6 +37,14 @@ test("behaviorStats summarises accuracy by question type, repairs, practice and 
   expect(text).toContain("giảng lại");
 });
 
+test("a practice session with no attempt yet is reported as such, not as \"null\" hints per attempt", () => {
+  const practice = makeSession({ id: "p", kind: "practice", phase: "practice", practice: { claimIds: [], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false } });
+  const text = formatBehavior(behaviorStats({ sessions: [practice], cards: [], focus: [] }));
+  expect(text).toContain("- Luyện tập: 1 buổi");
+  expect(text).toContain("chưa nộp lần nào");
+  expect(text).not.toContain("null");
+});
+
 const profile: LearnerProfile = { version: 1, updatedAt: "t", interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: ["Ví dụ từ lập trình"], experiments: [], adaptedAt: null };
 
 async function setup(withProfile = true) {
@@ -56,6 +64,11 @@ async function setup(withProfile = true) {
   const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { dir, engine, json };
 }
+
+test("accepting a body that is not a proposal object is a 400, not a server error", async () => {
+  const t = await setup();
+  for (const body of [null, [], "x"]) expect((await t.json("POST", "/api/profile/adapt/accept", body)).status).toBe(400);
+});
 
 test("adapt proposes from real behaviour without saving; accepting applies changes and starts the experiment", async () => {
   const t = await setup();

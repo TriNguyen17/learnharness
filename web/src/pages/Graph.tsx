@@ -5,6 +5,7 @@ import { useDropTarget } from "../drop";
 import { CardEditor } from "../components/CardEditor";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { MASTERY_LABEL, depths, mastery, type Claim, type GraphData } from "../../../shared/graph";
+import { MAX_IMPORT_NOTES, isNoteFile } from "../../../shared/filetypes";
 import { fold } from "../../../shared/subjects";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
@@ -142,8 +143,9 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const [vaultName, setVaultName] = useState<string | null>(null);
   useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
   const [importing, setImporting] = useState<File[] | null>(null);
-  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", onFiles: (fs) => {
-    const notes = fs.filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+  // Chỉ nhận ghi chú, tối đa số ghi chú một lần nhập: thư mục vault có cả ảnh đính kèm, file thừa được báo là bỏ qua.
+  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", limit: MAX_IMPORT_NOTES, accept: isNoteFile, onFiles: (fs) => {
+    const notes = fs.filter((f) => isNoteFile(f.name));
     // Không có file ghi chú nào: báo rõ thay vì mở danh sách note trong vault.
     if (!notes.length) return setError("Chỉ nhập được ghi chú .md, .markdown hoặc .txt vào đồ thị.");
     setError(null);
@@ -160,7 +162,8 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
   const subjectById = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const colorOf = (c: Claim) => (c.subjectId && subjectById.get(c.subjectId)?.color) || NEUTRAL;
   const sessionTitles = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions]);
-  const claims = useMemo(() => (g?.claims ?? []).filter((c) => !subject || (subject === "_none" ? !c.subjectId : c.subjectId === subject)), [g, subject]);
+  // Môn đã xóa mà mệnh đề còn giữ id (dữ liệu cũ) cũng tính là chưa xếp môn.
+  const claims = useMemo(() => (g?.claims ?? []).filter((c) => !subject || (subject === "_none" ? !c.subjectId || !subjectById.has(c.subjectId) : c.subjectId === subject)), [g, subject, subjectById]);
   const edges = useMemo(() => {
     const ids = new Set(claims.map((c) => c.id));
     return (g?.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to));
@@ -230,7 +233,7 @@ export function GraphPage({ claimId }: { claimId: string | null }) {
           <option value="_none">Chưa xếp môn</option>
         </Select>
         <Button onClick={() => setImporting([])}><NotebookPen />Nhập ghi chú</Button>
-        <Button title="Luyện bài trộn các mệnh đề yếu từ nhiều môn" onClick={async () => { try { go(`/s/${(await api.practice({ interleave: true, ...(subject && subject !== "_none" ? { subjectId: subject } : {}) })).id}`); } catch (e) { setError((e as Error).message); } }}><Shuffle />Luyện xen kẽ</Button>
+        <Button title={subject && subject !== "_none" ? "Luyện bài trộn các mệnh đề yếu của môn đang lọc" : "Luyện bài trộn các mệnh đề yếu từ nhiều môn"} onClick={async () => { try { go(`/s/${(await api.practice({ interleave: true, ...(subject && subject !== "_none" ? { subjectId: subject } : {}) })).id}`); } catch (e) { setError((e as Error).message); } }}><Shuffle />Luyện xen kẽ</Button>
         <div role="radiogroup" aria-label="Cách sắp xếp" className="flex gap-0.5 rounded-md border border-line-strong p-0.5">
           {([["free", "Tự do"], ["depth", "Theo độ sâu suy luận"]] as const).map(([id, label]) => (
             <button key={id} type="button" role="radio" aria-checked={mode === id} onClick={() => setMode(id)}

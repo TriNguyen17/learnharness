@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import { planner } from "../server/agents/planner";
 import { prober } from "../server/agents/prober";
-import { profiler } from "../server/agents/profiler";
+import { MAX_INTERVIEW, profiler } from "../server/agents/profiler";
 import type { RoleContext } from "../server/agents/role";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { PROFILE_DIMENSIONS, type Assessment, type PlanTurn, type ProbeTurn, type ProfileTurn, type Question, type Session, type SessionEvent } from "../shared/schemas";
@@ -128,6 +128,9 @@ test("planner.check returns validatePlan errors and rejects empty bigPicture or 
   expect(planner.check(c, plan({ nodes: [nodes[0], { ...nodes[1], dependsOn: ["zz"] }] })).join(" ")).toContain("zz");
   expect(planner.check(c, plan({ bigPicture: " " })).length).toBeGreaterThan(0);
   expect(planner.check(c, plan({ metalearning: { ...plan().metalearning, why: "" } })).length).toBeGreaterThan(0);
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i}`, title: `B${i}`, summary: "s", dependsOn: [] }));
+  expect(planner.check(c, plan({ nodes: many(12) }))).toEqual([]);
+  expect(planner.check(c, plan({ nodes: many(13) })).join(" ")).toContain("tối đa 12 nút");
 });
 
 test("planner.apply stores plan with bigPicture and metalearning, planAccepted false, adds plan event, next null", () => {
@@ -206,4 +209,13 @@ test("profiler.apply ask stores dimension on question events; done returns profi
   expect(d.session.phase).toBe("done");
   expect(d.session.pending).toBeNull();
   expect(d.session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: true });
+});
+
+test("profile_done.stoppedByLearner is false when the interview ends at the question cap, as probe_done is", () => {
+  const asked = Array.from({ length: MAX_INTERVIEW }, (_, i): SessionEvent => (
+    { id: `e${i}`, at: "2026-12-10T08:00:00.000Z", type: "question", role: "profile", nodeId: null, dimension: "goals", question: pq({ id: `q${i}` }) }));
+  const full = makeSession({ kind: "profile", phase: "interview", learnerModel: "", events: asked });
+  expect(profiler.apply(ctx(full, { expect: "done" }), synth()).session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: false });
+  const early = makeSession({ kind: "profile", phase: "interview", learnerModel: "", events: asked.slice(0, 3) });
+  expect(profiler.apply(ctx(early, { expect: "done" }), synth()).session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: true });
 });

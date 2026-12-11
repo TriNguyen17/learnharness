@@ -3,6 +3,7 @@ import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
+import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
@@ -14,7 +15,6 @@ import { EngineError } from "./engines/types";
 import { ConflictError, InputError, NotFoundError, type MaterialInput, type Orchestrator } from "./orchestrator";
 import type { Status } from "./status";
 import { loadProfile, updateProfile } from "./store/profile";
-import { SessionStore } from "./store/sessions";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
 import { piModels } from "./engines/pi";
@@ -81,7 +81,7 @@ const asFiles = (v: unknown): File[] => (Array.isArray(v) ? v : v === undefined 
 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
-  const store = new SessionStore(d.dir);
+  const store = d.orch.sessions;
   const subjects = d.orch.subjects;
   const voice = new VoiceRelay();
   const graphStore = d.orch.graph;
@@ -143,7 +143,9 @@ export function createApp(d: AppDeps): Hono {
     const { text } = await body(c, z.strictObject({ text: z.string().max(4000).nullable() }));
     return voice.put(c.req.param("id"), text) ? c.json({ ok: true }) : c.json({ error: "Phiên nghe đã hết hạn." }, 404);
   });
-  // sendBeacon khi cửa sổ nghe bị đóng giữa chừng.
+  // Cửa sổ Chrome đang nghe hỏi định kỳ: app đã hủy (bấm lại nút mic) hay vé đã hết thì tự đóng.
+  app.get("/api/voice/:id/state", (c) => c.json({ status: voice.peek(c.req.param("id")) }));
+  // sendBeacon khi cửa sổ nghe bị đóng giữa chừng; app desktop gọi khi bấm lại nút mic.
   app.post("/api/voice/:id/cancel", (c) => {
     voice.put(c.req.param("id"), null);
     return c.json({ ok: true });
@@ -191,7 +193,9 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ...proposal, behavior: b });
   });
   app.post("/api/profile/adapt/accept", async (c) => {
-    const raw = (await c.req.json()) as Record<string, unknown>;
+    // Web gửi lại nguyên đề xuất đã nhận, kèm số liệu hành vi chỉ để hiện: bỏ phần đó rồi mới kiểm theo schema. Thân không
+    // phải object (null, mảng…) thì looseObject báo lỗi 400 ngay, thay vì delete ném TypeError thành lỗi 500.
+    const raw = z.looseObject({}).parse(await c.req.json());
     delete raw.behavior;
     const proposal = AdaptProposal.parse(raw);
     const finished = (await behavior()).finished;
@@ -228,7 +232,7 @@ export function createApp(d: AppDeps): Hono {
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
       const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null });
-      const materials = await readFiles(asFiles(form.files));
+      const materials = await readFiles(asFiles(form.files), c.req.raw.signal);
       return c.json(await createIn(info, materials), 201);
     }
     return c.json(await createIn(await body(c, NewSession)), 201);
@@ -313,7 +317,7 @@ export function createApp(d: AppDeps): Hono {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
       if (tooBig(c, MAX_IMPORT * 2_000_000)) throw new TooLarge("Ghi chú quá lớn.");
       const form = await c.req.parseBody({ all: true });
-      const files = asFiles(form.files).filter((f) => /\.(md|markdown|txt)$/i.test(f.name));
+      const files = asFiles(form.files).filter((f) => isNoteFile(f.name));
       if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
       return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }, c.req.raw.signal));
     }
@@ -337,7 +341,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/subjects/:id/materials", async (c) => {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
     const id = c.req.param("id");
-    if (!(await subjects.load()).subjects.some((s) => s.id === id)) throw new SubjectNotFound();
+    // Như tài liệu của buổi học: môn còn và kho còn chỗ thì mới đọc file (ảnh, PDF scan tốn một lượt AI chép chữ).
+    await subjects.assertCanAddMaterial(id);
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files, c.req.raw.signal);
@@ -346,7 +351,11 @@ export function createApp(d: AppDeps): Hono {
   });
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
   app.delete("/api/subjects/:id", async (c) => {
-    await subjects.remove(c.req.param("id"));
+    const id = c.req.param("id");
+    await subjects.remove(id);
+    // Mệnh đề và thẻ của môn vẫn giữ, thành "chưa xếp môn".
+    await graphStore.change((g) => ({ graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }));
+    await cards.clearSubject(id);
     return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {

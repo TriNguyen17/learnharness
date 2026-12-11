@@ -9,6 +9,12 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   chromeArgs(url: string, profile: string): string[];
   isExternal(url: string, base: string): boolean;
   isAppUrl(url: string, base: string): boolean;
+  stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
+  lockRendererNetwork(app: unknown, port: number): void;
+  voiceSessions(d: { create(): Promise<string>; cancel(id: string): Promise<void> }): {
+    listen(wait: (id: string) => Promise<string | null>): Promise<string | null>;
+    cancel(): Promise<void>;
+  };
 };
 
 test("serveArgs starts serve.sh in the right distro with port and node", () => {
@@ -36,6 +42,21 @@ test("isExternal: only links leaving the app open in the default browser", () =>
   expect(lib.isExternal("javascript:alert(1)", "http://127.0.0.1:4321")).toBe(false);
 });
 
+test("stopServer asks the server to shut down and waits until it is really gone", async () => {
+  const seen: string[] = [];
+  let alive = 3;
+  const f = async (url: string) => {
+    seen.push(url.replace("http://127.0.0.1:4321", ""));
+    if (url.endsWith("/api/shutdown")) return { ok: true };
+    if (alive-- > 0) return { ok: true };
+    throw new Error("ECONNREFUSED");
+  };
+  expect(await lib.stopServer("http://127.0.0.1:4321", f, { everyMs: 1 })).toBe(true);
+  expect(seen).toEqual(["/api/shutdown", "/api/health", "/api/health", "/api/health", "/api/health"]);
+  // Server đã tắt sẵn (lệnh tắt lỗi) thì không chờ.
+  expect(await lib.stopServer("http://127.0.0.1:4321", async () => { throw new Error("down"); }, { everyMs: 1 })).toBe(false);
+});
+
 test("VoiceRelay: wait resolves when text arrives, cancel gives null, unknown or expired tickets are gone", async () => {
   vi.useFakeTimers();
   const r = new VoiceRelay(60_000);
@@ -54,6 +75,20 @@ test("VoiceRelay: wait resolves when text arrives, cancel gives null, unknown or
   await vi.advanceTimersByTimeAsync(61_000);
   expect(await r.wait(id3, 10)).toEqual({ status: "missing", text: null });
   vi.useRealTimers();
+});
+
+test("VoiceRelay.peek shows the state without taking the ticket, so the app can still read the text", async () => {
+  const r = new VoiceRelay(60_000);
+  const id = r.create();
+  expect(r.peek(id)).toBe("pending");
+  r.put(id, "đáp án C");
+  expect(r.peek(id)).toBe("done");
+  expect(r.peek(id)).toBe("done");
+  expect(await r.wait(id, 10)).toEqual({ status: "done", text: "đáp án C" });
+  expect(r.peek(id)).toBe("missing");
+  const id2 = r.create();
+  r.put(id2, null);
+  expect(r.peek(id2)).toBe("cancelled");
 });
 
 test("installer: Electron app package and shortcut straight to LearnHarness.exe", () => {
@@ -79,4 +114,49 @@ test("isExternal lets obsidian://open links through to Obsidian, but no other cu
   expect(lib.isExternal("obsidian://delete?file=X", base)).toBe(false);
   expect(lib.isExternal("file:///C:/Windows/System32/calc.exe", base)).toBe(false);
   expect(lib.isExternal("ms-settings:privacy", base)).toBe(false);
+});
+
+test("lockRendererNetwork: the window reaches only the app's server, resolves no names, and WebRTC may not send UDP around the proxy", () => {
+  const switches: [string, string][] = [];
+  let onCreated: ((e: unknown, wc: { setWebRTCIPHandlingPolicy(p: string): void }) => void) | null = null;
+  lib.lockRendererNetwork({
+    commandLine: { appendSwitch: (k: string, v: string) => switches.push([k, v]) },
+    on: (ev: string, fn: typeof onCreated) => { if (ev === "web-contents-created") onCreated = fn; },
+  }, 4321);
+  expect(Object.fromEntries(switches)).toEqual({
+    "proxy-server": "http://127.0.0.1:9",
+    "proxy-bypass-list": "<-loopback>;127.0.0.1:4321",
+    "host-resolver-rules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+  });
+  const policies: string[] = [];
+  onCreated!({}, { setWebRTCIPHandlingPolicy: (p) => policies.push(p) });
+  expect(policies).toEqual(["disable_non_proxied_udp"]);
+});
+
+test("one voice listen at a time; cancelling while its ticket is still being created cancels that ticket and never opens Chrome", async () => {
+  const cancelled: string[] = [];
+  const waited: string[] = [];
+  let created!: (id: string) => void;
+  const v = lib.voiceSessions({ create: () => new Promise<string>((r) => { created = r; }), cancel: async (id) => { cancelled.push(id); } });
+  const first = v.listen(async (id) => { waited.push(id); return "chữ"; });
+  // Trong lúc vé đầu còn đang được tạo trên server: bấm micro ở ô khác thì bị từ chối; bấm lại micro (hay rời trang) thì hủy.
+  await expect(v.listen(async () => "khác")).rejects.toThrow("Đang nghe ở một cửa sổ khác.");
+  await v.cancel();
+  created("v1");
+  expect(await first).toBeNull();
+  expect(cancelled).toEqual(["v1"]);
+  expect(waited).toEqual([]);
+
+  // Phiên sau chạy bình thường; hủy lúc đang nghe thì hủy đúng vé của phiên đó.
+  let heard!: (text: string | null) => void;
+  const second = v.listen((id) => new Promise<string | null>((r) => { waited.push(id); heard = r; }));
+  created("v2");
+  await vi.waitFor(() => expect(waited).toEqual(["v2"]));
+  await v.cancel();
+  expect(cancelled).toEqual(["v1", "v2"]);
+  heard(null);
+  expect(await second).toBeNull();
+  const third = v.listen(async () => "xin chào");
+  created("v3");
+  expect(await third).toBe("xin chào");
 });

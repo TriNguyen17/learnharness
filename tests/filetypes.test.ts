@@ -36,6 +36,19 @@ test("extractText reads pptx slides in numeric order with slide headings", async
   expect(r.text).toContain("Hai phần 2");
 });
 
+test("extractText keeps slide text in <a:t> tags that carry attributes, and skips look-alike tags", async () => {
+  const z = new JSZip();
+  z.file("ppt/slides/slide1.xml", `<p:sld xmlns:a="a" xmlns:p="p"><a:t xml:space="preserve"> Đạo hàm </a:t><a:tab/><a:t>là độ dốc</a:t><a:tbl>x</a:tbl></p:sld>`);
+  const r = await extractText("bai.pptx", await z.generateAsync({ type: "uint8array" }));
+  expect(r.text).toContain("Đạo hàm");
+  expect(r.text).toContain("là độ dốc");
+  expect(r.text).not.toContain("x");
+});
+
+test("htmlToText leaves numeric entities outside Unicode as they are instead of failing the whole file", () => {
+  expect(htmlToText("<p>a &#9999999; b &#x110000; c &#65;&#x1F600;</p>")).toBe("a &#9999999; b &#x110000; c A😀\n\n");
+});
+
 test("extractText reads epub chapters in spine order", async () => {
   const z = new JSZip();
   z.file("META-INF/container.xml", `<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>`);

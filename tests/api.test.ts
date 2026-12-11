@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -11,6 +11,7 @@ import { getStatus } from "../server/status";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
+import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
 
@@ -48,12 +49,15 @@ test("POST /api/sessions rejects empty or >2000-char goal (400) and returns 201 
 
 test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatched answers; 404 for unknown id", async () => {
   let release!: () => void;
+  // Báo khi lượt thứ hai đã vào engine: thả nó ra lúc đó, không đoán bằng thời gian chờ.
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
   let calls = 0;
   const t = await setup(() => {
     calls++;
     if (calls === 1) return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
     if (calls > 2) throw new Error("planner không có trong test này");
-    return new Promise((r) => { release = () => r({ learnerModel: "m", action: { kind: "done", summary: "x", assessment: null } }); });
+    return new Promise((r) => { release = () => r({ learnerModel: "m", action: { kind: "done", summary: "x", assessment: null } }); entered(); });
   });
   const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
   await t.orch.idle(s.id);
@@ -65,7 +69,7 @@ test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatche
   const ans = { questionId: qid, choiceIndex: 1, dontKnow: false, text: null, confidence: 50, thinking: "", readingNotes: null, myQuestions: [] };
   expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "answers", answers: [ans] })).status).toBe(202);
   expect((await t.json("POST", `/api/sessions/${s.id}/input`, { type: "stop_probe" })).status).toBe(409);
-  await new Promise((r) => setTimeout(r, 5));
+  await inEngine;
   release();
   await t.orch.idle(s.id);
 });
@@ -281,6 +285,19 @@ test("an image dropped on a finished session is refused before the reader spends
   expect(t.engine.calls.some((c) => c.role === "reader")).toBe(false);
 });
 
+test("an image dropped into a full subject library is refused before the reader spends tokens on it", async () => {
+  const t = await setup((req) => (req.role === "reader" ? { text: "x" } : { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const store = new SubjectStore(t.dir);
+  await Promise.all(Array.from({ length: MAX_SUBJECT_MATERIALS }, (_, i) => store.addMaterial(sub.id, { name: `f${i}.txt`, kind: "text", text: "x", truncated: false })));
+  const f = new FormData();
+  f.append("file", new File([new Uint8Array([137, 80, 78, 71])], "de.png", { type: "image/png" }));
+  const r = await t.app.request(`/api/subjects/${sub.id}/materials`, { method: "POST", body: f });
+  expect(r.status).toBe(400);
+  expect((await r.json()).error).toContain(`tối đa ${MAX_SUBJECT_MATERIALS} file`);
+  expect(t.engine.calls.some((c) => c.role === "reader")).toBe(false);
+});
+
 test("subject library: add and remove files; a new session in that subject sees library excerpts in its first prompt", async () => {
   const t = await setup();
   const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
@@ -299,6 +316,27 @@ test("subject library: add and remove files; a new session in that subject sees 
   expect((await del.json()).materials).toEqual([]);
   expect((await t.json("DELETE", `/api/subjects/${sub.id}/materials/nope`)).status).toBe(404);
   expect((await t.app.request(`/api/subjects/khong-co/materials`, { method: "POST", body: f })).status).toBe(404);
+});
+
+test("deleting a subject removes its library files; its claims and cards stay, with no subject", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const f = new FormData();
+  f.append("file", new File(["Giới hạn dạng 0/0."], "gt.md"));
+  expect((await t.app.request(`/api/subjects/${sub.id}/materials`, { method: "POST", body: f })).status).toBe(201);
+  const lib = join(t.dir, "materials", `subject-${sub.id}`);
+  expect((await readdir(lib)).length).toBe(1);
+  const at = "2026-12-01T00:00:00.000Z";
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [
+    { id: "c1", text: "Đạo hàm là giới hạn", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 1, total: 1 }, createdAt: at, updatedAt: at },
+    { id: "c2", text: "Khác môn", kind: "concept", subjectId: "khac", sources: [], evidence: { correct: 1, total: 1 }, createdAt: at, updatedAt: at },
+  ] }, out: null }));
+  expect((await t.json("POST", "/api/cards", { front: "Hỏi", back: "Đáp", kind: "basic", subjectId: sub.id })).status).toBe(201);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  await expect(readdir(lib)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await t.orch.graph.load()).claims.map((c) => [c.id, c.subjectId])).toEqual([["c1", null], ["c2", "khac"]]);
+  const cards = await (await t.json("GET", "/api/cards")).json();
+  expect(cards.map((c: { subjectId: string | null }) => c.subjectId)).toEqual([null]);
 });
 
 
@@ -322,16 +360,19 @@ test("PUT /api/settings rejects a model from another engine and Gemini for the r
 
 test("closing the request stops a side-role model call (research): the engine sees the abort", async () => {
   let seen: AbortSignal | null = null;
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
   const t = await setup((req) => {
     if (req.role !== "researcher") return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
     seen = req.signal;
+    entered();
     return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new Error("aborted"))));
   });
   const s = await (await t.json("POST", "/api/sessions", goal)).json();
   await t.orch.idle(s.id);
   const ac = new AbortController();
   const r = Promise.resolve(t.app.request(`/api/sessions/${s.id}/research`, { method: "POST", signal: ac.signal })).catch(() => null);
-  await new Promise((res) => setTimeout(res, 30));
+  await inEngine;
   ac.abort();
   await r;
   expect(seen).not.toBeNull();

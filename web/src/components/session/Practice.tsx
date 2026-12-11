@@ -12,29 +12,33 @@ import { MicButton } from "./Voice";
 import { askConfirm } from "../ConfirmDialog";
 import { useStoredState } from "../../lib/stored";
 
+/** Số ảnh bài làm chép vào ô suy nghĩ mỗi lần thả. */
+const MAX_PHOTOS = 3;
+
 export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", counterexample: "Phá khái niệm", reinvent: "Phát minh lại" } as const;
 
 /** Khung nộp suy nghĩ của buổi luyện: gửi từng đoạn, xin gợi ý, xem lời giải, sang bài khác, kết thúc. */
 export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<boolean>; busy: boolean }) {
   const exerciseId = s.events.findLast((e) => e.type === "exercise")?.id ?? "none";
   // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
-  const [text, setText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
+  const [text, setText, clearText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
   const submit = async (wantHint: boolean) => {
     // Chỉ xóa ô khi đã gửi được: lỗi 409/mất mạng thì bài viết vẫn còn nguyên.
-    if (await send({ type: "practice_attempt", text, wantHint })) setText("");
+    if (await send({ type: "practice_attempt", text, wantHint })) clearText();
   };
   // Thả ảnh bài làm viết tay: AI chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
     label: "Thả ảnh hoặc file bài làm để chép vào ô suy nghĩ",
+    limit: MAX_PHOTOS,
     onFiles: async (files) => {
       setReading(true);
       setError(null);
       try {
-        for (const f of files.slice(0, 3)) {
+        for (const f of files.slice(0, MAX_PHOTOS)) {
           const { text: t } = await api.transcribe(f);
           setText((old) => (old ? `${old}\n\n${t}` : t));
         }
@@ -77,10 +81,11 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
 export function PracticePanel({ s }: { s: Session }) {
   const [claims, setClaims] = useState<Claim[]>([]);
   const ids = s.practice?.claimIds.join(",") ?? "";
-  // Tải lại sau mỗi lần chấm để thấy mức hiểu trong đồ thị thay đổi.
+  // Tải lại sau mỗi lượt chấm để thấy mức hiểu trong đồ thị thay đổi, kể cả khi xem lời giải (không tăng số lần nộp hay số bài giải được).
+  const graded = s.events.filter((e) => e.type === "coach").length;
   useEffect(() => {
     api.graph().then((g) => setClaims(g.claims.filter((c) => ids.split(",").includes(c.id)))).catch(() => {});
-  }, [ids, s.practice?.solved, s.practice?.attempts]);
+  }, [ids, graded]);
   const p = s.practice;
   if (!p) return null;
   return (

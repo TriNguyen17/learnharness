@@ -1,5 +1,5 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
-import { wouldCycle, type Claim, type ClaimKind, type GraphData } from "../shared/graph";
+import { RECENT_KEEP, SOLID_RATIO, wouldCycle, type Claim, type ClaimKind, type GraphData } from "../shared/graph";
 import { fold } from "../shared/subjects";
 
 export type Extraction = {
@@ -28,6 +28,12 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       hit.sources.push(src);
       hit.evidence.correct += n.evidence.correct;
       hit.evidence.total += n.evidence.total;
+      // Buổi sau (ôn lại, hoặc buổi khác học lại ý này) là một lần kiểm tra sau khi học, như một bài luyện hay một lần ôn thẻ:
+      // không ghi vào recent thì mastery() bỏ qua kết quả buổi ôn khi mệnh đề đã có ≥ 3 lần kiểm tra gần đây.
+      // Tạo mảng mới, không sửa mảng của đồ thị cũ.
+      if (n.evidence.total > 0) {
+        hit.evidence.recent = [...(hit.evidence.recent ?? []), n.evidence.correct / n.evidence.total >= SOLID_RATIO].slice(-RECENT_KEEP);
+      }
       hit.updatedAt = now;
       keyToId.set(n.key, hit.id);
       touched.add(hit.id);

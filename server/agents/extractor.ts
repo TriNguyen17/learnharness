@@ -6,6 +6,30 @@ import { join, questionAnswers, type Role } from "./role";
 
 export const MAX_CLAIMS = 25;
 
+/**
+ * Lỗi chung của một lượt trích mệnh đề (từ buổi học hay từ ghi chú): key trùng nhau hoặc trùng id cũ, mệnh đề rỗng,
+ * same/edges trỏ vào key hay id không có, cạnh tự trỏ về chính nó. Kiểm nodeId là việc của từng nơi gọi.
+ */
+export function extractionErrors(out: ExtractTurn, oldIds: Set<string>): string[] {
+  const errs: string[] = [];
+  const keys = new Set<string>();
+  for (const c of out.claims) {
+    if (keys.has(c.key)) errs.push(`key trùng: ${c.key}.`);
+    if (oldIds.has(c.key)) errs.push(`key ${c.key} trùng id mệnh đề cũ; đặt key mới như k1, k2.`);
+    keys.add(c.key);
+    if (!c.text.trim()) errs.push(`Mệnh đề ${c.key} rỗng.`);
+  }
+  for (const x of out.same) {
+    if (!keys.has(x.key)) errs.push(`same: key ${x.key} không có trong claims.`);
+    if (!oldIds.has(x.id)) errs.push(`same: id ${x.id} không có trong mệnh đề đã có.`);
+  }
+  for (const e of out.edges) {
+    for (const end of [e.from, e.to]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`edges: ${end} không phải key mới hay id đã có.`);
+    if (e.from === e.to) errs.push(`edges: cạnh ${e.from} → ${e.to} trỏ về chính nó.`);
+  }
+  return errs;
+}
+
 /** Câu kiểm tra của từng bước: số đúng / tổng (chỉ câu đã chấm). */
 function evidenceByNode(s: Parameters<typeof questionAnswers>[0]): Map<string, { correct: number; total: number }> {
   const m = new Map<string, { correct: number; total: number }>();
@@ -47,25 +71,10 @@ export const extractor: Role<ExtractTurn> = {
   check(ctx, out) {
     const errs: string[] = [];
     const nodeIds = new Set(ctx.session.plan?.nodes.map((n) => n.id) ?? []);
-    const oldIds = new Set(ctx.related?.map((c) => c.id) ?? []);
-    const keys = new Set<string>();
     if (!out.claims.length) errs.push("Cần ít nhất 1 mệnh đề.");
     if (out.claims.length > MAX_CLAIMS) errs.push(`Tối đa ${MAX_CLAIMS} mệnh đề.`);
-    for (const c of out.claims) {
-      if (keys.has(c.key)) errs.push(`key trùng: ${c.key}.`);
-      if (oldIds.has(c.key)) errs.push(`key ${c.key} trùng id mệnh đề cũ; đặt key mới như k1, k2.`);
-      keys.add(c.key);
-      if (!c.text.trim()) errs.push(`Mệnh đề ${c.key} rỗng.`);
-      if (c.nodeId !== null && !nodeIds.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} không có trong lộ trình.`);
-    }
-    for (const x of out.same) {
-      if (!keys.has(x.key)) errs.push(`same: key ${x.key} không có trong claims.`);
-      if (!oldIds.has(x.id)) errs.push(`same: id ${x.id} không có trong mệnh đề đã có.`);
-    }
-    for (const e of out.edges) {
-      for (const end of [e.from, e.to]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`edges: ${end} không phải key mới hay id đã có.`);
-      if (e.from === e.to) errs.push(`edges: cạnh ${e.from} → ${e.to} trỏ về chính nó.`);
-    }
+    for (const c of out.claims) if (c.nodeId !== null && !nodeIds.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} không có trong lộ trình.`);
+    errs.push(...extractionErrors(out, new Set(ctx.related?.map((c) => c.id) ?? [])));
     return errs;
   },
   apply(ctx, out) {

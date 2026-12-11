@@ -8,8 +8,8 @@ App học cá nhân chạy trên laptop. Bạn nói điều muốn học; AI (Cl
 - **4 kiểu mục tiêu:** Hiểu sâu, Đủ để làm việc, Ôn lại, Kiểm tra mức độ (đang học dở: tải tài liệu lên, AI hỏi rồi trả bảng "bạn đang ở đâu" và chỗ nên học tiếp).
 - **Vòng dạy:** đo hiểu biết → lộ trình dạng chòm sao (duyệt hoặc yêu cầu sửa) → đoán → giảng → kiểm tra → sửa hiểu sai hoặc sang bước sau → tổng kết kiểu Feynman.
 - **Độ tự tin so với thực tế:** mỗi câu bạn chọn mức tự tin; app so với tỉ lệ đúng và nhắc khi "cảm giác hiểu" vượt xa hiểu thật.
-- **Ôn tập giãn cách:** buổi học xong được hẹn ôn sau 1, 3, 7, 16, 35 ngày. Ôn tốt (≥ 70% đúng) thì giãn ra, ôn kém thì quay lại 1 ngày. Buổi ôn hỏi lại bằng câu mới, tập trung chỗ từng sai.
-- **Tài liệu:** đính kèm .txt, .md, .pdf, .docx (≤ 20 MB/file, ≤ 10 file/buổi). AI chọn đoạn liên quan để hỏi và dạy.
+- **Ôn tập giãn cách:** buổi học xong được hẹn ôn sau 1, 3, 7, 16, 35 ngày. Ôn tốt (≥ 70% đúng) thì giãn ra một mốc, ôn kém thì lùi hai mốc. Buổi ôn hỏi lại bằng câu mới, tập trung chỗ từng sai.
+- **Tài liệu:** đính kèm văn bản (.txt, .md, .csv…), .pdf, .docx, .pptx, .epub, .html, .ipynb, ảnh và file code (≤ 20 MB/file, ≤ 30 file/buổi). AI chọn đoạn liên quan để hỏi và dạy.
 - **Giọng nói:** bấm micro để nói thay vì gõ, nói "đáp án B" để chọn, bấm loa để nghe đọc bài giảng.
 - **Obsidian:** mỗi buổi học thành một note (lộ trình dạng Mermaid, hỏi đáp, bài giảng, tổng kết). Phần dưới `## Ghi chú của tôi` là của bạn, app không ghi đè.
 
@@ -55,15 +55,15 @@ npm run smoke               # gọi thử Claude một lần
 
 ## Cài đặt trong app
 
-- **Model cho từng vai:** mặc định phỏng vấn `sonnet/medium`, đo hiểu biết `opus/high`, lập lộ trình `opus/xhigh`, giảng dạy `opus/high`. Muốn tiết kiệm hạn mức thì chuyển sang `sonnet`. `max` chậm và tốn hạn mức, ít khi cần.
-- **Phương pháp học:** bật/tắt 14 phương pháp; AI chỉ dùng những cái đang bật.
+- **Model cho từng vai:** mặc định phỏng vấn `sonnet/medium`, đo hiểu biết `sonnet/medium`, lập lộ trình `opus/high`, giảng dạy `opus/high`. Muốn tiết kiệm hạn mức thì chuyển sang `sonnet`. `max` chậm và tốn hạn mức, ít khi cần.
+- **Phương pháp học:** bật/tắt 24 phương pháp; AI chỉ dùng những cái đang bật.
 - **Engine cho từng vai:** Claude (gói thuê bao, mặc định) hoặc Gemini (API key Google, lấy miễn phí ở Google AI Studio). Dán key ở mục "API key Gemini" rồi chọn Gemini cho vai muốn chuyển, ví dụ khi gói Claude hết hạn mức. Vai tìm nguồn trên web vẫn cần Claude, và Gemini chưa đọc được PDF scan.
 - **Vault Obsidian:** đường dẫn kiểu `/mnt/c/Users/<tên>/Documents/<Vault>`. Note nằm trong thư mục `LearnHarness/` của vault. App đọc lại những gì bạn sửa trong note mệnh đề (câu, link tiền đề, "Ghi chú của tôi") và hỏi lại trước khi xóa mệnh đề có note bị xóa.
 
 ## Dữ liệu nằm ở đâu
 
-- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `graph.json`, `cards.json`, `obsidian-sync.json`, `materials/` (chữ trích từ tài liệu), `server.log`, và `keys.json` (API key, quyền chỉ bạn đọc).
-- Launcher và hồ sơ trình duyệt riêng của app: `%LOCALAPPDATA%\LearnHarness` trên Windows.
+- `~/.local/share/learnharness/` trong WSL (đổi bằng biến `LH_DATA_DIR`): `sessions/*.json`, `profile.json`, `settings.json`, `graph.json`, `cards.json`, `subjects.json`, `focus.json`, `obsidian-sync.json`, `materials/` (chữ trích từ tài liệu của buổi học và kho tài liệu của môn), `backups/` (bản sao lưu mỗi ngày của các file nhỏ, giữ 7 ngày, không gồm `keys.json`), `server.log`, và `keys.json` (API key, quyền chỉ bạn đọc).
+- App desktop (`app\`) và hồ sơ Chrome riêng cho nút micro (`voice\`): `%LOCALAPPDATA%\LearnHarness` trên Windows.
 
 ## Lưu ý riêng tư và sử dụng
 

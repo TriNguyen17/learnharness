@@ -1,5 +1,5 @@
 import { RefreshCw, Trash2, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SyncStatus } from "../../../server/obsidian-sync";
 import { api } from "../api";
 import { relTime } from "../labels";
@@ -11,27 +11,40 @@ function useSyncStatus(dep?: unknown) {
   const [st, setSt] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.obsidianSync().then(setSt).catch((e) => setError((e as Error).message)); }, [dep]);
+  // Mỗi lần dep đổi (đổi vault) là một lượt mới: kết quả về trễ của lượt trước, kể cả của nút "Đồng bộ ngay", bị bỏ qua.
+  // Rời trang cũng kết thúc lượt, để thao tác còn chờ không gọi after() (tải lại đồ thị) cho trang đã đóng.
+  const gen = useRef(0);
+  useEffect(() => {
+    const g = ++gen.current;
+    setSt(null);
+    setError(null);
+    setBusy(false);
+    api.obsidianSync().then((x) => { if (gen.current === g) setSt(x); }, (e) => { if (gen.current === g) setError((e as Error).message); });
+    return () => { gen.current++; };
+  }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
+    const g = gen.current;
     setBusy(true);
     setError(null);
     try {
-      setSt(await fn());
+      const next = await fn();
+      if (gen.current !== g) return;
+      setSt(next);
       after?.();
     } catch (e) {
-      setError((e as Error).message);
+      if (gen.current === g) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (gen.current === g) setBusy(false);
     }
   };
   return { st, busy, error, run };
 }
 
-/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. */
-export function ObsidianSyncRow({ vaultSet }: { vaultSet: boolean }) {
-  const { st, busy, error, run } = useSyncStatus(vaultSet);
+/** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. Tải lại khi đổi vault, kể cả từ vault này sang vault khác. */
+export function ObsidianSyncRow({ vault }: { vault: string | null }) {
+  const { st, busy, error, run } = useSyncStatus(vault);
   const now = () => run(api.obsidianSyncNow);
-  if (!vaultSet) return <p className="text-[13px] text-muted">Nhập đường dẫn vault ở trên để bật.</p>;
+  if (!vault) return <p className="text-[13px] text-muted">Nhập đường dẫn vault ở trên để bật.</p>;
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
       <div className="flex items-center gap-3">

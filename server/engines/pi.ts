@@ -118,6 +118,8 @@ export class PiAiEngine implements Engine {
     const ac = new AbortController();
     const onAbort = () => ac.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
+    // Bấm Dừng trong lúc đang đọc key: sự kiện abort đã qua, listener vừa gắn không bao giờ chạy.
+    if (req.signal.aborted) ac.abort();
     const dog = watchdog(ac, this.idleMs, this.totalMs);
     let m;
     try {
@@ -131,6 +133,12 @@ export class PiAiEngine implements Engine {
         }
       }
       m = await s.result();
+    } catch (e) {
+      // pi-ai báo lỗi mạng/hủy qua stopReason chứ không ném; tới đây là lỗi bất ngờ (provider chưa đăng ký…).
+      if (req.signal.aborted) throw new EngineError("Đã dừng.", true);
+      if (dog.reason) throw dog.error(label);
+      if (e instanceof EngineError) throw e;
+      throw errorOf((e as Error)?.message ?? String(e), label);
     } finally {
       dog.stop();
       req.signal.removeEventListener("abort", onAbort);

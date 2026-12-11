@@ -1,6 +1,7 @@
 import { topoOrder } from "../../shared/plan";
 import { claimLine } from "../../shared/graph";
 import { TeachTurn, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
+import { wrapupParts } from "../../shared/wrapup";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
 import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
@@ -28,13 +29,19 @@ function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQues
   return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
 }
 
-/** Gán kết quả cho câu trả lời gần nhất của câu kiểm tra mở ở nút hiện tại (chưa có điểm), để mức hiểu và lịch ôn tính được. */
+/**
+ * Gán kết quả cho câu kiểm tra vừa trả lời, nếu đó là câu mở (chưa có điểm), để mức hiểu và lịch ôn tính được.
+ * Chỉ xét câu kiểm tra mới nhất của nút: câu mở cũ hơn không được chấm theo quyết định về câu sau. "Không biết" luôn là chưa đạt.
+ */
 function gradeOpenCheck(s: Session, correct: boolean): Session {
-  const open = new Set(s.events.flatMap((e) => (e.type === "question" && e.role === "check" && e.question.kind === "open" && e.nodeId === s.currentNodeId ? [e.question.id] : [])));
-  const i = s.events.findLastIndex((e) => e.type === "answer" && open.has(e.answer.questionId) && e.correct === null);
+  const q = s.events.findLast((e) => e.type === "question" && e.role === "check" && e.nodeId === s.currentNodeId);
+  if (q?.type !== "question" || q.question.kind !== "open") return s;
+  const id = q.question.id;
+  const i = s.events.findLastIndex((e) => e.type === "answer" && e.answer.questionId === id && e.correct === null);
   if (i < 0) return s;
+  const ev = s.events[i] as Extract<Session["events"][number], { type: "answer" }>;
   const events = s.events.slice();
-  events[i] = { ...events[i], correct } as Session["events"][number];
+  events[i] = { ...ev, correct: ev.answer.dontKnow ? false : correct };
   return { ...s, events };
 }
 
@@ -55,8 +62,16 @@ const TASKS: Record<string, (ctx: RoleContext) => string> = {
         : []),
     ].join("\n");
   },
-  explain_back: () => "Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method 'feynman') xin người học giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo.",
-  finish: () => "Tổng kết (kind 'finish'): đóng vai người nghe chưa biết gì, chỉ ra bước bị bỏ qua (gaps), góp ý bước tiếp (nextSteps) và ghi nhận điều làm tốt (feedback).",
+  explain_back: (ctx) => {
+    const { explain, reflect } = wrapupParts(ctx.settings.enabledMethods);
+    const ask = explain && reflect ? "giải thích lại toàn bộ, rồi viết 3 điều rút ra và 3 bước tiếp theo"
+      : explain ? "giải thích lại toàn bộ" : "viết 3 điều rút ra và 3 bước tiếp theo";
+    return `Đã học xong mọi nút. Đưa câu mở (kind 'explain_back', method '${explain ? "feynman" : "reflection"}') xin người học ${ask}.`;
+  },
+  // Buổi có thể không có bước tự tổng kết (người học tắt cả hai phương pháp): khi đó không có lời giải thích lại nào để chấm.
+  finish: (ctx) => ctx.session.events.some((e) => e.type === "question" && e.role === "explain_back")
+    ? "Tổng kết (kind 'finish') dựa trên phần tổng kết người học vừa viết: lời giải thích lại (nếu có) thì đóng vai người nghe chưa biết gì, chỉ ra bước bị bỏ qua hoặc nói mơ hồ (gaps); 3 bước tiếp theo (nếu có) thì góp ý cho cụ thể, làm được (nextSteps); ghi nhận điều làm tốt (feedback). Phần nào người học không viết thì tự rút từ các bước đã học và mô hình người học."
+    : "Tổng kết (kind 'finish'): buổi này không có bước người học tự tổng kết (đã tắt trong Cài đặt). Dựa trên các bước đã học và mô hình người học, ghi nhận điều họ làm tốt (feedback), chỉ ra chỗ còn hổng hoặc lung lay (gaps) và gợi ý bước tiếp cụ thể (nextSteps).",
 };
 
 /** Diễn biến nguyên văn của nút hiện tại (hoặc phần tổng kết khi đã hết nút). */
@@ -73,7 +88,7 @@ function currentNodeLog(s: Session): string {
     const old = i < cutoff;
     if (e.type === "question") {
       const a = answers.get(e.question.id);
-      const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu giải thích lại", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
+      const label = { predict: "Câu đoán", check: "Câu kiểm tra", explain_back: "Câu tổng kết", probe: "Câu dò", profile: "Câu hồ sơ" }[e.role];
       if (old) {
         const verdict = !a ? "chưa trả lời" : a.answer.dontKnow ? "không biết" : a.correct === true ? "đúng" : a.correct === false ? "sai" : "đã trả lời";
         lines.push(`## ${label} (trước, rút gọn)\n${e.question.prompt.slice(0, 200)} → ${verdict}`);
@@ -106,17 +121,19 @@ export const teacher: Role<TeachTurn> = {
     const s = ctx.session;
     const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
     const query = node ? `${node.title} ${node.summary}` : s.goal;
+    // Phần ít đổi đứng trước, phần đổi theo từng lượt đứng sau: Gemini tự dùng lại cache theo tiền tố của prompt, nên tài
+    // liệu (dài nhất, giữ nguyên suốt một bước) không bị tính lại chỉ vì độ lệch tự tin hay mô hình người học vừa đổi.
     return join([
       goalSection(s),
-      ctx.profile ? formatProfile(ctx.profile, ctx.calibration) : formatCalibration(ctx.calibration),
-      s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
-      formatPlanStatus(s),
+      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
+      formatSources(ctx.sources),
       node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
       ctx.priorClaims?.length
         ? `# Kiến thức cũ liên quan tới bước này\nMệnh đề người học đã học ở buổi khác, kèm mức hiểu. Nối bài giảng vào đây khi hợp; mệnh đề "chưa chắc" có thể là chỗ cần sửa trước.\n${ctx.priorClaims.map((c) => claimLine(c)).join("\n")}`
         : "",
-      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
-      formatSources(ctx.sources),
+      ctx.profile ? formatProfile(ctx.profile, ctx.calibration) : formatCalibration(ctx.calibration),
+      s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
+      formatPlanStatus(s),
       earlierSteps(s),
       currentNodeLog(s),
       formatOpenQuestions(s),
@@ -142,10 +159,12 @@ export const teacher: Role<TeachTurn> = {
       case "explain":
         if (a.nodeId !== s.currentNodeId) errs.push(`nodeId phải là nút hiện tại "${s.currentNodeId}".`);
         if (ctx.expect === "explain" && a.isRepair) errs.push("Bài giảng đầu tiên của nút phải có isRepair: false.");
+        // Giảng lại sau câu kiểm tra là sửa hiểu sai: chấm câu kiểm tra mở và đếm số lần giảng lại đều dựa vào cờ này.
+        if (ctx.expect === "explain_or_advance" && !a.isRepair) errs.push("Giảng lại sau câu kiểm tra phải có isRepair: true.");
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
-        errs.push(...checkQuestion(a.check, "check"), ...checkUpdates(s, out.questionUpdates));
+        errs.push(...checkQuestion(a.check, "check"));
         break;
       case "advance": {
         const next = nextNodeId(s);
@@ -155,17 +174,18 @@ export const teacher: Role<TeachTurn> = {
         if (!next && a.nextPredict) errs.push("Nút cuối: nextPredict phải là null.");
         if (a.nextPredict) errs.push(...checkQuestion(a.nextPredict, "nextPredict"));
         if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
-        errs.push(...checkUpdates(s, out.questionUpdates));
         break;
       }
       case "explain_back":
-        if (a.question.kind !== "open") errs.push("Câu giải thích lại phải là câu mở (kind 'open').");
+        if (a.question.kind !== "open") errs.push("Câu tổng kết phải là câu mở (kind 'open').");
         else errs.push(...checkOpen(a.question, "question"));
         break;
       case "finish":
         if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
         break;
     }
+    // Câu hỏi người học tự đặt có thể được trả lời ở bất kỳ lượt nào, kể cả lúc tổng kết.
+    errs.push(...checkUpdates(s, out.questionUpdates));
     return errs;
   },
 
@@ -174,7 +194,7 @@ export const teacher: Role<TeachTurn> = {
     // Câu kiểm tra mở không chấm được bằng code: quyết định của gia sư là điểm (sang bước mới = đã nắm, giảng lại = chưa).
     const verdict = ctx.expect !== "explain_or_advance" ? null : a.kind === "advance" ? true : a.kind === "explain" && a.isRepair ? false : null;
     const s = verdict === null ? ctx.session : gradeOpenCheck(ctx.session, verdict);
-    const lm = { learnerModel: out.learnerModel };
+    const lm = { learnerModel: out.learnerModel, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates) };
     switch (a.kind) {
       case "predict": {
         const question = { ...a.question, id: ctx.newId() };
@@ -191,7 +211,7 @@ export const teacher: Role<TeachTurn> = {
           session: withEvents(ctx, s, [
             { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },
             { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
-          ], { ...lm, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates), pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
+          ], { ...lm, pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
           next: null,
         };
       }
@@ -201,22 +221,21 @@ export const teacher: Role<TeachTurn> = {
           { type: "feedback", nodeId: a.completedNodeId, text: a.feedback },
           { type: "node_done", nodeId: a.completedNodeId },
         ];
-        const openQuestions = applyUpdates(s.openQuestions, out.questionUpdates);
         if (a.nextNodeId && a.nextPredict) {
           const question = { ...a.nextPredict, id: ctx.newId() };
           events.push({ type: "question", role: "predict", nodeId: a.nextNodeId, dimension: null, question });
           return {
             session: withEvents(ctx, s, events, {
-              ...lm, openQuestions, completedNodeIds: completed, currentNodeId: a.nextNodeId,
+              ...lm, completedNodeIds: completed, currentNodeId: a.nextNodeId,
               pending: { role: "predict", nodeId: a.nextNodeId, questions: [question] },
             }),
             next: null,
           };
         }
-        const feynman = ctx.settings.enabledMethods.includes("feynman");
+        const { explain, reflect } = wrapupParts(ctx.settings.enabledMethods);
         return {
-          session: withEvents(ctx, s, events, { ...lm, openQuestions, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
-          next: { role: "teacher", expect: feynman ? "explain_back" : "finish" },
+          session: withEvents(ctx, s, events, { ...lm, completedNodeIds: completed, currentNodeId: null, phase: "wrapup", pending: null }),
+          next: { role: "teacher", expect: explain || reflect ? "explain_back" : "finish" },
         };
       }
       case "explain_back": {

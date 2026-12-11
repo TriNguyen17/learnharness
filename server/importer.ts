@@ -1,15 +1,17 @@
 // Nhập ghi chú người học tự viết (vault Obsidian hoặc file .md/.txt thả vào) thành mệnh đề trong đồ thị.
+import { MAX_IMPORT_NOTES, isNoteFile } from "../shared/filetypes";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { claimLine, relatedClaims, type GraphData } from "../shared/graph";
 import { ExtractTurn, type ModelRef, type Settings } from "../shared/schemas";
+import { extractionErrors } from "./agents/extractor";
 import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import type { Extraction } from "./graph";
+import { splitFrontmatter } from "./obsidian";
 
-export const MAX_IMPORT = 20;
-const NOTE_EXT = /\.(md|markdown|txt)$/i;
+export const MAX_IMPORT = MAX_IMPORT_NOTES;
 /** Ngân sách chữ cho mỗi lượt AI; nhiều note thì chia lượt. */
 const BATCH_CHARS = 24_000;
 
@@ -26,8 +28,10 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
       const full = join(dir, e.name);
       const rel = relative(vault, full).split(sep).join("/");
       if (e.isDirectory()) { if (rel !== "LearnHarness") await walk(full); continue; }
-      if (!NOTE_EXT.test(e.name)) continue;
-      const st = await stat(full);
+      if (!isNoteFile(e.name)) continue;
+      // Lối tắt gãy hay trỏ vào thư mục, file vừa bị xóa hay không đọc được: bỏ qua file đó, không làm hỏng cả danh sách.
+      const st = await stat(full).catch(() => null);
+      if (!st?.isFile()) continue;
       const mtime = st.mtime.toISOString();
       out.push({ path: rel, mtime, size: st.size, status: !imported[rel] ? "new" : imported[rel] < mtime ? "changed" : "imported" });
     }
@@ -40,15 +44,15 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
 export async function readVaultNote(vault: string, rel: string): Promise<{ path: string; text: string; mtime: string }> {
   const root = resolve(vault);
   const full = resolve(root, rel);
-  if (!full.startsWith(root + sep) || !NOTE_EXT.test(full)) throw new Error(`Đường dẫn không hợp lệ: ${rel}`);
+  if (!full.startsWith(root + sep) || !isNoteFile(full)) throw new Error(`Đường dẫn không hợp lệ: ${rel}`);
   const norm = relative(root, full).split(sep).join("/");
   if (norm.startsWith("LearnHarness/") || norm.split("/").some((p) => p.startsWith("."))) throw new Error(`Không nhập note trong thư mục của app hoặc thư mục ẩn: ${rel}`);
   const [text, st] = await Promise.all([readFile(full, "utf8"), stat(full)]);
   return { path: norm, text, mtime: st.mtime.toISOString() };
 }
 
-/** Bỏ frontmatter YAML, cắt note quá dài. */
-const clean = (t: string) => t.replace(/^---\n[\s\S]*?\n---\n/, "").trim().slice(0, 12_000);
+/** Bỏ frontmatter YAML (kể cả note lưu trên Windows: BOM, CRLF), cắt note quá dài. */
+export const cleanNote = (t: string) => splitFrontmatter(t).body.trim().slice(0, 12_000);
 
 /** Chia note thành các lượt AI; mỗi lượt trả một Extraction với nguồn là note. */
 export async function extractNotes(
@@ -59,7 +63,7 @@ export async function extractNotes(
 ): Promise<Extraction[]> {
   const batches: { path: string; text: string }[][] = [];
   let cur: { path: string; text: string }[] = [], size = 0;
-  for (const n of notes.map((x) => ({ ...x, text: clean(x.text) })).filter((x) => x.text)) {
+  for (const n of notes.map((x) => ({ ...x, text: cleanNote(x.text) })).filter((x) => x.text)) {
     if (cur.length && size + n.text.length > BATCH_CHARS) { batches.push(cur); cur = []; size = 0; }
     cur.push(n);
     size += n.text.length;
@@ -82,11 +86,8 @@ export async function extractNotes(
       meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
     }, ExtractTurn, (o) => {
       const errs: string[] = [];
-      const keys = new Set(o.claims.map((c) => c.key));
       for (const c of o.claims) if (!c.nodeId || !labels.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} phải là nhãn ghi chú (${[...labels.keys()].join(", ")}).`);
-      for (const x of o.same) if (!oldIds.has(x.id)) errs.push(`same: id ${x.id} không có trong mệnh đề đã có.`);
-      for (const e of o.edges) for (const end of [e.from, e.to]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`edges: ${end} không phải key mới hay id đã có.`);
-      return errs;
+      return [...errs, ...extractionErrors(o, oldIds)];
     });
     out.push({
       sessionId: null,

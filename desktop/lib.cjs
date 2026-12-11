@@ -44,4 +44,72 @@ function isAppUrl(url, base) {
   }
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl };
+/**
+ * Báo server tắt rồi chờ nó thoát hẳn (lượt AI đang chạy được lưu, note Obsidian ghi xong), tối đa waitMs.
+ * Electron thoát sớm hơn thì Windows dừng luôn wsl.exe con, có thể cắt ngang lúc server đang lưu.
+ * Trả true khi server đã tắt.
+ */
+async function stopServer(base, f = fetch, { waitMs = 4000, everyMs = 150 } = {}) {
+  const ok = await f(`${base}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+  if (!ok) return false;
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    const alive = await f(`${base}/api/health`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false);
+    if (!alive) return true;
+  }
+  return false;
+}
+
+/**
+ * Khóa mạng của cửa sổ app: trang chỉ nói chuyện với server của app (127.0.0.1:port); việc cần Internet (AI, tìm nguồn,
+ * kiểm link) do server làm, link ngoài mở bằng trình duyệt mặc định. Demo do AI viết chạy trong iframe sandbox, nhưng
+ * CSP không chặn được WebRTC (gói STUN qua UDP, TURN qua TCP mang dữ liệu trong tên đăng nhập), kể cả khi demo tự tạo
+ * khung con. Nên khóa ở tầng trình duyệt (phải gọi trước khi app sẵn sàng):
+ * - mọi kết nối đi qua một proxy không có thật nên thất bại, trừ server của app. `<-loopback>` bỏ luật mặc định cho
+ *   mọi địa chỉ loopback đi thẳng, để demo không chạm được dịch vụ khác trên máy này qua TURN;
+ * - không phân giải tên miền nào, nên không có truy vấn DNS nào rời máy: tên miền do demo đặt (trong dns-prefetch hay
+ *   tên máy chủ TURN) cũng mang được dữ liệu;
+ * - WebRTC không được gửi UDP ngoài proxy.
+ */
+const DEAD_PROXY = "http://127.0.0.1:9";
+const WEBRTC_POLICY = "disable_non_proxied_udp";
+function lockRendererNetwork(app, port) {
+  app.commandLine.appendSwitch("proxy-server", DEAD_PROXY);
+  app.commandLine.appendSwitch("proxy-bypass-list", `<-loopback>;127.0.0.1:${port}`);
+  app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+  app.on("web-contents-created", (_e, wc) => wc.setWebRTCIPHandlingPolicy(WEBRTC_POLICY));
+}
+
+/**
+ * Nghe giọng nói qua cửa sổ Chrome, mỗi lúc một phiên. create() tạo vé nghe trên server và trả id; cancel(id) hủy vé
+ * (cửa sổ Chrome thấy vé bị hủy thì tự đóng); listen(wait) chờ chữ qua wait(id), là hàm mở Chrome và hỏi server.
+ * Phiên giữ chỗ ngay từ lúc bắt đầu tạo vé chứ không đợi có id. Nhờ vậy, trong lúc vé đang được tạo, bấm micro ở ô khác
+ * bị từ chối, còn hủy (bấm lại micro, rời trang, gửi bài) vẫn có hiệu lực: vé vừa tạo bị hủy luôn, Chrome không mở.
+ */
+function voiceSessions({ create, cancel }) {
+  let cur = null;
+  return {
+    async listen(wait) {
+      if (cur) throw new Error("Đang nghe ở một cửa sổ khác.");
+      const me = (cur = { id: null, cancelled: false });
+      try {
+        me.id = await create();
+        if (me.cancelled) {
+          await cancel(me.id);
+          return null;
+        }
+        return await wait(me.id);
+      } finally {
+        cur = null;
+      }
+    },
+    async cancel() {
+      if (!cur) return;
+      cur.cancelled = true;
+      if (cur.id) await cancel(cur.id);
+    },
+  };
+}
+
+module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };

@@ -14,7 +14,7 @@ const EMPTY: Draft = { choiceIndex: null, dontKnow: false, text: "", confidence:
 const LETTER = "ABCDEF";
 
 export const ROLE_LABEL: Record<QuestionRole, string> = {
-  profile: "Câu hỏi về bạn", probe: "Đo hiểu biết", predict: "Đoán trước khi học", check: "Kiểm tra nhanh", explain_back: "Giải thích lại",
+  profile: "Câu hỏi về bạn", probe: "Đo hiểu biết", predict: "Đoán trước khi học", check: "Kiểm tra nhanh", explain_back: "Tổng kết",
 };
 
 const appendText = (old: string, add: string) => (old.trim() ? `${old.trimEnd()} ${add}` : add);
@@ -118,10 +118,11 @@ const toAnswer = (q: Question, d: Draft, text?: string): Answer => ({
   myQuestions: d.myQuestions.split("\n").map((x) => x.trim()).filter(Boolean),
 });
 
-export function QuestionDock({ role, questions, onSubmit, busy }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => void; busy: boolean }) {
+/** onSubmit trả true khi server đã nhận: lúc đó mới xóa bản nháp. */
+export function QuestionDock({ role, questions, onSubmit, busy }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => Promise<boolean>; busy: boolean }) {
   const key = questions.map((q) => q.id).join(",");
   // Bản nháp lưu theo bộ câu hỏi: lỡ rời trang vẫn còn; tới câu hỏi mới thì bản cũ được xóa.
-  const [drafts, setDrafts] = useStoredState<Record<string, Draft>>(`lh.draft.q.${key}`, {});
+  const [drafts, setDrafts, clearDrafts] = useStoredState<Record<string, Draft>>(`lh.draft.q.${key}`, {});
   const get = (id: string) => drafts[id] ?? EMPTY;
   const ready = questions.every((q) => {
     const d = get(q.id);
@@ -136,7 +137,7 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
         </div>
       ))}
       <div className="flex justify-end">
-        <Button variant="primary" size="lg" disabled={!ready || busy} onClick={() => onSubmit(questions.map((q) => toAnswer(q, get(q.id))))}>
+        <Button variant="primary" size="lg" disabled={!ready || busy} onClick={async () => { if (await onSubmit(questions.map((q) => toAnswer(q, get(q.id))))) clearDrafts(); }}>
           {busy ? <Loader2 className="animate-spin" /> : <Send />}
           Gửi câu trả lời
         </Button>
@@ -145,30 +146,45 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
   );
 }
 
-/** Tổng kết kiểu Feynman: giải thích lại, 3 điều rút ra, 3 bước tiếp. */
-export function WrapupForm({ question, onSubmit, busy }: { question: Question; onSubmit: (a: Answer[]) => void; busy: boolean }) {
+/** Tự tổng kết cuối buổi: giải thích lại kiểu Feynman, 3 điều rút ra và 3 bước tiếp, phần nào hiện tùy công tắc trong Cài đặt. */
+export function WrapupForm({ question, parts, onSubmit, busy }: {
+  question: Question; parts: { explain: boolean; reflect: boolean }; onSubmit: (a: Answer[]) => Promise<boolean>; busy: boolean;
+}) {
+  // Câu tổng kết được hỏi lúc còn bật ít nhất một phần. Nếu sau đó người học tắt cả hai, vẫn hiện đủ để gửi được.
+  const show = parts.explain || parts.reflect ? parts : { explain: true, reflect: true };
   const k = `lh.draft.wrap.${question.id}`;
-  const [explain, setExplain] = useStoredState(`${k}.explain`, "");
-  const [lessons, setLessons] = useStoredState(`${k}.lessons`, "");
-  const [next, setNext] = useStoredState(`${k}.next`, "");
-  const [confidence, setConfidence] = useStoredState<number | null>(`${k}.confidence`, null);
-  const [myQuestions, setMyQuestions] = useStoredState(`${k}.questions`, "");
-  const text = useMemo(() => `## Giải thích lại\n${explain.trim()}\n\n## 3 điều rút ra\n${lessons.trim()}\n\n## 3 bước tiếp theo\n${next.trim()}`, [explain, lessons, next]);
+  const [explain, setExplain, clearExplain] = useStoredState(`${k}.explain`, "");
+  const [lessons, setLessons, clearLessons] = useStoredState(`${k}.lessons`, "");
+  const [next, setNext, clearNext] = useStoredState(`${k}.next`, "");
+  const [confidence, setConfidence, clearConfidence] = useStoredState<number | null>(`${k}.confidence`, null);
+  const [myQuestions, setMyQuestions, clearQuestions] = useStoredState(`${k}.questions`, "");
+  const submit = async () => {
+    if (!(await onSubmit([toAnswer(question, { ...EMPTY, text, confidence, myQuestions })]))) return;
+    for (const clear of [clearExplain, clearLessons, clearNext, clearConfidence, clearQuestions]) clear();
+  };
+  const text = useMemo(() => [
+    show.explain ? `## Giải thích lại\n${explain.trim()}` : "",
+    show.reflect ? `## 3 điều rút ra\n${lessons.trim()}\n\n## 3 bước tiếp theo\n${next.trim()}` : "",
+  ].filter(Boolean).join("\n\n"), [show.explain, show.reflect, explain, lessons, next]);
+  // Có phần giải thích lại thì phải viết nó; chỉ có 3 điều rút ra và 3 bước tiếp thì cần ít nhất một ô.
+  const ready = show.explain ? !!explain.trim() : !!(lessons.trim() || next.trim());
   return (
     <div className="flex flex-col gap-5">
       <div>
         <p className="text-sm font-medium text-star">Tổng kết</p>
         <p className="mt-1.5 text-[17px] leading-relaxed font-medium"><InlineMarkdown>{question.prompt}</InlineMarkdown></p>
       </div>
-      <Field label="Giải thích lại bằng lời của bạn, như cho một người chưa học" value={explain} onChange={setExplain} rows={6} />
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="3 điều rút ra" value={lessons} onChange={setLessons} rows={4} placeholder={"1.\n2.\n3."} />
-        <Field label="3 bước tiếp theo" value={next} onChange={setNext} rows={4} placeholder={"1.\n2.\n3."} />
-      </div>
+      {show.explain && <Field label="Giải thích lại bằng lời của bạn, như cho một người chưa học" value={explain} onChange={setExplain} rows={6} />}
+      {show.reflect && (
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="3 điều rút ra" value={lessons} onChange={setLessons} rows={4} placeholder={"1.\n2.\n3."} />
+          <Field label="3 bước tiếp theo" value={next} onChange={setNext} rows={4} placeholder={"1.\n2.\n3."} />
+        </div>
+      )}
       <ConfidenceSlider value={confidence} onChange={setConfidence} />
       <Field label="Câu hỏi của tôi (mỗi dòng một câu)" value={myQuestions} onChange={setMyQuestions} />
       <div className="flex justify-end">
-        <Button variant="primary" size="lg" disabled={!explain.trim() || busy} onClick={() => onSubmit([toAnswer(question, { ...EMPTY, text, confidence, myQuestions })])}>
+        <Button variant="primary" size="lg" disabled={!ready || busy} onClick={() => void submit()}>
           {busy ? <Loader2 className="animate-spin" /> : <Send />}
           Gửi tổng kết
         </Button>

@@ -138,6 +138,30 @@ test("a deleted note waits for confirmation; delete removes the claim, its edges
   expect((await t.sync.pull()).pendingDeletes).toEqual([]);
 });
 
+test("deleting or restoring one pending note never writes back a linked note that is still waiting", async () => {
+  const chain: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }, { from: B.id, to: C.id }], notes: {} };
+  // Xóa hẳn A: B (hàng xóm của A) cũng đang chờ xóa nên không được ghi lại.
+  const t = await setup(chain);
+  await rm(await t.pathOf(A.id));
+  await rm(await t.pathOf(B.id));
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id).sort()).toEqual([A.id, B.id]);
+  const st = await t.sync.resolveDeletes([A.id], "delete");
+  expect(await t.fileOf(B.id)).toBeUndefined();
+  expect(st.pendingDeletes.map((x) => x.id)).toEqual([B.id]);
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([B.id]);
+
+  // Khôi phục B: C (hàng xóm của B) vẫn đang chờ xóa nên không được ghi lại.
+  const u = await setup(chain);
+  await rm(await u.pathOf(B.id));
+  await rm(await u.pathOf(C.id));
+  expect((await u.sync.pull()).pendingDeletes.map((x) => x.id).sort()).toEqual([B.id, C.id]);
+  const su = await u.sync.resolveDeletes([B.id], "restore");
+  expect(await u.fileOf(B.id)).toBeDefined();
+  expect(await u.fileOf(C.id)).toBeUndefined();
+  expect(su.pendingDeletes.map((x) => x.id)).toEqual([C.id]);
+  expect((await u.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([C.id]);
+});
+
 test("session notes are read from the vault and reach the subject memory", async () => {
   const t = await setup();
   const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
@@ -149,6 +173,19 @@ test("session notes are read from the vault and reach the subject memory", async
   const notes = await t.sync.sessionNotes();
   expect(notes).toEqual({ sess01: "Còn mơ hồ chỗ giới hạn một phía." });
   expect(formatSubjectMemory({ name: "Giải tích", field: "" }, [s], notes)).toContain("Còn mơ hồ chỗ giới hạn một phía.");
+});
+
+test("notes saved by a Windows editor (BOM, CRLF) are still read: not reported as deleted, edits and session notes apply", async () => {
+  const t = await setup();
+  await t.sync.exportSession(makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" }));
+  const windows = (x: string) => `\uFEFF${x.replace(/\n/g, "\r\n")}`;
+  await edit(await t.pathOf(A.id), (x) => windows(x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số")));
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  await edit(join(sdir, (await readdir(sdir))[0]), (x) => windows(x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nLưu bằng Notepad.\n")));
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Lưu bằng Notepad." });
 });
 
 test("files without lh_managed are never touched; a missing folder is not read as deleting every note", async () => {
@@ -174,10 +211,35 @@ test("an edge the app adds after a note was written survives the learner editing
   expect(g.claims.find((c) => c.id === B.id)!.userNote).toBe("ghi chú mới");
 });
 
-test("switching to another vault does not report the old vault's notes as deleted", async () => {
+test("after switching or turning off the vault, the old vault's session notes and pending deletes are not used, even before a scan", async () => {
   const t = await setup();
+  await t.sync.exportSession(makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" }));
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  await edit(join(sdir, (await readdir(sdir))[0]), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nGhi chú ở vault cũ.\n"));
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Ghi chú ở vault cũ." });
+  expect((await t.sync.status()).pendingDeletes.map((x) => x.id)).toEqual([A.id]);
+  let vault: string | null = await mkdtemp(join(tmpdir(), "lh-vault2-"));
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => vault, sessions: async () => t.sessions });
+  expect(await sync2.sessionNotes()).toEqual({});
+  expect((await sync2.status()).pendingDeletes).toEqual([]);
+  vault = null;
+  expect(await sync2.sessionNotes()).toEqual({});
+  // Tắt Obsidian: không còn note chờ xóa nào hiện ra, và cũng không xóa được mệnh đề qua đó.
+  expect((await sync2.status()).pendingDeletes).toEqual([]);
+  expect((await sync2.pull()).pendingDeletes).toEqual([]);
+  await sync2.resolveDeletes([A.id], "delete");
+  expect((await t.graph.load()).claims.some((c) => c.id === A.id)).toBe(true);
+});
+
+test("switching to another vault does not report the old vault's notes as deleted, nor the old vault's last sync", async () => {
+  const t = await setup();
+  await t.sync.pull();
   const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
   const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => other, sessions: async () => t.sessions });
+  expect((await t.sync.status()).lastSync).toBe("2026-12-11T00:00:00.000Z");
+  expect((await sync2.status()).lastSync).toBeNull();
   await sync2.exportClaims([C.id]);
   const st = await sync2.pull();
   expect(st.pendingDeletes).toEqual([]);

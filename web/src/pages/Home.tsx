@@ -75,14 +75,12 @@ function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }
     const picked = [...list];
     const big = picked.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
     if (big) return setError(`File ${big.name} lớn hơn ${MAX_FILE_MB} MB.`);
-    setError(null);
-    setFiles((old) => {
-      const next = [...old, ...picked];
-      if (next.length > MAX_MATERIALS_PER_SESSION) setError(`Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.`);
-      return next.slice(0, MAX_MATERIALS_PER_SESSION);
-    });
+    // Hàm cập nhật của setFiles phải thuần (React có thể gọi nó lúc render, hai lần trong StrictMode), nên thông báo
+    // tính từ danh sách đang có, bên ngoài hàm đó.
+    setError(files.length + picked.length > MAX_MATERIALS_PER_SESSION ? `Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.` : null);
+    setFiles((old) => [...old, ...picked].slice(0, MAX_MATERIALS_PER_SESSION));
   };
-  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles });
+  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles, limit: Math.max(0, MAX_MATERIALS_PER_SESSION - files.length) });
   usePending(addFiles);
 
   const submit = async (e: FormEvent) => {
@@ -343,7 +341,7 @@ function Reviews({ items, onError }: { items: ReviewItem[]; onError: (m: string)
               <li key={i.sessionId} className="flex items-center gap-3 py-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13.5px] text-bright">{i.title}</p>
-                  <p className={cn("mt-0.5 text-xs", i.overdue ? "text-bad" : "text-muted")}>{dueLabel(i.dueAt)} · lần ôn thứ {i.step + 1}</p>
+                  <p className={cn("mt-0.5 text-xs", i.overdue ? "text-bad" : "text-muted")}>{dueLabel(i.dueAt)} · lần ôn thứ {i.reviewsDone + 1}</p>
                 </div>
                 <Button
                   size="sm"

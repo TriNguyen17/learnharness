@@ -42,15 +42,16 @@ const orch = new Orchestrator({
 });
 
 /**
- * Tắt êm: dừng các lượt AI (tiến trình Claude Code con thoát theo), chờ chúng lưu trạng thái và chờ hàng đợi ghi
- * Obsidian xả xong, tối đa 2 giây, rồi mới thoát.
+ * Tắt êm: dừng các lượt AI trước (tiến trình Claude Code con thoát theo) và chờ chúng lưu trạng thái; lượt bị dừng còn
+ * xếp ghi note Obsidian, nên sau đó mới chờ hàng đợi Obsidian xả xong. Tối đa 2,5 giây rồi thoát.
  */
 let stopping = false;
 async function shutdown(reason: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   console.log(reason);
-  await Promise.race([Promise.allSettled([orch.stopAll(1500), sync.flush()]), new Promise((r) => setTimeout(r, 2000))]);
+  const drained = orch.stopAll(1500).catch(() => {}).then(() => sync.flush()).catch(() => {});
+  await Promise.race([drained, new Promise((r) => setTimeout(r, 2500))]);
   process.exit(0);
 }
 process.on("SIGTERM", () => void shutdown("Nhận SIGTERM, đang tắt."));

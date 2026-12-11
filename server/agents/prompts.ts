@@ -23,6 +23,9 @@ const NO_SHARED = new Set<RoleName>(["reader", "extractor", "carder", "reviewer"
 const LEARNER_MODEL = new Set<RoleName>(["prober", "planner", "teacher"]);
 /** Vai viết câu trắc nghiệm có đáp án đúng (correctIndex). */
 const GRADED_CHOICE = new Set<RoleName>(["prober", "teacher"]);
+/** Vai có trường method trong schema (ở câu hỏi và bài giảng). Vai khác vẫn nhận thẻ phương pháp, nhưng schema của chúng
+ *  không có chỗ ghi id, nên không được dặn ghi: thêm khóa lạ thì lượt bị trả về và phải viết lại. */
+const METHOD_FIELD = new Set<RoleName>(["prober", "profiler", "teacher"]);
 
 const cache = new Map<string, string>();
 async function doc(name: string): Promise<string> {
@@ -46,6 +49,9 @@ export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Pr
   if (LEARNER_MODEL.has(role)) parts.push(await doc("learner-model"));
   if (GRADED_CHOICE.has(role)) parts.push(await doc("choice-questions"));
   parts.push(await doc(role));
-  if (cards.length) parts.push(`# Thẻ phương pháp đang bật\n\nDùng các phương pháp này khi hợp; ghi id của phương pháp vào trường \`method\`.\n\n${cards.join("\n\n")}`);
+  if (cards.length) {
+    const note = METHOD_FIELD.has(role) ? "Dùng các phương pháp này khi hợp; ghi id của phương pháp vào trường `method`." : "Dùng các phương pháp này khi hợp.";
+    parts.push(`# Thẻ phương pháp đang bật\n\n${note}\n\n${cards.join("\n\n")}`);
+  }
   return parts.join("\n\n");
 }

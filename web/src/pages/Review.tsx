@@ -40,6 +40,7 @@ export function ReviewPage() {
   const rate = async (r: 1 | 2 | 3 | 4) => {
     if (!card || busy) return;
     setBusy(true);
+    setError(null);
     try {
       const updated = await api.reviewCard(card.id, r);
       setDone((n) => n + 1);
@@ -56,7 +57,10 @@ export function ReviewPage() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      // Phím gõ vào ô nhập (kể cả ô tìm nhanh Ctrl+F/Ctrl+K) hay trong hộp thoại đang mở không phải để lật hay chấm thẻ.
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
       if (!shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setShown(true); }
       // Đang gửi thì bỏ qua phím: bấm hai lần không chấm một thẻ hai lần.
       if (shown && !busy && ["1", "2", "3", "4"].includes(e.key)) void rate(Number(e.key) as 1 | 2 | 3 | 4);

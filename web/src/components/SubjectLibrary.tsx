@@ -1,6 +1,6 @@
 import { FileText, Library, Loader2, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB } from "../../../shared/filetypes";
+import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_SUBJECT_MATERIALS } from "../../../shared/filetypes";
 import type { Subject } from "../../../server/store/subjects";
 import { api } from "../api";
 import { useDropTarget, useUploader } from "../drop";
@@ -19,7 +19,14 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
     await api.addSubjectMaterial(subject.id, f);
     libraryChanged();
   });
-  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, onFiles: up.add });
+  const room = Math.max(0, MAX_SUBJECT_MATERIALS - subject.materials.length);
+  // Chọn file: nhận tới số chỗ còn trống, phần thừa báo bỏ qua (thả file thì DropOverlay báo). Server cũng chặn, nhưng
+  // không gửi thì đỡ một lượt tải cho mỗi file thừa.
+  const pick = (files: File[]) => {
+    setError(files.length > room ? `Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file; bỏ qua ${files.length - room} file.` : null);
+    up.add(files.slice(0, room));
+  };
+  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, onFiles: up.add, limit: room });
   const total = subject.materials.reduce((n, m) => n + m.chars, 0);
   return (
     <Card>
@@ -50,12 +57,12 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
           </ul>
         )}
         <UploadQueue items={up.items} onDismiss={up.dismiss} />
-        <button type="button" onClick={() => input.current?.click()}
-          className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-3 py-3 text-[13px] text-muted transition-colors hover:border-faint hover:text-text">
+        <button type="button" disabled={room === 0} onClick={() => input.current?.click()}
+          className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-3 py-3 text-[13px] text-muted transition-colors hover:border-faint hover:text-text disabled:cursor-default disabled:opacity-40">
           {up.busy ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
-          Chọn file hoặc thả file, thư mục vào trang này
+          {room === 0 ? `Kho đã đủ ${MAX_SUBJECT_MATERIALS} file` : "Chọn file hoặc thả file, thư mục vào trang này"}
         </button>
-        <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { up.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+        <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { pick([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {error && <p className="text-xs text-bad">{error}</p>}
       </CardContent>
     </Card>

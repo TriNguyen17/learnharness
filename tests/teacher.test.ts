@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "vitest";
 import type { RoleContext } from "../server/agents/role";
 import { teacher } from "../server/agents/teacher";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
-import { METHOD_IDS, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
+import { METHOD_IDS, type MethodId, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
 
 let n = 0;
@@ -108,7 +108,41 @@ test("an open check is graded by the teacher's decision: advance marks the answe
   expect(first.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: null });
 });
 
-test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when feynman enabled, teacher/finish when disabled", () => {
+test("a repair after a check must say isRepair: true, so open checks are graded and repairs counted", () => {
+  const c = ctx(teachSession(), "explain_or_advance");
+  expect(teacher.check(c, turn(explain({ isRepair: false }))).join()).toMatch(/isRepair: true/);
+});
+
+test("only the latest check of the node is graded, and an open 'Không biết' is never graded correct", () => {
+  // Câu mở cũ chưa có điểm, rồi một câu trắc nghiệm mới hơn: sang bước không được chấm câu mở cũ là đúng.
+  const s = teachSession({ events: [
+    { id: "q1", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "a1", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "sai" }), correct: null },
+    { id: "q2", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
+    { id: "a2", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: 1 }), correct: true },
+  ] });
+  const r = teacher.apply(ctx(s, "explain_or_advance"), turn(advance()));
+  expect(r.session.events.find((e) => e.id === "a1")).toMatchObject({ correct: null });
+  const dk = teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", dontKnow: true }), correct: null },
+  ] });
+  const moved = teacher.apply(ctx(dk, "explain_or_advance"), turn(advance()));
+  expect(moved.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
+});
+
+test("questions the learner asks while wrapping up can be marked answered in the finish turn", () => {
+  const s = teachSession({ phase: "wrapup", currentNodeId: null, completedNodeIds: ["a", "b", "c"], openQuestions: [{ id: "oq1", text: "Còn cách nào khác?", status: "open", askedAt: at }] });
+  const fin = (updates: TeachTurn["questionUpdates"]) => turn({ kind: "finish", feedback: "Tốt", gaps: [], nextSteps: [] }, updates);
+  expect(teacher.check(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }]))).toEqual([]);
+  expect(teacher.check(ctx(s, "finish"), fin([{ id: "zz", status: "answered" }])).join()).toContain("zz");
+  expect(teacher.apply(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }])).session.openQuestions[0].status).toBe("answered");
+  // Lượt đoán ở nút mới cũng vậy.
+  const p = teacher.apply(ctx(teachSession({ openQuestions: s.openQuestions }), "predict"), turn({ kind: "predict", nodeId: "a", question: choiceQ() }, [{ id: "oq1", status: "parked" }]));
+  expect(p.session.openQuestions[0].status).toBe("parked");
+});
+
+test("apply advance (last): phase 'wrapup'; next = teacher/explain_back while feynman or reflection is on, teacher/finish when both are off", () => {
   const s = teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] });
   const last = turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null }));
   const r = teacher.apply(ctx(s, "explain_or_advance"), last);
@@ -117,8 +151,28 @@ test("apply advance (last): phase 'wrapup'; next = teacher/explain_back when fey
   expect(r.session.completedNodeIds).toEqual(["a", "b", "c"]);
   expect(r.session.pending).toBeNull();
   expect(r.next).toEqual({ role: "teacher", expect: "explain_back" });
-  const noFeynman = { ...DEFAULT_SETTINGS, enabledMethods: METHOD_IDS.filter((m) => m !== "feynman") };
-  expect(teacher.apply(ctx(s, "explain_or_advance", { settings: noFeynman }), last).next).toEqual({ role: "teacher", expect: "finish" });
+  const without = (...ids: MethodId[]) => ({ ...DEFAULT_SETTINGS, enabledMethods: METHOD_IDS.filter((m) => !ids.includes(m)) });
+  expect(teacher.apply(ctx(s, "explain_or_advance", { settings: without("feynman") }), last).next).toEqual({ role: "teacher", expect: "explain_back" });
+  expect(teacher.apply(ctx(s, "explain_or_advance", { settings: without("reflection") }), last).next).toEqual({ role: "teacher", expect: "explain_back" });
+  expect(teacher.apply(ctx(s, "explain_or_advance", { settings: without("feynman", "reflection") }), last).next).toEqual({ role: "teacher", expect: "finish" });
+});
+
+test("the wrap-up asks only for the parts switched on in Settings, and the closing turn does not grade an explanation the learner never wrote", () => {
+  const s = makeSession({ phase: "wrapup", plan: plan(), planAccepted: true, currentNodeId: null, completedNodeIds: ["a", "b", "c"] });
+  const without = (...ids: MethodId[]) => METHOD_IDS.filter((m) => !ids.includes(m));
+  const task = (enabledMethods: MethodId[], expect: "explain_back" | "finish", session = s) =>
+    teacher.prompt(ctx(session, expect, { settings: { ...DEFAULT_SETTINGS, enabledMethods } })).split("# Việc cần làm lượt này\n")[1];
+  expect(task([...METHOD_IDS], "explain_back")).toMatch(/giải thích lại toàn bộ.*3 điều rút ra/);
+  expect(task(without("reflection"), "explain_back")).not.toContain("3 điều rút ra");
+  const reflectOnly = task(without("feynman"), "explain_back");
+  expect(reflectOnly).not.toContain("giải thích lại");
+  expect(reflectOnly).toContain("method 'reflection'");
+  expect(reflectOnly).toContain("3 điều rút ra");
+  const bare = task(without("feynman", "reflection"), "finish");
+  expect(bare).not.toContain("người nghe chưa biết gì");
+  expect(bare).toContain("không có bước người học tự tổng kết");
+  const asked: SessionEvent = { id: "w", at, type: "question", role: "explain_back", nodeId: null, dimension: null, question: openQ({ id: "wq", method: "feynman" }) };
+  expect(task([...METHOD_IDS], "finish", { ...s, events: [...s.events, asked] })).toContain("người nghe chưa biết gì");
 });
 
 test("apply explain_back: pending role 'explain_back'; apply finish: phase 'done' and finish event", () => {

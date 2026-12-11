@@ -2,7 +2,7 @@
 import { claimLine } from "../../shared/graph";
 import { CoachTurn, type CoachVerdict, type PracticeState, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatMaterials, formatProfile } from "./context";
+import { formatMaterials, formatProfile, formatSources } from "./context";
 import { join, withEvents, type Role } from "./role";
 
 const KIND_VI = { apply: "vận dụng", find_bug: "tìm lỗi", counterexample: "đổi giả thiết, tìm phản ví dụ", reinvent: "phát minh lại" } as const;
@@ -15,10 +15,12 @@ export function nextLevel(level: number, verdict: CoachVerdict, exHints: number,
   return level;
 }
 
-/** Các event của bài hiện tại (từ event exercise cuối). */
+/** Bài hiện tại (event exercise cuối) và các vòng nộp–phản hồi của nó. Chỉ giữ attempt và coach: tranh minh họa hay ghi chú
+ *  lúc nghỉ nằm xen giữa không được chiếm chỗ của các vòng giữ nguyên văn. */
 function currentExercise(s: Session) {
   const i = s.events.findLastIndex((e) => e.type === "exercise");
-  return i < 0 ? { ex: null, after: [] as Session["events"] } : { ex: s.events[i], after: s.events.slice(i + 1) };
+  if (i < 0) return { ex: null, after: [] as Session["events"] };
+  return { ex: s.events[i], after: s.events.slice(i + 1).filter((e) => e.type === "attempt" || e.type === "coach") };
 }
 
 /** Giữ nguyên văn 4 vòng nộp–phản hồi gần nhất (8 sự kiện); các vòng trước chỉ tóm tắt, để prompt không phình khi kẹt lâu. */
@@ -39,13 +41,17 @@ export const coach: Role<CoachTurn> = {
     const s = ctx.session;
     const p = s.practice!;
     const claims = ctx.practice?.claims ?? [];
-    const { ex, after } = currentExercise(s);
+    // Ra bài mới hay kết thúc buổi luyện thì bài vừa làm đã xong (hai nút này chỉ hiện khi bài đã giải được hoặc đã xem lời
+    // giải): nó vào danh sách các bài trước như mọi bài khác, không gửi lại nguyên văn như bài hiện tại.
+    const closed = ctx.expect === "exercise" || ctx.expect === "practice_finish";
+    const { ex, after } = closed ? { ex: null, after: [] } : currentExercise(s);
     const done: string[] = [];
     let cur: { kind: string; level: number; verdict: string } | null = null;
     for (const e of s.events) {
       if (e.type === "exercise") { if (cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`); cur = { kind: KIND_VI[e.exerciseKind], level: e.level, verdict: "chưa xong" }; }
       if (e.type === "coach" && cur) cur.verdict = VERDICT_VI[e.verdict];
     }
+    if (closed && cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`);
     const lastAttempt = after.findLast((e) => e.type === "attempt");
     const task =
       ctx.expect === "exercise"
@@ -58,11 +64,12 @@ export const coach: Role<CoachTurn> = {
               ? "Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý tối thiểu trong `hint` để họ đi tiếp một bước. Không lộ lời giải."
               : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
     return join([
-      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? "\nĐây là buổi luyện xen kẽ nhiều môn: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào." : ""}`,
+      `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? `\nĐây là buổi luyện xen kẽ${new Set(claims.map((c) => c.subjectId)).size > 1 ? " nhiều môn" : ""}: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào.` : ""}`,
       claims.length ? `# Mệnh đề đang luyện (id trong ngoặc vuông)\n${claims.map((c) => claimLine(c, true)).join("\n")}` : "",
       ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
       formatProfile(ctx.profile, ctx.calibration),
       formatMaterials(selectExcerpts(ctx.materials, claims.map((c) => c.text).join(" "), 8_000)),
+      formatSources(ctx.sources),
       done.length ? `# Các bài trước\n${done.join("\n")}` : "",
       ex?.type === "exercise"
         ? `# Bài hiện tại (${KIND_VI[ex.exerciseKind]}, level ${ex.level})\n${ex.markdown}\n\n${olderSummary(after)}${after.slice(-RECENT).map((e) =>
@@ -86,6 +93,7 @@ export const coach: Role<CoachTurn> = {
       const last = currentExercise(ctx.session).after.findLast((e) => e.type === "attempt");
       const askedSolution = last?.type === "attempt" && last.solution;
       if (askedSolution && a.verdict !== "gave_up") errs.push('Người học xin lời giải: verdict phải là "gave_up".');
+      if (!askedSolution && a.verdict === "gave_up") errs.push('Người học chưa xin lời giải: không được trả verdict "gave_up" (gave_up đưa lời giải đầy đủ).');
       if (a.verdict === "gave_up" && !a.solution?.trim()) errs.push("verdict gave_up cần solution là lời giải đầy đủ.");
       if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
     }

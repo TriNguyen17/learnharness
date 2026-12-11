@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server/app";
-import { FakeEngine } from "../server/engines/fake";
+import { FakeEngine, scripted } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
@@ -34,9 +34,8 @@ test("FSRS: a new card is due now; Good several times spaces reviews out; Again 
   expect(p[1] < p[4]).toBe(true);
 });
 
-async function setup() {
+async function setup(engine = new FakeEngine((req: EngineRequest) => (req.role === "carder" ? { ok: false, issues: ["Mặt trước lộ đáp án"], front: "Vì sao độ dốc tiếp tuyến là đạo hàm?", back: "Vì…" } : {}))) {
   const dir = await mkdtemp(join(tmpdir(), "lh-cards-"));
-  const engine = new FakeEngine((req: EngineRequest) => (req.role === "carder" ? { ok: false, issues: ["Mặt trước lộ đáp án"], front: "Vì sao độ dốc tiếp tuyến là đạo hàm?", back: "Vì…" } : {}));
   const hub = new SessionHub();
   const orch = new Orchestrator({ dir, sessions: new SessionStore(dir), loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
@@ -76,6 +75,16 @@ test("AI feedback on a card returns issues and a suggested rewrite without savin
   expect(req.role).toBe("carder");
   expect(req.prompt).toContain("Đạo hàm là độ dốc");
   expect(await (await t.json("GET", "/api/cards")).json()).toEqual([]);
+});
+
+test("AI feedback that finds a problem names it and suggests a whole card: an empty side would wipe what the learner wrote", async () => {
+  const good = { ok: false, issues: ["Mặt trước lộ đáp án"], front: "Vì sao độ dốc tiếp tuyến là đạo hàm?", back: "Vì…" };
+  for (const bad of [{ ...good, front: "" }, { ...good, back: "  " }, { ...good, issues: [] }]) {
+    const t = await setup(scripted([bad, good]));
+    const r = await t.json("POST", "/api/cards/feedback", { front: "Đạo hàm là độ dốc tiếp tuyến, đúng không?", back: "Đúng", kind: "basic" });
+    expect(await r.json()).toEqual(good);
+    expect(t.engine.calls).toHaveLength(2);
+  }
 });
 
 test("GET /api/cards/due lists only due cards with interval previews and the claim's premises", async () => {

@@ -107,16 +107,21 @@ export function formatSourceSession(src: Session): string {
   for (const e of src.events) if (e.type === "explanation") steps.set(e.nodeId, e.stepSummary);
   const nodes = (src.plan?.nodes ?? []).filter((n) => src.completedNodeIds.includes(n.id) || steps.has(n.id));
   const questions = new Map<string, Question>();
-  for (const e of src.events) if (e.type === "question") questions.set(e.question.id, e.question);
+  // Câu đoán trước khi học (predict) sai là bình thường: không đưa vào danh sách câu từng sai.
+  for (const e of src.events) if (e.type === "question" && e.role !== "predict") questions.set(e.question.id, e.question);
   const wrong: string[] = [];
   for (const e of src.events) {
     if (e.type !== "answer" || e.correct !== false) continue;
     const q = questions.get(e.answer.questionId);
     if (!q) continue;
-    const chosen = e.answer.dontKnow ? "Không biết" : (q.options?.[e.answer.choiceIndex ?? -1] ?? "(không chọn)");
+    // Câu mở (gia sư chấm chưa đạt) thì đưa chính câu người học viết, để buổi ôn thấy họ hiểu lệch ở đâu.
+    const written = e.answer.text?.replace(/\s+/g, " ").trim().slice(0, 300);
+    const chosen = e.answer.dontKnow ? "đã chọn: Không biết"
+      : q.kind === "open" ? `đã viết: ${written ? `"${written}"` : "(để trống)"}`
+      : `đã chọn: ${q.options?.[e.answer.choiceIndex ?? -1] ?? "(không chọn)"}`;
     const right = q.correctIndex !== null ? q.options?.[q.correctIndex] : null;
     const conf = e.answer.confidence !== null ? `, tự tin ${e.answer.confidence}%` : "";
-    wrong.push(`- ${q.prompt} — đã chọn: ${chosen}${conf}${right ? `; đáp án đúng: ${right}` : ""}`);
+    wrong.push(`- ${q.prompt} — ${chosen}${conf}${right ? `; đáp án đúng: ${right}` : ""}`);
   }
   const finish = [...src.events].reverse().find((e) => e.type === "finish");
   const parts = [

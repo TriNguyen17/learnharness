@@ -2,10 +2,11 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { noteFileName, renderProfileNote, renderSessionNote } from "../server/obsidian";
+import { isManaged, noteFileName, renderProfileNote, renderSessionNote, splitFrontmatter } from "../server/obsidian";
+import { cleanNote } from "../server/importer";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
-import { ObsidianSync } from "../server/obsidian-sync";
+import { ObsidianSync, userNotesOf } from "../server/obsidian-sync";
 import { CardStore } from "../server/store/cards";
 import { GraphStore } from "../server/store/graph";
 
@@ -58,6 +59,33 @@ test("re-render keeps everything from '## Ghi chú của tôi' down; appends an 
   const again = renderSessionNote({ ...full(), title: "Mới" }, old);
   expect(again.endsWith("## Ghi chú của tôi\n\nGhi chú tay [[Link]]\n")).toBe(true);
   expect(renderSessionNote(full(), "---\nlh_managed: true\n---\nkhông có mục ghi chú").trimEnd().endsWith("## Ghi chú của tôi")).toBe(true);
+});
+
+test("a lesson that contains the '## Ghi chú của tôi' heading does not make the note grow on each export, and the learner's notes stay theirs", () => {
+  const s = full();
+  s.events = [...s.events, { id: "7", at, type: "explanation", nodeId: "b", markdown: "Mẫu note:\n\n## Ghi chú của tôi\n\nviết ở đây", isRepair: false, stepSummary: "s", method: "intuition" }];
+  const first = renderSessionNote(s, null);
+  const mine = first.replace(/\n## Ghi chú của tôi\n$/, "\n## Ghi chú của tôi\n\nGhi chú tay của tôi.\n");
+  expect(mine).not.toBe(first);
+  const again = renderSessionNote(s, mine);
+  expect(again).toBe(mine);
+  expect(userNotesOf(again)).toBe("Ghi chú tay của tôi.");
+});
+
+test("an empty front matter block ends at its own closing line, not at a horizontal rule further down", () => {
+  const note = "---\n---\nPhần một: lh_managed: true là dòng app ghi.\nlh_managed: true\n\n---\n\nPhần hai.";
+  expect(splitFrontmatter(note)).toEqual({ fm: "", body: "Phần một: lh_managed: true là dòng app ghi.\nlh_managed: true\n\n---\n\nPhần hai." });
+  expect(isManaged(note)).toBe(false);
+  expect(cleanNote(note)).toMatch(/^Phần một:[\s\S]*Phần hai\.$/);
+  expect(splitFrontmatter("---\n---")).toEqual({ fm: "", body: "" });
+  expect(splitFrontmatter("---\nlh_id: a\n---\n# x\n\n---\n")).toEqual({ fm: "lh_id: a", body: "# x\n\n---\n" });
+});
+
+test("isManaged reads lh_managed only inside the front matter, also with CRLF", () => {
+  expect(isManaged("---\nlh_managed: true\nkind: learn\n---\n# x\n")).toBe(true);
+  expect(isManaged("---\r\ntags: [a]\r\nlh_managed: true\r\n---\r\n")).toBe(true);
+  expect(isManaged("---\ntags: [ghi-chu]\n---\nCách app đánh dấu note của nó:\nlh_managed: true\n")).toBe(false);
+  expect(isManaged("# Không có frontmatter\nlh_managed: true\n")).toBe(false);
 });
 
 test("exportSession writes under LearnHarness/Buổi học/ and refuses a file without lh_managed: true", async () => {
