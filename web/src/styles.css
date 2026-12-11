@@ -104,9 +104,12 @@ h1, h2, h3 {
   letter-spacing: -0.01em;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-star);
-  outline-offset: 2px;
+/* Trong layer base để lớp tiện ích (focus-visible:outline-none của ô nhập không viền) ghi đè được. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-star);
+    outline-offset: 2px;
+  }
 }
 
 ::-webkit-scrollbar {

@@ -9,7 +9,7 @@ import { useRoute, type Route } from "./router";
 // Mỗi trang (Markdown, KaTeX, tô màu code, đồ thị canvas…) chỉ nạp khi mở tới.
 const page = <K extends string>(load: () => Promise<Record<K, ComponentType<any>>>, name: K) => lazy(() => load().then((m) => ({ default: m[name] })));
 const GraphHome = page(() => import("./pages/GraphHome"), "GraphHome");
-const Home = page(() => import("./pages/Home"), "Home");
+const Overview = page(() => import("./pages/Overview"), "Overview");
 const Profile = page(() => import("./pages/Profile"), "Profile");
 const SessionPage = page(() => import("./pages/SessionPage"), "SessionPage");
 const CardsPage = page(() => import("./pages/Cards"), "CardsPage");
@@ -32,7 +32,7 @@ export function App() {
             {(route.name === "home" || route.name === "graph") && (
               <GraphHome subjectId={route.name === "home" ? route.subjectId : null} claimId={route.name === "graph" ? route.claimId : null} />
             )}
-            {route.name === "overview" && <Home subjectId={null} />}
+            {route.name === "overview" && <Overview />}
             {route.name === "subjects" && <Subjects />}
             {route.name === "subject" && <SubjectPage key={route.id} id={route.id} />}
             {route.name === "session" && <SessionPage key={route.id} id={route.id} eventId={route.eventId} />}

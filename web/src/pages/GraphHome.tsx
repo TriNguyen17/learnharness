@@ -1,8 +1,6 @@
-import { Dumbbell, FileQuestion, ListTree, Network, NotebookPen, Search, Shuffle, SlidersHorizontal, X } from "lucide-react";
+import { FileQuestion, ListTree, Network, NotebookPen, Search, Shuffle, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_IMPORT_NOTES, isNoteFile } from "../../../shared/filetypes";
 import { inferencesOf, type Claim, type GraphData } from "../../../shared/graph";
-import { MAX_PRACTICE_FOCUS } from "../../../shared/practice";
 import { fold } from "../../../shared/subjects";
 import { api } from "@/api";
 import { ChainList } from "@/components/ChainList";
@@ -10,22 +8,20 @@ import { ErrorNote } from "@/components/ErrorNote";
 import { ImportNotes } from "@/components/ImportNotes";
 import { PendingDeletes } from "@/components/ObsidianSync";
 import { OwnProblemDialog } from "@/components/OwnProblem";
+import { PromptBar } from "@/components/PromptBar";
 import { Detail } from "@/components/graph/Detail";
 import { HoverCard } from "@/components/graph/HoverCard";
 import { NebulaGraph } from "@/components/graph/NebulaGraph";
 import { PhysicsPanel } from "@/components/graph/PhysicsPanel";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useDropTarget } from "@/drop";
 import { COLOR_BY_KEY, DEFAULT_PHYSICS, PHYSICS_KEY, clusterKey, clusterLabel, clustersOf, glowColor, readPhysics, type ColorBy, type Mode, type Physics } from "@/graphView";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
+import { MAX_PICK } from "@/promptBar";
 import { go } from "@/router";
 
-/** Chọn tối đa chừng này mệnh đề cho một buổi luyện (giới hạn của API). */
-const MAX_PICK = 10;
 const TOOL = "flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-line bg-surface/80 px-2 font-mono text-[11px] text-muted backdrop-blur transition-colors hover:border-line-strong hover:text-text [&_svg]:size-3.5";
 
 function usePhysics(): [Physics, (p: Physics) => void] {
@@ -53,7 +49,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 }
 
 /** Màn chính: đồ thị tri thức tinh vân phủ kín, thanh công cụ nhỏ ở góc trên phải. */
-export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: string | null; claimId: string | null }) {
+export function GraphHome({ subjectId, claimId }: { subjectId: string | null; claimId: string | null }) {
   const { sessions, subjects } = useLibrary();
   const [g, setG] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +58,6 @@ export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: strin
   const [colorBy, setColorBy] = useColorBy();
   const [physics, setPhysics] = usePhysics();
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [focus, setFocus] = useState("");
-  const [starting, setStarting] = useState(false);
   const [ownOpen, setOwnOpen] = useState(false);
   const [subject, setSubject] = useState("");
   const [q, setQ] = useState("");
@@ -77,14 +71,8 @@ export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: strin
   // Tên vault Obsidian (thư mục cuối của đường dẫn) để mở note gốc bằng obsidian://.
   const [vaultName, setVaultName] = useState<string | null>(null);
   useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
+  // Thả file ở màn chính là đính tài liệu cho buổi học mới (thanh nhập); nhập ghi chú vào đồ thị qua nút "Nhập ghi chú".
   const [importing, setImporting] = useState<File[] | null>(null);
-  // Chỉ nhận ghi chú, tối đa số ghi chú một lần nhập: thư mục vault có cả ảnh đính kèm, file thừa được báo là bỏ qua.
-  useDropTarget({ label: "Thả ghi chú .md hoặc .txt để nhập vào đồ thị", limit: MAX_IMPORT_NOTES, accept: isNoteFile, onFiles: (fs) => {
-    const notes = fs.filter((f) => isNoteFile(f.name));
-    if (!notes.length) return setError("Chỉ nhập được ghi chú .md, .markdown hoặc .txt vào đồ thị.");
-    setError(null);
-    setImporting(notes);
-  } });
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -117,17 +105,6 @@ export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: strin
     if (n.has(id)) n.delete(id); else n.add(id);
     return n;
   });
-  const startPractice = async () => {
-    setStarting(true);
-    setError(null);
-    try {
-      go(`/s/${(await api.practice({ claimIds: [...picked], ...(focus.trim() ? { focus: focus.trim() } : {}) })).id}`);
-    } catch (e) {
-      setError((e as Error).message);
-      setStarting(false);
-    }
-  };
-  const tooMany = picked.size > MAX_PICK;
 
   return (
     <div className="relative h-screen overflow-hidden">
@@ -140,7 +117,7 @@ export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: strin
             <p className="max-w-[52ch] text-[13px] text-muted">Học xong một buổi, AI rút ra các mệnh đề và chuỗi suy luận rồi nối chúng với những gì bạn đã học trước đó. Viết điều bạn muốn học ở thanh bên dưới để bắt đầu.</p>
           </div>
         ) : tab === "chains" ? (
-          <div className="absolute inset-0 pt-12">
+          <div className="absolute inset-0 pt-12 pb-44">
             <ChainList claims={matches ? claims.filter((c) => matches.has(c.id)) : claims} edges={edges} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
           </div>
         ) : g && (
@@ -196,15 +173,7 @@ export function GraphHome({ subjectId: _subjectId, claimId }: { subjectId: strin
         </div>
       )}
 
-      {picked.size > 0 && (
-        <div className="absolute bottom-16 left-1/2 z-10 flex w-[560px] max-w-[92%] -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-surface/95 px-3 py-2 shadow-[0_20px_50px_-20px_#000] backdrop-blur">
-          <span className="shrink-0 font-mono text-[11px] text-text">Đã chọn {picked.size} mệnh đề</span>
-          <Input aria-label="Trọng tâm buổi luyện" value={focus} maxLength={MAX_PRACTICE_FOCUS} onChange={(e) => setFocus(e.target.value)} placeholder="Trọng tâm (không bắt buộc)" className="h-7 text-[12.5px]" />
-          <Button variant="primary" size="sm" className="shrink-0" disabled={tooMany || starting} onClick={() => void startPractice()}><Dumbbell />Luyện</Button>
-          <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setPicked(new Set())}>Bỏ chọn</Button>
-          {tooMany && <span className="text-[11px] text-star">tối đa {MAX_PICK}</span>}
-        </div>
-      )}
+      <PromptBar picked={[...picked]} onClearPicked={() => setPicked(new Set())} initialSubject={subjectId} />
 
       {selected && g && (
         <aside className="absolute top-12 right-3 bottom-3 z-10 w-[360px] overflow-y-auto rounded-lg border border-line-strong bg-surface/95 p-4 backdrop-blur">

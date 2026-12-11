@@ -1,5 +1,5 @@
 import type { ReviewItem } from "../../shared/review";
-import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
+import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, SessionModel, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
@@ -48,7 +48,7 @@ async function call<T>(method: string, path: string, body?: unknown, extra: { he
   return data as T;
 }
 
-export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null; mediaJobs?: string[] };
+export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null; mediaJobs?: string[]; model?: SessionModel | null };
 /** Trạng thái một việc chép lời âm thanh/video (server/media/jobs.ts). */
 export type MediaStatus = {
   id: string; name: string; stage: "queued" | "model" | "audio" | "transcribing" | "frames" | "reading" | "done" | "error" | "canceled";
@@ -71,12 +71,14 @@ export const api = {
   session: (id: string) => call<Session>("GET", `/sessions/${id}`),
   createSession: (i: NewSessionInput) => {
     const mediaJobs = i.mediaJobs ?? [];
-    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId, mediaJobs });
+    const model = i.model ?? null;
+    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId, mediaJobs, model });
     const f = new FormData();
     f.append("goal", i.goal);
     f.append("context", i.context);
     f.append("goalType", i.goalType);
     if (i.subjectId) f.append("subjectId", i.subjectId);
+    if (model) f.append("model", JSON.stringify(model));
     for (const file of i.files) f.append("files", file);
     for (const id of mediaJobs) f.append("mediaJobs", id);
     return call<Session>("POST", "/sessions", f);
@@ -109,7 +111,9 @@ export const api = {
   removeSubjectMaterial: (id: string, mid: string) => call<Subject>("DELETE", `/subjects/${id}/materials/${mid}`),
   deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
   setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
-  practice: (i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string }) => call<Session>("POST", "/practice", i),
+  practice: (i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null }) => call<Session>("POST", "/practice", i),
+  setModel: (id: string, model: SessionModel | null) => call<Session>("PUT", `/sessions/${id}/model`, { model }),
+  message: (id: string, text: string) => call<Session>("POST", `/sessions/${id}/input`, { type: "message", text }),
   transcribe: (file: File) => {
     const f = new FormData();
     f.append("file", file);
