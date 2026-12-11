@@ -257,8 +257,10 @@ export class ObsidianSync implements Exporter {
     return this.run(async () => {});
   }
 
+  /** Phần "Ghi chú của tôi" của các buổi học, đọc từ vault đang dùng: tắt hay đổi vault thì không đưa ghi chú của vault cũ vào prompt. */
   async sessionNotes(): Promise<Record<string, string>> {
-    return (await this.load()).sessionNotes;
+    const vault = await this.d.vaultPath();
+    return vault ? (await this.loadFor(vault)).sessionNotes : {};
   }
 
   exportSession(s: Session): Promise<void> {
@@ -314,7 +316,8 @@ export class ObsidianSync implements Exporter {
   }
 
   async status(): Promise<SyncStatus> {
-    return this.statusOf(await this.load(), !!(await this.d.vaultPath()));
+    const vault = await this.d.vaultPath();
+    return this.statusOf(vault ? await this.loadFor(vault) : await this.load(), !!vault);
   }
 
   private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {

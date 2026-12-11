@@ -198,6 +198,23 @@ test("an edge the app adds after a note was written survives the learner editing
   expect(g.claims.find((c) => c.id === B.id)!.userNote).toBe("ghi chú mới");
 });
 
+test("after switching or turning off the vault, the old vault's session notes and pending deletes are not used, even before a scan", async () => {
+  const t = await setup();
+  await t.sync.exportSession(makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" }));
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  await edit(join(sdir, (await readdir(sdir))[0]), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nGhi chú ở vault cũ.\n"));
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Ghi chú ở vault cũ." });
+  expect((await t.sync.status()).pendingDeletes.map((x) => x.id)).toEqual([A.id]);
+  let vault: string | null = await mkdtemp(join(tmpdir(), "lh-vault2-"));
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => vault, sessions: async () => t.sessions });
+  expect(await sync2.sessionNotes()).toEqual({});
+  expect((await sync2.status()).pendingDeletes).toEqual([]);
+  vault = null;
+  expect(await sync2.sessionNotes()).toEqual({});
+});
+
 test("switching to another vault does not report the old vault's notes as deleted", async () => {
   const t = await setup();
   const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
