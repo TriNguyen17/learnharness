@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Cpu, FileCode2, Library, Loader2, Power, TriangleAlert } from "lucide-react";
+import { Bot, CheckCircle2, Cpu, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
@@ -15,6 +15,7 @@ import { Card, CardHeader, CardTitle } from "../components/ui/card";
 import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
+import { COLOR_BY_KEY, PHYSICS_KEY, type ColorBy } from "../graphView";
 
 // Kẹp số phút khi rời ô hoặc lúc lưu (kẹp ngay khi gõ thì không gõ được "15": gõ "1" đã bị đổi thành 5).
 const clampWork = (n: number) => Math.max(5, Math.min(120, Math.round(n) || 25));
@@ -87,10 +88,33 @@ function Row({ title, hint, children }: { title: string; hint?: ReactNode; child
   );
 }
 
+/** Mục "Đồ thị": chế độ tô màu mặc định và lực của đồ thị lưu trong trình duyệt, không cần bấm Lưu cài đặt. */
+function GraphSettings() {
+  const [colorBy, setColorBy] = useState<ColorBy>(() => (localStorage.getItem(COLOR_BY_KEY) === "subject" ? "subject" : "session"));
+  const [reset, setReset] = useState(false);
+  const pick = (c: ColorBy) => { setColorBy(c); try { localStorage.setItem(COLOR_BY_KEY, c); } catch { /* không lưu được thì thôi */ } };
+  return (
+    <div className="divide-y divide-line">
+      <Row title="Tô màu cụm" hint="Mỗi cụm trên đồ thị là một buổi học (hoặc ghi chú nhập), hay một môn học. Đổi được ngay ở thanh công cụ của đồ thị.">
+        <div role="radiogroup" aria-label="Tô màu cụm" className="flex gap-0.5 rounded-md border border-line p-0.5">
+          {([["session", "Theo buổi học"], ["subject", "Theo môn"]] as const).map(([c, label]) => (
+            <button key={c} type="button" role="radio" aria-checked={colorBy === c} onClick={() => pick(c)}
+              className={cn("h-7 cursor-pointer rounded px-2.5 font-mono text-[11px]", colorBy === c ? "bg-raised text-bright" : "text-muted hover:text-text")}>{label}</button>
+          ))}
+        </div>
+      </Row>
+      <Row title="Lực của đồ thị" hint="Các thanh trượt ở nút “Lực” trên đồ thị được nhớ trong trình duyệt. Khôi phục để về mặc định.">
+        <Button size="sm" onClick={() => { try { localStorage.removeItem(PHYSICS_KEY); } catch { /* bỏ qua */ } setReset(true); }}>{reset ? "Đã khôi phục" : "Khôi phục lực mặc định"}</Button>
+      </Row>
+    </div>
+  );
+}
+
 const SECTIONS = [
   { id: "system", label: "Hệ thống", icon: <Cpu /> },
   { id: "models", label: "Model AI", icon: <Bot /> },
   { id: "methods", label: "Phương pháp học", icon: <Library /> },
+  { id: "graph", label: "Đồ thị", icon: <Network /> },
   { id: "prompts", label: "Prompt hệ thống", icon: <FileCode2 /> },
 ];
 
@@ -230,13 +254,18 @@ export function Settings() {
             </ul>
           </Card>
 
+          <Card id="graph" className="scroll-mt-8">
+            <CardHeader icon={<Network />} meta="Lưu trong trình duyệt"><CardTitle>Đồ thị</CardTitle></CardHeader>
+            <GraphSettings />
+          </Card>
+
           <Card id="prompts" className="scroll-mt-8">
             <CardHeader icon={<FileCode2 />} meta="Lưu riêng từng prompt, không cần bấm Lưu cài đặt"><CardTitle>Prompt hệ thống</CardTitle></CardHeader>
             <PromptEditor />
           </Card>
         </div>
       </div>
-      <div className={cn("fixed right-0 bottom-0 left-[240px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
+      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
         <div className="mx-auto flex max-w-[1240px] items-center justify-end gap-4 px-10 py-3">
           {saved ? <span className="flex items-center gap-1.5 text-[13px] text-good"><CheckCircle2 className="size-4" />Đã lưu</span> : <span className="text-[13px] text-muted">Có thay đổi chưa lưu</span>}
           <Button variant="primary" onClick={save} disabled={saving || !dirty}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>
