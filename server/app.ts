@@ -339,7 +339,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/subjects/:id/materials", async (c) => {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
     const id = c.req.param("id");
-    if (!(await subjects.load()).subjects.some((s) => s.id === id)) throw new SubjectNotFound();
+    // Như tài liệu của buổi học: môn còn và kho còn chỗ thì mới đọc file (ảnh, PDF scan tốn một lượt AI chép chữ).
+    await subjects.assertCanAddMaterial(id);
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files, c.req.raw.signal);

@@ -46,6 +46,7 @@ export class SubjectNotFound extends Error {
   constructor(message = "Không tìm thấy môn học.") { super(message); }
 }
 export class SubjectInputError extends Error {}
+const libraryFull = () => new SubjectInputError(`Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file.`);
 
 export class SubjectStore {
   private readonly path: string;
@@ -115,11 +116,15 @@ export class SubjectStore {
    * thể bị xóa, hay một lần tải khác lấy mất chỗ cuối, trong lúc ghi chữ. Khi đó bỏ file chữ vừa ghi; môn đã xóa thì bỏ
    * cả thư mục mà lần ghi này vừa tạo lại.
    */
-  async addMaterial(subjectId: string, m: { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean }): Promise<Subject> {
-    const full = () => new SubjectInputError(`Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file.`);
+  /** Môn còn và kho còn chỗ. Route gọi trước khi đọc file, để ảnh hay PDF scan không tốn một lượt AI chép chữ khi kho đã đầy. */
+  async assertCanAddMaterial(subjectId: string): Promise<void> {
     const sub = (await this.load()).subjects.find((s) => s.id === subjectId);
     if (!sub) throw new SubjectNotFound();
-    if (sub.materials.length >= MAX_SUBJECT_MATERIALS) throw full();
+    if (sub.materials.length >= MAX_SUBJECT_MATERIALS) throw libraryFull();
+  }
+
+  async addMaterial(subjectId: string, m: { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean }): Promise<Subject> {
+    await this.assertCanAddMaterial(subjectId);
     const meta: MaterialMeta = { id: randomUUID().replace(/-/g, "").slice(0, 16), name: m.name, kind: m.kind, chars: m.text.length, truncated: m.truncated, addedAt: new Date().toISOString() };
     const owner = subjectOwner(subjectId);
     await saveMaterialText(this.dir, owner, meta.id, m.text);
@@ -127,7 +132,7 @@ export class SubjectStore {
       return await this.change((f) => {
         const s = f.subjects.find((x) => x.id === subjectId);
         if (!s) throw new SubjectNotFound();
-        if (s.materials.length >= MAX_SUBJECT_MATERIALS) throw full();
+        if (s.materials.length >= MAX_SUBJECT_MATERIALS) throw libraryFull();
         s.materials.push(meta);
         return s;
       });

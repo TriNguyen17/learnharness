@@ -11,6 +11,7 @@ import { getStatus } from "../server/status";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
+import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
 
@@ -281,6 +282,19 @@ test("an image dropped on a finished session is refused before the reader spends
   f.append("file", new File([new Uint8Array([137, 80, 78, 71])], "de.png", { type: "image/png" }));
   const r = await t.app.request(`/api/sessions/${s.id}/materials`, { method: "POST", body: f });
   expect(r.status).toBe(400);
+  expect(t.engine.calls.some((c) => c.role === "reader")).toBe(false);
+});
+
+test("an image dropped into a full subject library is refused before the reader spends tokens on it", async () => {
+  const t = await setup((req) => (req.role === "reader" ? { text: "x" } : { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const store = new SubjectStore(t.dir);
+  await Promise.all(Array.from({ length: MAX_SUBJECT_MATERIALS }, (_, i) => store.addMaterial(sub.id, { name: `f${i}.txt`, kind: "text", text: "x", truncated: false })));
+  const f = new FormData();
+  f.append("file", new File([new Uint8Array([137, 80, 78, 71])], "de.png", { type: "image/png" }));
+  const r = await t.app.request(`/api/subjects/${sub.id}/materials`, { method: "POST", body: f });
+  expect(r.status).toBe(400);
+  expect((await r.json()).error).toContain(`tối đa ${MAX_SUBJECT_MATERIALS} file`);
   expect(t.engine.calls.some((c) => c.role === "reader")).toBe(false);
 });
 
