@@ -65,7 +65,7 @@ export function demoResponder(req: EngineRequest): unknown {
     case "extractor":
       if (req.expect === "notes") {
         const labels = [...req.prompt.matchAll(/^## \[(n\d+)\] (.+)$/gm)];
-        return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], edges: [] };
+        return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], inferences: [] };
       }
       return {
         claims: [
@@ -75,7 +75,11 @@ export function demoResponder(req: EngineRequest): unknown {
           { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0.", kind: "procedure", nodeId: "n3" },
         ],
         same: [],
-        edges: [{ from: "k1", to: "k2" }, { from: "k2", to: "k4" }, { from: "k4", to: "k3" }],
+        inferences: [
+          { premises: ["k1"], conclusion: "k2" },
+          { premises: ["k2"], conclusion: "k4" },
+          { premises: ["k4", "k1"], conclusion: "k3" },
+        ],
       };
     case "reader":
       return { text: "(Demo) Nội dung chép từ ảnh: đạo hàm của $x^2$ là $2x$.\n\n[Hình: đồ thị parabol và tiếp tuyến tại x = 1]" };

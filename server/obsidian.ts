@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import type { Exporter } from "./orchestrator";
-import { MASTERY_LABEL, mastery, type Claim, type GraphData } from "../shared/graph";
+import { MASTERY_LABEL, conclusionsOf, inferencesOf, mastery, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
 export const NOTES = "## Ghi chú của tôi";
@@ -159,8 +159,11 @@ export function renderClaimNote(
   fileOf: (c: Claim) => string = claimFileName,
 ): string {
   const byId = new Map(g.claims.map((x) => [x.id, x]));
-  const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
-  const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
+  // Mỗi bước suy luận dẫn tới mệnh đề này là một dòng; bước nhiều tiền đề ghi "[[A]] ∧ [[B]]" (cần cả hai cùng lúc).
+  const pre = inferencesOf(g.edges.filter((e) => e.to === c.id))
+    .map((x) => x.premises.map((id) => byId.get(id)).filter((k): k is Claim => !!k))
+    .filter((xs) => xs.length);
+  const post = conclusionsOf(g.edges, c.id).map((id) => byId.get(id)).filter((x): x is Claim => !!x);
   const srcs = [...new Set(c.sources.map((s) => s.sessionId).filter((x): x is string => !!x))].map((id) => {
     const s = sessions.get(id);
     return s ? link(noteFileName(s.title, s.createdAt, id)) : null;
@@ -176,7 +179,7 @@ export function renderClaimNote(
     }),
     c.text,
     "",
-    pre.length ? `## Tiền đề\n${pre.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
+    pre.length ? `## Tiền đề\n${pre.map((xs) => `- ${xs.map((x) => link(fileOf(x))).join(" ∧ ")}`).join("\n")}\n` : "",
     post.length ? `## Dẫn tới\n${post.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
     srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
     c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",

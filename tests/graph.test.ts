@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { depths, mastery, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { depths, inferencesOf, mastery, premisesOf, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -38,7 +38,10 @@ const ex = (o: Partial<Extraction> = {}): Extraction => ({
     { key: "k3", text: "Quy tắc lũy thừa", kind: "procedure", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
   ],
   same: [{ key: "k1", id: "old1" }],
-  edges: [{ from: "k1", to: "k3" }, { from: "k3", to: "k1" }, { from: "k3", to: "k3" }, { from: "k1", to: "ghost" }, { from: "k1", to: "k3" }, { from: "old2", to: "k3" }],
+  inferences: [
+    { premises: ["k1"], conclusion: "k3" }, { premises: ["k3"], conclusion: "k1" }, { premises: ["k3"], conclusion: "k3" },
+    { premises: ["k1"], conclusion: "ghost" }, { premises: ["k1"], conclusion: "k3" }, { premises: ["old2"], conclusion: "k3" },
+  ],
   ...o,
 });
 
@@ -60,7 +63,7 @@ test("a later session that checks an existing claim counts as one recent check, 
   const recent = [false, true, true];
   const g: GraphData = { version: 1, claims: [claim("old1", "Định nghĩa đạo hàm", "m", { evidence: { correct: 2, total: 3, recent } })], edges: [] };
   expect(mastery(g.claims[0])).toBe("shaky");
-  const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 2, total: 2 } }], same: [], edges: [] };
+  const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 2, total: 2 } }], same: [], inferences: [] };
   const { graph } = mergeExtraction(g, x, "m", "2026-12-10T00:00:00.000Z", () => "new");
   const c = graph.claims[0];
   expect(c.evidence).toEqual({ correct: 4, total: 5, recent: [false, true, true, true] });
@@ -95,15 +98,15 @@ test("extractor prompt lists learned steps and existing claim ids; check rejects
   expect(p).toContain("Độ dốc là tỉ số thay đổi");
   expect(p).toContain("[old1] Định nghĩa đạo hàm");
   expect(p).toContain("Độ dốc của y=2x? → đúng");
-  const ok = { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [{ key: "k1", id: "old1" }], edges: [] };
+  const ok = { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [{ key: "k1", id: "old1" }], inferences: [] };
   expect(extractor.check(c, ok as never)).toEqual([]);
   expect(extractor.check(c, { ...ok, claims: [{ ...ok.claims[0], nodeId: "zz" }] } as never).join()).toContain("zz");
   expect(extractor.check(c, { ...ok, same: [{ key: "k1", id: "nope" }] } as never).join()).toContain("nope");
-  expect(extractor.check(c, { ...ok, edges: [{ from: "k1", to: "k9" }] } as never).join()).toContain("k9");
+  expect(extractor.check(c, { ...ok, inferences: [{ premises: ["k1"], conclusion: "k9" }] } as never).join()).toContain("k9");
 });
 
 test("extractor apply stamps graphedAt and returns an extraction with the step's explanation event and check evidence", () => {
-  const r = extractor.apply(ctx(learned()), { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  const r = extractor.apply(ctx(learned()), { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
   expect(r.session.graphedAt).toBe("2026-12-10T00:00:00.000Z");
   expect(r.next).toBeNull();
   expect(r.extraction?.claims[0]).toMatchObject({ eventId: "ex1", evidence: { correct: 1, total: 1 } });
@@ -139,4 +142,40 @@ test("mastery uses the last 5 post-session checks once there are at least 3, oth
   expect(mastery(ev(20, 22, [true, false, false, false]))).toBe("shaky");
   // Mới 2 lần ôn: vẫn dùng tổng.
   expect(mastery(ev(8, 10, [false, false]))).toBe("solid");
+});
+
+test("inferencesOf groups edges sharing inf into one multi-premise step; premisesOf lists each premise once", () => {
+  const edges = [{ from: "a", to: "c", inf: "i1" }, { from: "b", to: "c", inf: "i1" }, { from: "a", to: "c" }, { from: "c", to: "d" }];
+  expect(inferencesOf(edges)).toEqual([
+    { id: "i1", premises: ["a", "b"], conclusion: "c" },
+    { id: "a>c", premises: ["a"], conclusion: "c" },
+    { id: "c>d", premises: ["c"], conclusion: "d" },
+  ]);
+  expect(premisesOf(edges, "c")).toEqual(["a", "b"]);
+});
+
+test("mergeExtraction keeps A ∧ B ⟹ C as one step, skips a repeated step, and drops a whole step that has an unknown premise or would make a cycle", () => {
+  const g: GraphData = { version: 1, claims: [claim("old1", "Ma trận trọng số tách các hàng")], edges: [] };
+  let n = 0;
+  const x: Extraction = {
+    sessionId: "s1", same: [],
+    claims: [
+      { key: "k1", text: "Trộn token", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+      { key: "k2", text: "Chọn theo đầu vào", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+      { key: "k3", text: "Attention là định tuyến theo đầu vào", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+    ],
+    inferences: [
+      { premises: ["k1", "k2"], conclusion: "k3" },
+      { premises: ["k2", "k1"], conclusion: "k3" },
+      { premises: ["old1", "ghost"], conclusion: "k3" },
+      { premises: ["k3", "old1"], conclusion: "k1" },
+      { premises: ["old1"], conclusion: "k1" },
+    ],
+  };
+  const { graph } = mergeExtraction(g, x, null, "t", () => `id${++n}`);
+  const [k1, k2, k3] = ["id1", "id2", "id3"];
+  expect(inferencesOf(graph.edges)).toEqual([
+    { id: "id4", premises: [k1, k2], conclusion: k3 },
+    { id: `old1>${k1}`, premises: ["old1"], conclusion: k1 },
+  ]);
 });

@@ -44,7 +44,7 @@ async function setup(g: GraphData = { version: 1, claims: [A, B, C], edges: [{ f
 test("parseClaimNote reads back what renderClaimNote writes", () => {
   const g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }, { from: B.id, to: C.id }] };
   const p = parseClaimNote(renderClaimNote({ ...B, evidence: { correct: 2, total: 3 } }, g, new Map(), "x\n## Ghi chú của tôi\nnhớ hình vẽ\n"));
-  expect(p).toEqual({ id: B.id, text: B.text, premises: [claimFileName(A).replace(/\.md$/, "")], conclusions: [claimFileName(C).replace(/\.md$/, "")], note: "nhớ hình vẽ" });
+  expect(p).toEqual({ id: B.id, text: B.text, premises: [claimFileName(A).replace(/\.md$/, "")], premiseLines: [], conclusions: [claimFileName(C).replace(/\.md$/, "")], note: "nhớ hình vẽ" });
   // Áp lại đúng note vừa render thì không đổi gì.
   const r = applyClaimNote(g, { ...p, note: "" }, "now");
   expect(r.touched).toEqual([]);
@@ -270,4 +270,23 @@ test("an edit that cannot be applied is reported and the note is rewritten to ma
   expect(st.errors.join(" ")).toContain("trống");
   expect(await readFile(await t.pathOf(C.id), "utf8")).toContain(C.text);
   expect((await t.graph.load()).claims.find((c) => c.id === C.id)!.text).toBe(C.text);
+});
+
+test("a multi-premise step is written as one '[[A]] ∧ [[B]]' line, reads back unchanged, and a new ∧ line the learner writes becomes one step", () => {
+  const D = claim("dddddd444", "Giới hạn tồn tại");
+  const g: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }] };
+  const note = renderClaimNote(C, g, new Map(), null);
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  expect(note).toContain(`- [[${name(A)}]] ∧ [[${name(B)}]]`);
+  const p = parseClaimNote(note);
+  const same = applyClaimNote(g, p, "now", { pre: [A.id, B.id], post: [] });
+  expect(same.graph.edges).toEqual(g.edges);
+  // Người học thêm một dòng "[[D]] ∧ [[A]]": thành một bước mới hai tiền đề.
+  const added = parseClaimNote(note.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(B)}]]\n- [[${name(D)}]] ∧ [[${name(A)}]]`));
+  const r = applyClaimNote(g, added, "now", { pre: [A.id, B.id], post: [] });
+  const fresh = r.graph.edges.filter((e) => !g.edges.includes(e));
+  expect(fresh.map((e) => e.from).sort()).toEqual([A.id, D.id]);
+  expect(new Set(fresh.map((e) => e.inf)).size).toBe(1);
+  expect(fresh[0].inf).toBeTruthy();
+  expect(r.errors).toEqual([]);
 });

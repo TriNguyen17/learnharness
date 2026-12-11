@@ -21,9 +21,46 @@ export type Claim = {
   /** Phần "Ghi chú của tôi" người học viết trong note Obsidian của mệnh đề. */
   userNote?: string | null;
 };
-export type Edge = { from: string; to: string };
+/**
+ * Cạnh "tiền đề → kết luận". Các cạnh cùng `inf` (và cùng `to`) là một bước suy luận nhiều tiền đề `A ∧ B ⟹ C`:
+ * các tiền đề phải đúng cùng lúc mới ra kết luận. Cạnh không có `inf` là bước một tiền đề `A ⟹ C`.
+ * Một cặp (from, to) có thể nằm trong nhiều bước khác nhau; dùng premisesOf/conclusionsOf khi chỉ cần danh sách.
+ */
+export type Edge = { from: string; to: string; inf?: string };
+/** Một bước suy luận: các tiền đề cùng nhau dẫn tới kết luận. */
+export type Inference = { id: string; premises: string[]; conclusion: string };
 /** notes: ghi chú đã nhập (đường dẫn → thời điểm sửa lúc nhập) để biết note nào mới hoặc đã đổi. */
 export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string> };
+
+/** Gom cạnh thành các bước suy luận, giữ thứ tự xuất hiện. */
+export function inferencesOf(edges: Edge[]): Inference[] {
+  const out: Inference[] = [];
+  const byInf = new Map<string, Inference>();
+  for (const e of edges) {
+    if (!e.inf) {
+      out.push({ id: `${e.from}>${e.to}`, premises: [e.from], conclusion: e.to });
+      continue;
+    }
+    const k = `${e.inf}>${e.to}`;
+    const x = byInf.get(k);
+    if (x) {
+      if (!x.premises.includes(e.from)) x.premises.push(e.from);
+    } else {
+      const n = { id: e.inf, premises: [e.from], conclusion: e.to };
+      byInf.set(k, n);
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+/** Khóa so trùng của một bước suy luận: tập tiền đề (không kể thứ tự) và kết luận. */
+export const inferenceKey = (premises: string[], conclusion: string): string => `${[...new Set(premises)].sort().join("&")}>${conclusion}`;
+
+/** Tiền đề trực tiếp của một mệnh đề (không trùng). */
+export const premisesOf = (edges: Edge[], id: string): string[] => [...new Set(edges.filter((e) => e.to === id).map((e) => e.from))];
+/** Mệnh đề mà một mệnh đề dẫn tới trực tiếp (không trùng). */
+export const conclusionsOf = (edges: Edge[], id: string): string[] => [...new Set(edges.filter((e) => e.from === id).map((e) => e.to))];
 
 /** Độ sâu suy luận: chuỗi tiền đề dài nhất dẫn tới mỗi mệnh đề (0 nếu không có tiền đề). */
 export function depths(ids: string[], edges: Edge[]): Map<string, number> {

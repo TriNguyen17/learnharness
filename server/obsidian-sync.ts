@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
+import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
@@ -51,7 +51,8 @@ function idIn(fm: string | null): string | null {
 /** lh_id trong frontmatter của note do app tạo; null nếu thiếu hoặc không phải id hợp lệ. */
 export const frontmatterId = (raw: string): string | null => idIn(splitFrontmatter(raw).fm);
 
-export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; conclusions: string[]; note: string };
+/** premiseLines: đích link của từng dòng trong mục Tiền đề; một dòng nhiều link nối bằng ∧ là một bước nhiều tiền đề. */
+export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; premiseLines?: string[][]; conclusions: string[]; note: string };
 
 /** Đích của mọi [[wikilink]] trong một đoạn (bỏ #heading và |bí danh). */
 function linkTargets(lines: string[]): string[] {
@@ -83,6 +84,7 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
     id: idIn(fm),
     text: text.join(" ").replace(/\s+/g, " ").trim(),
     premises: linkTargets(sections.get("Tiền đề") ?? []),
+    premiseLines: (sections.get("Tiền đề") ?? []).filter((l) => l.includes("∧")).map((l) => linkTargets([l])).filter((xs) => xs.length > 1),
     conclusions: linkTargets(sections.get("Dẫn tới") ?? []),
     note: userNotesOf(body),
   };
@@ -150,17 +152,34 @@ export function applyClaimNote(
     if (dropped) touched.add(e.from).add(e.to);
     else edges.push(e);
   }
-  const add = (from: string, to: string) => {
-    if (edges.some((e) => e.from === from && e.to === to)) return;
+  const add = (from: string, to: string, inf?: string) => {
+    if (edges.some((e) => e.from === from && e.to === to && e.inf === inf)) return;
     if (wouldCycle(edges, from, to)) {
       const name = (x: string) => g.claims.find((k) => k.id === x)?.text ?? x;
       errors.push(`Bỏ qua liên kết "${name(from)}" → "${name(to)}": sẽ tạo vòng tiền đề.`);
       return;
     }
-    edges.push({ from, to });
+    edges.push(inf ? { from, to, inf } : { from, to });
     touched.add(from).add(to);
   };
-  for (const f of pre) if (!last.pre.includes(f)) add(f, id);
+  // Dòng "[[A]] ∧ [[B]]" có ít nhất một link mới là một bước nhiều tiền đề mới (gồm cả tiền đề đã có ở bước khác);
+  // dòng trùng một bước đã có thì bỏ qua. Link mới còn lại là bước một tiền đề.
+  const grouped = new Set<string>();
+  const steps = new Set(inferencesOf(edges.filter((e) => e.to === id)).map((x) => inferenceKey(x.premises, id)));
+  (p.premiseLines ?? []).forEach((line, i) => {
+    const xs = want(line);
+    if (xs.length < 2 || xs.every((f) => last.pre.includes(f)) || steps.has(inferenceKey(xs, id))) return;
+    for (const f of xs) grouped.add(f);
+    // Một tiền đề tạo vòng thì bỏ cả dòng: thêm một phần của bước thì các tiền đề còn lại không đủ ra kết luận.
+    if (xs.some((f) => wouldCycle(edges, f, id))) {
+      errors.push(`Bỏ qua dòng tiền đề thứ ${i + 1} có ∧: sẽ tạo vòng tiền đề.`);
+      return;
+    }
+    steps.add(inferenceKey(xs, id));
+    const inf = `${id}:${now}:${i}`;
+    for (const f of xs) add(f, id, inf);
+  });
+  for (const f of pre) if (!last.pre.includes(f) && !grouped.has(f)) add(f, id);
   for (const t of post) if (!last.post.includes(t)) add(id, t);
   return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors };
 }
@@ -413,7 +432,7 @@ export class ObsidianSync implements Exporter {
     // Note có từ trước khi bật đồng bộ: ghi nhận các cạnh hiện có, để lần sau người học xóa link thì xóa được cạnh.
     for (const p of firstSeen) {
       const e = p.id ? st.claims[p.id] : undefined;
-      if (e) st.claims[p.id!] = { ...e, pre: g.edges.filter((x) => x.to === p.id).map((x) => x.from), post: g.edges.filter((x) => x.from === p.id).map((x) => x.to) };
+      if (e) st.claims[p.id!] = { ...e, pre: premisesOf(g.edges, p.id!), post: conclusionsOf(g.edges, p.id!) };
     }
     const exists = new Set(g.claims.map((c) => c.id));
     const known = Object.keys(st.claims).filter((id) => exists.has(id));
@@ -466,7 +485,7 @@ export class ObsidianSync implements Exporter {
         const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex, fileOf));
         st.claims[c.id] = {
           file, hash: hash(text), mtime,
-          pre: g.edges.filter((e) => e.to === c.id).map((e) => e.from), post: g.edges.filter((e) => e.from === c.id).map((e) => e.to),
+          pre: premisesOf(g.edges, c.id), post: conclusionsOf(g.edges, c.id),
         };
       } catch (e) {
         errors.push((e as Error).message);

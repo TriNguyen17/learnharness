@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
 import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
+import { premisesOf } from "../shared/graph";
 import { reviewSchedule } from "../shared/review";
 import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
@@ -271,7 +272,7 @@ export function createApp(d: AppDeps): Hono {
     return c.json(due.map((x) => ({
       ...x, preview: previewIntervals(x.srs, now),
       claim: x.claimId ? byId.get(x.claimId)?.text ?? null : null,
-      premises: x.claimId ? g.edges.filter((e) => e.to === x.claimId).map((e) => byId.get(e.from)?.text).filter(Boolean) : [],
+      premises: x.claimId ? premisesOf(g.edges, x.claimId).map((id) => byId.get(id)?.text).filter(Boolean) : [],
     })));
   });
   app.post("/api/cards", async (c) => {

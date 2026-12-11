@@ -93,7 +93,7 @@ export async function extractNotes(
       sessionId: null,
       claims: res.output.claims.map((c) => ({ key: c.key, text: c.text.trim(), kind: c.kind, nodeId: null, eventId: null, evidence: { correct: 0, total: 0 }, note: labels.get(c.nodeId!) ?? null })),
       same: res.output.same,
-      edges: res.output.edges,
+      inferences: res.output.inferences,
     });
   }
   return out;

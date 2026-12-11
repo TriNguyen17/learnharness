@@ -5,10 +5,12 @@ import type { Extraction } from "../graph";
 import { join, questionAnswers, type Role } from "./role";
 
 export const MAX_CLAIMS = 25;
+/** Một bước suy luận nhiều tiền đề quá mức này thường là gộp nhầm nhiều bước. */
+export const MAX_PREMISES = 5;
 
 /**
  * Lỗi chung của một lượt trích mệnh đề (từ buổi học hay từ ghi chú): key trùng nhau hoặc trùng id cũ, mệnh đề rỗng,
- * same/edges trỏ vào key hay id không có, cạnh tự trỏ về chính nó. Kiểm nodeId là việc của từng nơi gọi.
+ * same/inferences trỏ vào key hay id không có, bước suy luận rỗng, lặp tiền đề hoặc có kết luận nằm trong tiền đề. Kiểm nodeId là việc của từng nơi gọi.
  */
 export function extractionErrors(out: ExtractTurn, oldIds: Set<string>): string[] {
   const errs: string[] = [];
@@ -23,9 +25,13 @@ export function extractionErrors(out: ExtractTurn, oldIds: Set<string>): string[
     if (!keys.has(x.key)) errs.push(`same: key ${x.key} không có trong claims.`);
     if (!oldIds.has(x.id)) errs.push(`same: id ${x.id} không có trong mệnh đề đã có.`);
   }
-  for (const e of out.edges) {
-    for (const end of [e.from, e.to]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`edges: ${end} không phải key mới hay id đã có.`);
-    if (e.from === e.to) errs.push(`edges: cạnh ${e.from} → ${e.to} trỏ về chính nó.`);
+  for (const x of out.inferences) {
+    const label = `${x.premises.join(" ∧ ")} ⟹ ${x.conclusion}`;
+    if (!x.premises.length) errs.push(`inferences: bước ${label} không có tiền đề.`);
+    if (x.premises.length > MAX_PREMISES) errs.push(`inferences: bước ${label} có quá ${MAX_PREMISES} tiền đề; tách thành nhiều bước.`);
+    if (new Set(x.premises).size !== x.premises.length) errs.push(`inferences: bước ${label} lặp tiền đề.`);
+    for (const end of [...x.premises, x.conclusion]) if (!keys.has(end) && !oldIds.has(end)) errs.push(`inferences: ${end} không phải key mới hay id đã có.`);
+    if (x.premises.includes(x.conclusion)) errs.push(`inferences: bước ${label} có kết luận nằm trong tiền đề.`);
   }
   return errs;
 }
@@ -90,7 +96,7 @@ export const extractor: Role<ExtractTurn> = {
         evidence: c.nodeId ? ev.get(c.nodeId) ?? { correct: 0, total: 0 } : { correct: 0, total: 0 },
       })),
       same: out.same,
-      edges: out.edges,
+      inferences: out.inferences,
     };
     return { session: { ...s, graphedAt: ctx.now, updatedAt: ctx.now }, next: null, extraction };
   },

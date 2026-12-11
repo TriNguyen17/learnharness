@@ -1,5 +1,5 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
-import { RECENT_KEEP, SOLID_RATIO, wouldCycle, type Claim, type ClaimKind, type GraphData } from "../shared/graph";
+import { RECENT_KEEP, SOLID_RATIO, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type GraphData } from "../shared/graph";
 import { fold } from "../shared/subjects";
 
 export type Extraction = {
@@ -8,8 +8,8 @@ export type Extraction = {
   claims: { key: string; text: string; kind: ClaimKind; nodeId: string | null; eventId: string | null; evidence: { correct: number; total: number }; note?: string | null }[];
   /** Mệnh đề mới trùng nghĩa với mệnh đề cũ (id). */
   same: { key: string; id: string }[];
-  /** Cạnh giữa key mới hoặc id cũ: from là tiền đề của to. */
-  edges: { from: string; to: string }[];
+  /** Bước suy luận giữa key mới hoặc id cũ: các tiền đề cùng nhau dẫn tới kết luận. */
+  inferences: { premises: string[]; conclusion: string }[];
 };
 
 /** Trả đồ thị mới (không sửa đồ thị cũ), số mệnh đề thêm mới và các id bị đụng tới. */
@@ -47,14 +47,21 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     touched.add(c.id);
     added++;
   }
-  const edges = [...g.edges];
-  const has = new Set(edges.map((e) => `${e.from}>${e.to}`));
-  for (const e of x.edges) {
-    const from = keyToId.get(e.from) ?? (byId.has(e.from) ? e.from : null);
-    const to = keyToId.get(e.to) ?? (byId.has(e.to) ? e.to : null);
-    if (!from || !to || has.has(`${from}>${to}`) || wouldCycle(edges, from, to)) continue;
-    edges.push({ from, to });
-    has.add(`${from}>${to}`);
+  const edges: Edge[] = [...g.edges];
+  const known = new Set(inferencesOf(edges).map((x) => inferenceKey(x.premises, x.conclusion)));
+  const resolve = (k: string) => keyToId.get(k) ?? (byId.has(k) ? k : null);
+  for (const step of x.inferences) {
+    const to = resolve(step.conclusion);
+    // Tiền đề lạ thì bỏ cả bước: thiếu một tiền đề thì các tiền đề còn lại không còn đủ để ra kết luận.
+    const from = step.premises.map(resolve);
+    if (!to || !from.length || from.some((f) => !f)) continue;
+    const premises = [...new Set(from as string[])];
+    if (premises.includes(to)) continue;
+    const key = inferenceKey(premises, to);
+    if (known.has(key) || premises.some((f) => wouldCycle(edges, f, to))) continue;
+    known.add(key);
+    const inf = premises.length > 1 ? newId() : undefined;
+    for (const f of premises) edges.push(inf ? { from: f, to, inf } : { from: f, to });
   }
   return { graph: { version: 1, claims, edges, notes: g.notes ?? {} }, added, touched: [...touched] };
 }

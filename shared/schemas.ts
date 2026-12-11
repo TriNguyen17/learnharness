@@ -154,7 +154,8 @@ export const ExtractTurn = z.strictObject({
     nodeId: z.string().nullable(),
   })),
   same: z.array(z.strictObject({ key: z.string(), id: z.string() })),
-  edges: z.array(z.strictObject({ from: z.string(), to: z.string() })),
+  /** Bước suy luận: các tiền đề cùng nhau dẫn tới kết luận (A ∧ B ⟹ C). */
+  inferences: z.array(z.strictObject({ premises: z.array(z.string()), conclusion: z.string() })),
 });
 export type ExtractTurn = z.infer<typeof ExtractTurn>;
 

@@ -100,7 +100,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   t.queues.prober.push(probeAsk(), probeDone());
   t.queues.planner.push(planOut());
   t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
-  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], edges: [{ from: "k1", to: "k2" }] });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [{ premises: ["k1"], conclusion: "k2" }] });
   let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
   expect(s.turn.status).toBe("running");
   await t.orch.idle(s.id);
@@ -560,7 +560,7 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   expect(s.turn.status).toBe("idle");
   expect(s.graphedAt).toBeNull();
   expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
-  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
   await t.orch.extract(s.id);
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
