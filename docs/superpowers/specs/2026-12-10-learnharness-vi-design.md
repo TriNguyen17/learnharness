@@ -746,6 +746,9 @@ Gemini đánh giá bản sửa lần 6 phần lớn là đạt. Hai mục chưa 
 - **mDNS (Gemini ghi cần xác minh):** đo bằng NetLog trên Electron 45.7.
   - Tên `.local` của máy chủ TURN được tra khi chưa khóa; có khóa thì không tên nào được tra.
   - Ứng viên ICE từ xa mang tên `.local`: NetLog không thấy lần tra nào ở cả hai chế độ, nên chưa đo được. mDNS chỉ ra mạng LAN, không ra Internet.
+- **Test tốc độ `selectExcerpts`:** bỏ phần đo giờ, giữ phần kiểm ngân sách ký tự. Ở lần 4 test này được ghi là "thỉnh thoảng trượt"; nay nó trượt ở mọi lần chạy cả bộ (1,6–1,9 giây, ngưỡng 1,5 giây), dù máy Windows gần như rảnh. Chạy riêng nó mất khoảng 0,2 giây.
+  - Đo thời gian CPU (`process.cpuUsage`) cũng tăng y như thời gian thực, nên đổi cách đo không giúp gì.
+  - Ngưỡng này không canh được lỗi nào: bản `selectExcerpts` trước commit 5826093, bản dựng lại chuỗi cho mỗi đoạn mà test này được viết để canh, chạy cùng dữ liệu mất 179 ms, còn bản hiện tại 169 ms.
 
 Không làm, kèm lý do:
 - **`setError` trong hàm cập nhật của `setFiles` (Trang chủ):** không phải lỗi. React cho phép một component cập nhật state của chính nó trong lúc render. StrictMode chạy hàm này hai lần thì chỉ đặt cùng một thông báo hai lần.
