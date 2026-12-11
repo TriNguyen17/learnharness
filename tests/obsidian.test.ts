@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { isManaged, noteFileName, renderProfileNote, renderSessionNote } from "../server/obsidian";
+import { isManaged, noteFileName, renderProfileNote, renderSessionNote, splitFrontmatter } from "../server/obsidian";
+import { cleanNote } from "../server/importer";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
 import { ObsidianSync, userNotesOf } from "../server/obsidian-sync";
@@ -69,6 +70,15 @@ test("a lesson that contains the '## Ghi chú của tôi' heading does not make 
   const again = renderSessionNote(s, mine);
   expect(again).toBe(mine);
   expect(userNotesOf(again)).toBe("Ghi chú tay của tôi.");
+});
+
+test("an empty front matter block ends at its own closing line, not at a horizontal rule further down", () => {
+  const note = "---\n---\nPhần một: lh_managed: true là dòng app ghi.\nlh_managed: true\n\n---\n\nPhần hai.";
+  expect(splitFrontmatter(note)).toEqual({ fm: "", body: "Phần một: lh_managed: true là dòng app ghi.\nlh_managed: true\n\n---\n\nPhần hai." });
+  expect(isManaged(note)).toBe(false);
+  expect(cleanNote(note)).toMatch(/^Phần một:[\s\S]*Phần hai\.$/);
+  expect(splitFrontmatter("---\n---")).toEqual({ fm: "", body: "" });
+  expect(splitFrontmatter("---\nlh_id: a\n---\n# x\n\n---\n")).toEqual({ fm: "lh_id: a", body: "# x\n\n---\n" });
 });
 
 test("isManaged reads lh_managed only inside the front matter, also with CRLF", () => {

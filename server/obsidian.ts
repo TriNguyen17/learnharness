@@ -195,8 +195,10 @@ export async function readOrNull(path: string): Promise<string | null> {
  */
 export function splitFrontmatter(raw: string): { fm: string | null; body: string } {
   const t = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const m = t.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
-  return m ? { fm: m[1], body: t.slice(m[0].length) } : { fm: null, body: t };
+  // Khối đóng ở dòng "---" đầu tiên sau dòng mở. Phần nội dung (kèm dấu xuống dòng của nó) được thử bỏ qua trước, để
+  // khối rỗng ("---" ngay dòng sau) không kéo dài tới một đường kẻ ngang "---" ở thân note.
+  const m = t.match(/^---[ \t]*\n(?:([\s\S]*?)\n)??---[ \t]*(?:\n|$)/);
+  return m ? { fm: m[1] ?? "", body: t.slice(m[0].length) } : { fm: null, body: t };
 }
 
 /** Note do LearnHarness tạo: frontmatter có dòng lh_managed: true; dòng đó ở thân note thì không tính. */
