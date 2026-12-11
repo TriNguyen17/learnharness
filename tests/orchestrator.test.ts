@@ -190,7 +190,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   expect(g.edges).toHaveLength(1);
   expect(s.usage.at(-1)?.role).toBe("extractor");
   const types = s.events.map((e) => e.type);
-  expect(types.slice(0, 2)).toEqual(["goal", "question"]);
+  expect(types.slice(0, 3)).toEqual(["goal", "agent_note", "question"]);
   expect(types).toContain("probe_done");
   expect(types.indexOf("plan")).toBeLessThan(types.indexOf("plan_accepted"));
   expect(types.filter((x) => x === "node_done").length).toBe(2);

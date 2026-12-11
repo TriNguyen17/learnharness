@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Question, TEACH_ACTIONS, TeachTurn, type Expect, type NewEvent, type OpenQuestion, type QuestionUpdate, type Session } from "../../shared/schemas";
 import { wrapupParts } from "../../shared/wrapup";
 import { selectExcerpts } from "../materials";
-import { formatAnswer, formatCalibration, formatMaterials, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
+import { formatAnswer, formatCalibration, formatMaterials, formatMessages, formatOpenQuestions, formatPlanStatus, formatProfile, formatQuestion, formatSources } from "./context";
 import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
 
 export const MAX_MARKDOWN = 4000;
@@ -44,7 +44,7 @@ function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQues
 
 /** Các loại hành động mỗi loại lượt được dùng. */
 const ALLOWED: Partial<Record<Expect, (keyof typeof TEACH_ACTIONS)[]>> = {
-  predict: ["predict"], explain: ["explain"], explain_or_advance: ["explain", "advance"], explain_back: ["explain_back"], finish: ["finish"],
+  predict: ["predict"], explain: ["explain"], explain_or_advance: ["explain", "advance"], explain_back: ["explain_back"], finish: ["finish"], reply: ["reply"],
 };
 
 /**
@@ -67,6 +67,7 @@ function gradeOpenCheck(s: Session, correct: boolean): Session {
 const repairs = (s: Session) => s.events.filter((e) => e.type === "explanation" && e.nodeId === s.currentNodeId && e.isRepair).length;
 
 const TASKS: Record<string, (ctx: RoleContext) => string> = {
+  reply: () => "Trả lời ngắn, không quá 200 từ (kind 'reply'), các tin nhắn ở mục 'Tin nhắn của người học'. Làm theo yêu cầu đổi hướng nếu hợp mục tiêu; không lộ đáp án câu đang chờ. Muốn có hình thì điền illustrate; không cần thì để null. Giữ check: null.",
   predict: (ctx) => `Đưa câu đoán (kind 'predict') cho nút hiện tại "${ctx.session.currentNodeId}", trước khi giảng.`,
   explain: () => "Người học vừa đoán. Giảng một bước (kind 'explain', isRepair: false) dựa trên câu đoán và suy nghĩ của họ, kèm câu kiểm tra.",
   explain_or_advance: (ctx) => {
@@ -135,7 +136,7 @@ export const teacher: Role<TeachTurn> = {
   name: "teacher",
   schema: TeachTurn,
 
-  // Schema gồm cả 5 loại hành động khiến model hay trộn trường của loại này vào loại khác, và SDK bắt viết lại.
+  // Schema gồm mọi loại hành động khiến model hay trộn trường của loại này vào loại khác, và SDK bắt viết lại.
   schemaFor(expect) {
     const kinds = (ALLOWED[expect] ?? []).map((k) => TEACH_ACTIONS[k]);
     if (!kinds.length) return TeachTurn;
@@ -164,6 +165,7 @@ export const teacher: Role<TeachTurn> = {
       earlierSteps(s),
       currentNodeLog(s),
       formatOpenQuestions(s),
+      formatMessages(s),
       `# Việc cần làm lượt này\n${(TASKS[ctx.expect] ?? TASKS.finish)(ctx)}`,
     ]);
   },
@@ -177,6 +179,10 @@ export const teacher: Role<TeachTurn> = {
     }
     const errs: string[] = [];
     switch (a.kind) {
+      case "reply":
+        if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
+        if (a.markdown.length > MAX_MARKDOWN) errs.push(`Lời trả lời quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy trả lời ngắn hơn.`);
+        break;
       case "predict":
         if (a.nodeId !== s.currentNodeId) errs.push(`nodeId phải là nút hiện tại "${s.currentNodeId}".`);
         errs.push(...checkQuestion(a.question, "question"));
@@ -222,6 +228,11 @@ export const teacher: Role<TeachTurn> = {
     const s = verdict === null ? ctx.session : gradeOpenCheck(ctx.session, verdict);
     const lm = { learnerModel: out.learnerModel, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates) };
     switch (a.kind) {
+      case "reply":
+        return {
+          session: withEvents(ctx, s, [{ type: "teacher_reply", markdown: a.markdown }], lm),
+          next: null,
+        };
       case "predict": {
         const question = { ...a.question, id: ctx.newId() };
         return {

@@ -230,9 +230,10 @@ export const TEACH_ACTIONS = {
   }),
   explain_back: z.strictObject({ kind: z.literal("explain_back"), question: Question }),
   finish: z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+  reply: z.strictObject({ kind: z.literal("reply"), markdown: z.string(), illustrate: IllustrateRequest.nullable().default(null) }),
 };
 export const TeachAction = z.discriminatedUnion("kind", [
-  TEACH_ACTIONS.predict, TEACH_ACTIONS.explain, TEACH_ACTIONS.advance, TEACH_ACTIONS.explain_back, TEACH_ACTIONS.finish,
+  TEACH_ACTIONS.predict, TEACH_ACTIONS.explain, TEACH_ACTIONS.advance, TEACH_ACTIONS.explain_back, TEACH_ACTIONS.finish, TEACH_ACTIONS.reply,
 ]);
 export type TeachAction = z.infer<typeof TeachAction>;
 // questionUpdates nói về cả lượt nên nằm ở gốc, cạnh learnerModel: để trong action thì model hay đặt nhầm ra gốc, SDK bắt viết lại cả lượt.
@@ -264,7 +265,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "reply", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -281,6 +282,9 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question }),
   ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable() }),
   ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),
+  ev({ type: z.literal("learner_message"), text: z.string() }),
+  ev({ type: z.literal("teacher_reply"), markdown: z.string() }),
+  ev({ type: z.literal("agent_note"), role: RoleName, text: z.string() }),
   ev({
     type: z.literal("explanation"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
     method: MethodId.nullable(),
@@ -375,6 +379,8 @@ export const Session = z.strictObject({
   completedNodeIds: z.array(z.string()),
   pending: z.strictObject({ role: QuestionRole, nodeId: z.string().nullable(), questions: z.array(Question) }).nullable(),
   openQuestions: z.array(OpenQuestion),
+  /** Id các tin nhắn người học chưa được đưa vào một lượt thành công. */
+  unreadMessages: z.array(z.string()).default([]),
   events: z.array(SessionEvent),
   turn: TurnState,
   usage: z.array(UsageEntry),
@@ -382,6 +388,7 @@ export const Session = z.strictObject({
 export type Session = z.infer<typeof Session>;
 
 export const LearnerInput = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("message"), text: z.string().max(4000) }),
   z.strictObject({ type: z.literal("answers"), answers: z.array(AnswerInput).max(10) }),
   z.strictObject({ type: z.literal("stop_probe") }),
   z.strictObject({ type: z.literal("stop_interview") }),

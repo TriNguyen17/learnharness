@@ -39,9 +39,11 @@ test("summarize computes running, error, waiting and idle with turn status takin
 test("SessionStore.load defaults modelOverride to null for an old session file", async () => {
   const old: Record<string, unknown> = { ...makeSession() };
   delete old.modelOverride;
+  delete old.unreadMessages;
   await mkdir(join(dir, "sessions"));
   await writeFile(join(dir, "sessions", "s1.json"), JSON.stringify(old));
   expect((await new SessionStore(dir).load("s1"))?.modelOverride).toBeNull();
+  expect((await new SessionStore(dir).load("s1"))?.unreadMessages).toEqual([]);
 });
 
 test("writeJsonAtomic + readJson round-trip and leave no temp files in the directory", async () => {

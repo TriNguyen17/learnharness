@@ -30,6 +30,7 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     completedNodeIds: [],
     pending: null,
     openQuestions: [],
+    unreadMessages: [],
     events: [],
     turn: { status: "idle", role: null, expect: null, error: null, startedAt: null },
     usage: [],

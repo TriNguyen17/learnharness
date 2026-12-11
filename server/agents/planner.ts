@@ -1,7 +1,7 @@
 import { validatePlan } from "../../shared/plan";
 import { PlanTurn } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
-import { formatAnswer, formatAssessment, formatMaterials, formatProfile, formatSourceSession, formatSources } from "./context";
+import { formatAnswer, formatAssessment, formatMaterials, formatMessages, formatProfile, formatSourceSession, formatSources } from "./context";
 import { goalSection, join, questionAnswers, withEvents, type Role } from "./role";
 
 /** Prompt xin 4–8 nút; trần này chừa chỗ cho người học tự xin thêm bước khi sửa lộ trình. */
@@ -35,6 +35,7 @@ export const planner: Role<PlanTurn> = {
       ctx.roadmap ?? "",
       revising ? `# Lộ trình trước\n${s.plan!.nodes.map((n) => `- ${n.id}: ${n.title} (cần: ${n.dependsOn.join(", ") || "không"})`).join("\n")}` : "",
       revising ? `# Góp ý của người học về lộ trình\n${feedback.text}` : "",
+      formatMessages(s),
       "# Việc cần làm lượt này\nLập lộ trình (bigPicture, metalearning, nodes, message) theo hướng dẫn vai trò.",
     ]);
   },

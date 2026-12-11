@@ -168,6 +168,12 @@ export function demoResponder(req: EngineRequest): unknown {
     case "teacher": {
       const predict = (id: string) => choice(`(Demo) Đoán trước về "${NODES[id] ?? id}": độ dốc của $y = x^2$ tại $x = 1$ gần với số nào?`, ["1", "2", "4"], 1, "Đạo hàm $2x$ tại 1 bằng 2.", "intuition");
       switch (req.expect) {
+        case "reply":
+          return {
+            learnerModel: "Người học đang hỏi thêm để nối ý vừa học.", questionUpdates: [],
+            action: { kind: "reply", markdown: "(Demo) Mình có thể thêm ví dụ hoặc đổi cách giải thích. Với đạo hàm, hãy hình dung độ dốc của một con đường ngay tại chỗ bạn đứng: thử dịch một đoạn thật nhỏ rồi xem độ cao thay đổi ra sao.", illustrate: null },
+            check: null,
+          };
         case "predict":
           return { learnerModel: "Đang vào nút đầu.", questionUpdates: [], action: { kind: "predict", nodeId: node, question: predict(node) }, check: null };
         case "explain":

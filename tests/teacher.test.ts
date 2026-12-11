@@ -98,10 +98,34 @@ test("each teacher turn gets a schema with only the action kinds that turn may u
   expect(kinds("explain_or_advance")).toEqual(["explain", "advance"]);
   expect(kinds("explain_back")).toEqual(["explain_back"]);
   expect(kinds("finish")).toEqual(["finish"]);
+  expect(kinds("reply")).toEqual(["reply"]);
   // Lượt chỉ giảng thì câu kiểm tra ở gốc là bắt buộc; lượt có thể sang bước mới thì được null.
   expect(teacher.schemaFor!("explain").safeParse(turn(explain(), [], null)).success).toBe(false);
   expect(teacher.schemaFor!("explain_or_advance").safeParse(turn(advance(), [], null)).success).toBe(true);
   expect(teacher.schemaFor!("explain").safeParse(turn(advance())).success).toBe(false);
+});
+
+test("expect reply: nonempty markdown up to 4000 chars; illustrate defaults to null", () => {
+  const c = ctx(teachSession(), "reply");
+  const reply = (markdown: string) => turn({ kind: "reply", markdown, illustrate: null });
+  expect(teacher.check(c, reply("Trả lời"))).toEqual([]);
+  expect(teacher.check(c, reply(" \n ")).length).toBeGreaterThan(0);
+  expect(teacher.check(c, reply("x".repeat(4000)))).toEqual([]);
+  expect(teacher.check(c, reply("x".repeat(4001))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain())).length).toBeGreaterThan(0);
+  expect(teacher.schemaFor!("reply").parse({ ...reply("Trả lời"), action: { kind: "reply", markdown: "Trả lời" } }).action).toMatchObject({ illustrate: null });
+});
+
+test("apply reply appends teacher_reply without changing pending, phase or progress", () => {
+  const s = teachSession({ pending: { role: "check", nodeId: "a", questions: [choiceQ()] } });
+  const r = teacher.apply(ctx(s, "reply"), turn({ kind: "reply", markdown: "Trả lời", illustrate: null }));
+  expect(r.session.events.at(-1)).toMatchObject({ type: "teacher_reply", markdown: "Trả lời" });
+  expect(r.session.pending).toEqual(s.pending);
+  expect(r.session.phase).toBe(s.phase);
+  expect(r.session.currentNodeId).toBe(s.currentNodeId);
+  expect(r.session.completedNodeIds).toEqual(s.completedNodeIds);
+  expect(r.session.learnerModel).toBe("lm mới");
+  expect(r.next).toBeNull();
 });
 
 test("apply predict: question event role 'predict', pending role 'predict'", () => {
