@@ -630,3 +630,27 @@ Không làm, kèm lý do:
 - **`z.looseObject` cho dữ liệu lưu:** cùng một schema vừa kiểm output của model vừa kiểm file lưu. Strict từng bắt được lỗi thật: `questionUpdates` đặt sai chỗ (commit 5fb8a8a). Nới lỏng sẽ lặng lẽ giữ hoặc bỏ trường đặt sai chỗ. Khi cần bỏ một trường thì viết migration lúc đó.
 - **`ConfirmDialog` unmount trong handler:** React chỉ cảnh báo khi unmount lúc đang render hoặc commit, không phải trong event handler. Gọi `done` hai lần thì lần sau không làm gì (root đã unmount, promise đã resolve).
 - **Test `install-app` (chờ 20 ms):** không chập chờn. Hẹn giờ 10 ms của `/api/shutdown` đặt trước hẹn giờ 20 ms của test, nên luôn chạy trước. Các test minh họa cũng không phụ thuộc thứ tự thời gian.
+
+
+## Sửa theo review ngoài lần 4 (Gemini, commit 20de117)
+
+Kết quả review lần 3 (commit 8c80570) không được lưu lại, nên mục này chỉ ghi lần 4. Mỗi mục được kiểm lại với code trước khi sửa, và có test kèm (trừ phần giao diện). Đã sửa:
+- **Bảo mật:**
+  - Demo tương tác do AI viết tự chuyển trang được (`location.href = "https://…"`) và gửi request ra mạng ngoài. CSP riêng của demo (`default-src 'none'`) không chặn việc khung tự chuyển trang. Trang app nay có `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'">` trong `web/index.html`: khung con không tải được URL nào, còn `srcdoc` vẫn hiện. Đã thử trên Chromium: không có CSP thì server ngoài nhận request, có CSP thì không, và script trong demo vẫn chạy.
+  - `isPrivateAddress` chặn thêm `198.18.0.0/15` (phần mềm VPN/TUN như Clash dùng làm fake-IP trên chính máy), `2001::/32` (Teredo, nhúng IPv4 như 6to4) và `3fff::/20` (dải tài liệu).
+- **Tìm nguồn:** hủy lúc đang kiểm link thì `research` dừng hẳn (`EngineError("Đã dừng.")`). Trước đây mọi link thành "chưa rõ" và đè lên nguồn cũ. Hàm sắp xếp nguồn nay đối xứng.
+- **Sư phạm:**
+  - Giảng lại sau câu kiểm tra phải có `isRepair: true`. Chấm câu kiểm tra mở và đếm số lần giảng lại (lối thoát sau 3 lần, `repairsPerSession`) đều dựa vào cờ này.
+  - `gradeOpenCheck` chỉ chấm câu kiểm tra mới nhất của nút, nếu đó là câu mở. Câu mở cũ hơn không được chấm theo quyết định về câu sau. "Không biết" ở câu mở luôn là chưa đạt, kể cả khi gia sư sang bước.
+  - Coach không được trả `verdict: "gave_up"` (kèm lời giải đầy đủ) khi người học chưa bấm xin lời giải.
+  - Buổi ôn không còn nhận câu đoán trước khi học (`predict`) bị sai trong danh sách "câu từng sai".
+- **Dữ liệu:** xóa môn thì xóa kho tài liệu của môn (`materials/subject-<id>/`), và mệnh đề, thẻ của môn thành "chưa xếp môn". Bộ lọc "Chưa xếp môn" ở trang Đồ thị cũng tính mệnh đề còn giữ id của môn đã xóa (dữ liệu cũ).
+- **Giao diện:**
+  - Mở lại một buổi đang chạy đồng hồ tập trung không còn bật hộp nghi thức và xóa đồng hồ đó. Bấm "Tiếp tục" cập nhật giờ ngay, số giây không nhảy.
+  - Cửa sổ Chrome nghe giọng nói tự đóng khi mất kết nối tới server 3 lần liền (server đã tắt), không để micro mở.
+  - Mở một neo khác trong cùng buổi (`?e=`) vẫn cuộn tới đoạn đó.
+
+Không làm, kèm lý do:
+- **Proxy môi trường (`NODE_USE_ENV_PROXY`) vượt `lookup`:** không xảy ra. `checkLinks` gửi với `agent: false`, và agent tạo riêng như vậy không đọc proxy môi trường. Đã thử với Node 24.22: chạy `NODE_USE_ENV_PROXY=1 HTTP_PROXY=…`, request `agent: false` đi thẳng (proxy nhận 0 request), còn `globalAgent` mới đi qua proxy.
+- **Chặn `will-frame-navigate` trong Electron:** CSP `frame-src 'none'` ở trang đã chặn việc này. CSP do Chromium thực thi, nên áp dụng cả trong Electron lẫn trình duyệt; đã thử trên Chromium. Chặn thêm trong Electron thì không thử được ở đây (Electron chạy trên Windows). Nếu bắt sai lần tải `srcdoc` đầu tiên thì mọi hình minh họa sẽ trắng.
+- **Test tốc độ `selectExcerpts` (dưới 1,5 giây):** thỉnh thoảng trượt khi chạy cả bộ test lúc máy bận, kể cả ở commit 20de117 trước các sửa này. Chạy riêng thì luôn đạt. Chưa đổi ngưỡng.
