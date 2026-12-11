@@ -2,10 +2,12 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { AdaptProposal } from "../server/adapt";
 import { buildSystemPrompt } from "../server/agents/prompts";
+import { toEngineSchema } from "../server/engines/schema";
 import { METHODS } from "../server/methods/catalog";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../server/store/settings";
-import { FIRST_METHOD_IDS, METHOD_IDS } from "../shared/schemas";
+import { CoachTurn, ExtractTurn, FIRST_METHOD_IDS, METHOD_IDS, PlanTurn, ProbeTurn, TeachTurn } from "../shared/schemas";
 
 test("every method card is complete, and the new ones sit in the practice / extract / profile / focus phases", () => {
   for (const id of METHOD_IDS) {
@@ -56,4 +58,15 @@ test("system prompts only ask for fields the role's schema has: learnerModel for
   const planner = await buildSystemPrompt("planner", []);
   expect(planner).toContain("Mỗi lượt cập nhật `learnerModel`");
   expect(planner).not.toContain("# Câu trắc nghiệm có đáp án đúng");
+});
+
+test("the method cards ask for the method id only in roles whose output schema has a method field", async () => {
+  const roles = [["prober", ProbeTurn], ["planner", PlanTurn], ["teacher", TeachTurn], ["extractor", ExtractTurn], ["coach", CoachTurn], ["adapter", AdaptProposal]] as const;
+  for (const [role, schema] of roles) {
+    const p = await buildSystemPrompt(role, [...METHOD_IDS]);
+    expect(p, role).toContain("# Thẻ phương pháp đang bật");
+    expect(p.includes("trường `method`"), role).toBe(JSON.stringify(toEngineSchema(schema)).includes('"method"'));
+  }
+  // Schema của vai curriculum (lộ trình môn, trong server/curriculum.ts) không có trường method.
+  expect(await buildSystemPrompt("curriculum", [...METHOD_IDS])).not.toContain("trường `method`");
 });
