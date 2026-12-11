@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { checkLinks, isPrivateAddress } from "../server/researcher";
+import { checkLinks, isPrivateAddress, research } from "../server/researcher";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -95,8 +95,21 @@ test("isPrivateAddress: only public unicast passes; IPv4 written inside IPv6 in 
     "10.1.2.3", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "127.0.0.1", "192.168.1.1", "224.0.0.1", "255.255.255.255",
     "::", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:c0a8:101", "::7f00:1", "::ffff:0:7f00:1", "64:ff9b::7f00:1",
     "fd00::1", "fe80::1", "fe80::1%eth0", "fec0::1", "ff02::1", "100::1", "2002:7f00:1::", "2001:db8::1", "[::1]", "không-phải-ip", "",
+    "198.18.0.1", "198.19.255.254", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "3fff::1", "3fff:fff:ffff::1",
   ]) expect(isPrivateAddress(ip), ip).toBe(true);
-  for (const ip of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2a00:1450:4001::200e", "[2606:4700::1111]"]) expect(isPrivateAddress(ip), ip).toBe(false);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "198.17.0.1", "198.20.0.1", "2606:4700::1111", "2a00:1450:4001::200e", "[2606:4700::1111]", "2001:4860:4860::8888", "3ffe::1", "3fff:1000::1"]) {
+    expect(isPrivateAddress(ip), ip).toBe(false);
+  }
+});
+
+test("research stops when cancelled while links are being checked, instead of returning unchecked sources", async () => {
+  const ac = new AbortController();
+  const engine = new FakeEngine(() => ({ sources: [1, 2, 3].map((i) => ({ title: `N${i}`, url: `https://example.com/${i}`, type: "article", why: "w", level: "beginner", priority: i })) }));
+  const run = research({ goal: "g", context: "", steps: [], subject: null }, {
+    settings: DEFAULT_SETTINGS, engineFor: () => engine, signal: ac.signal,
+    checkLinks: async (urls) => { ac.abort(); return urls.map(() => "unknown" as const); },
+  });
+  await expect(run).rejects.toMatchObject({ name: "EngineError", message: "Đã dừng." });
 });
 
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];

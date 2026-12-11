@@ -2,6 +2,9 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
+    <!-- Demo và hình minh họa do AI viết chạy trong iframe srcdoc; CSP riêng của demo không chặn được việc nó tự chuyển trang
+         (location.href) ra mạng ngoài, nên trang cha cấm mọi khung con tải URL. srcdoc không phải URL nên vẫn hiện. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="viewport" content="width=1024" />
     <meta name="theme-color" content="#07080B" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />

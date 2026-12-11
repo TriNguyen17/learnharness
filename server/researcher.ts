@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { ModelRef, Settings, Source, UsageEntry } from "../shared/schemas";
 import { buildSystemPrompt } from "./agents/prompts";
 import { runStructured } from "./engines/structured";
-import type { Engine } from "./engines/types";
+import { EngineError, type Engine } from "./engines/types";
 
 const Found = z.strictObject({
   sources: z.array(z.strictObject({
@@ -45,9 +45,11 @@ function ipv6Groups(ip: string): number[] | null {
 }
 
 /**
- * Địa chỉ không được gọi tới khi kiểm link. IPv4: loopback, mạng riêng, link-local, CGNAT, 0/8, multicast và dải dành riêng.
- * IPv6 chỉ cho dải unicast toàn cầu 2000::/3, trừ 2001:db8::/32 (tài liệu) và 2002::/16 (6to4, nhúng một IPv4 bất kỳ):
- * mọi dải khác (::1, ::ffff:IPv4 ở mọi cách viết, NAT64, ULA, link-local, site-local…) đều chặn. Không phải IP thì cũng chặn.
+ * Địa chỉ không được gọi tới khi kiểm link. IPv4: loopback, mạng riêng, link-local, CGNAT, 0/8, multicast, dải dành riêng
+ * và 198.18.0.0/15 (phần mềm VPN/TUN như Clash dùng làm fake-IP trên chính máy này).
+ * IPv6 chỉ cho dải unicast toàn cầu 2000::/3, trừ 2001::/32 (Teredo) và 2002::/16 (6to4), vì cả hai nhúng một IPv4 bất kỳ,
+ * cùng 2001:db8::/32 và 3fff::/20 (tài liệu): mọi dải khác (::1, ::ffff:IPv4 ở mọi cách viết, NAT64, ULA, link-local,
+ * site-local…) đều chặn. Không phải IP thì cũng chặn.
  */
 export function isPrivateAddress(ip: string): boolean {
   const h = ip.replace(/^\[|\]$/g, "");
@@ -55,12 +57,12 @@ export function isPrivateAddress(ip: string): boolean {
   if (version === 4) {
     const [a, b] = h.split(".").map(Number);
     return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
   }
   if (version !== 6) return true;
   const g = ipv6Groups(h);
   if (!g || (g[0] & 0xe000) !== 0x2000) return true;
-  return (g[0] === 0x2001 && g[1] === 0x0db8) || g[0] === 0x2002;
+  return (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0x0db8)) || g[0] === 0x2002 || (g[0] === 0x3fff && (g[1] & 0xf000) === 0);
 }
 
 /**
@@ -154,8 +156,11 @@ export async function research(
   const found = res.output.sources.slice(0, 10);
   const urls = found.map((s) => s.url);
   const links = await (d.checkLinks ? d.checkLinks(urls, d.signal) : checkLinks(urls, undefined, { signal: d.signal }));
+  // Hủy lúc đang kiểm link thì mọi link thành "chưa rõ": dừng hẳn, không để nguồn chưa kiểm xong đè lên nguồn cũ.
+  if (d.signal?.aborted) throw new EngineError("Đã dừng.", true);
   const at = new Date().toISOString();
-  const sources: Source[] = found.map((s, i) => ({ ...s, link: links[i], checkedAt: at })).sort((a, b) => a.priority - b.priority || (a.link === "ok" ? -1 : 1));
+  const okFirst = (l: Source["link"]) => (l === "ok" ? 0 : 1);
+  const sources: Source[] = found.map((s, i) => ({ ...s, link: links[i], checkedAt: at })).sort((a, b) => a.priority - b.priority || okFirst(a.link) - okFirst(b.link));
   const usage: UsageEntry = { at, role: "researcher", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
   return { sources, usage };
 }
