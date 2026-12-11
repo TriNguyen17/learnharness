@@ -550,15 +550,28 @@ export class Orchestrator {
     while (this.running.has(id)) await this.running.get(id);
   }
 
-  /** Lúc server khởi động: lượt nào còn "running" thì chuyển thành lỗi để người học bấm Thử lại. */
+  /**
+   * Lúc server khởi động: lượt nào còn "running" thì chuyển thành lỗi để người học bấm Thử lại. Riêng lượt ghi đồ thị
+   * của buổi đã xong thì như khi lượt đó lỗi: buổi rảnh kèm ghi chú, để không che phần cuối buổi.
+   */
   async recover(): Promise<number> {
     let n = 0;
     for (const s of await this.d.sessions.all()) {
       if (s.turn.status !== "running" || this.running.has(s.id)) continue;
-      await this.save({ ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
+      await this.save(s.turn.role === "extractor"
+        ? this.graphNotWritten(s, 'Lượt ghi buổi này vào đồ thị tri thức bị gián đoạn (server khởi động lại). Bấm "Ghi vào đồ thị" để thử lại.')
+        : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
       n++;
     }
     return n;
+  }
+
+  /**
+   * Ghi đồ thị lỗi, bị dừng hay bị gián đoạn không làm hỏng buổi học đã xong: buổi ở trạng thái rảnh, kèm ghi chú để ghi
+   * lại sau. Trạng thái lỗi sẽ che mất phần cuối buổi (lịch ôn, luyện tập, thẻ ôn) cho tới khi ghi xong.
+   */
+  private graphNotWritten(s: Session, text: string): Session {
+    return this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text }]);
   }
 
   // ---------- nội bộ
@@ -748,13 +761,11 @@ export class Orchestrator {
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
       if (roleName === "extractor") {
-        // Ghi đồ thị lỗi hay bị dừng không làm hỏng buổi học đã xong: để buổi ở trạng thái rảnh, kèm ghi chú để ghi lại sau.
-        // Trạng thái lỗi sẽ che mất phần cuối buổi (lịch ôn, luyện tập, thẻ ôn) cho tới khi ghi xong.
         const text = controller.signal.aborted
           ? 'Đã dừng ghi buổi này vào đồ thị tri thức. Bấm "Ghi vào đồ thị" khi muốn ghi.'
           : `Chưa ghi được buổi này vào đồ thị tri thức (${message}). Bấm "Ghi vào đồ thị" để thử lại.`;
         try {
-          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text }]));
+          await this.save(this.graphNotWritten(s, text));
         } catch (saveErr) {
           console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
         }

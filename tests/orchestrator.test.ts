@@ -376,6 +376,15 @@ test("recover turns running sessions into error and they can be retried", async 
   expect(s.turn.status).toBe("idle");
 });
 
+test("a graph write cut off by a server restart leaves the finished session idle with a note, not an error hiding its end", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSessionForTest({ id: "done1", phase: "done", turn: { status: "running", role: "extractor", expect: "extract", error: null, startedAt: "x" } }));
+  expect(await t.orch.recover()).toBe(1);
+  const s = (await t.sessions.load("done1"))!;
+  expect(s.turn.status).toBe("idle");
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback", text: expect.stringContaining("Ghi vào đồ thị") });
+});
+
 test("profile flow: ask → answers → stop_interview → done; profile saved with interviewSessionId; exportProfile called", async () => {
   const t = await setup();
   const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
