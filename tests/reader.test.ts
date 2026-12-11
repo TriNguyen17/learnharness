@@ -1,5 +1,5 @@
 import { PDFDocument } from "pdf-lib";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { MAX_SCAN_PAGES, readMaterial } from "../server/reader";
@@ -62,4 +62,24 @@ test("the same image dropped again is read from the cache: no second model call,
   expect(again.usage).toBeNull();
   await readMaterial("c.png", new Uint8Array([1, 1, 1]), { ...deps(seen), cacheDir });
   expect(seen).toHaveLength(2);
+});
+
+test("a long scanned PDF dropped again later is read from the cache, although each cut of its first pages differs", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cacheDir = join(await mkdtemp(join(tmpdir(), "lh-ocr-")), "ocr-cache");
+  const seen: EngineRequest[] = [];
+  const pdf = await blankPdf(MAX_SCAN_PAGES + 3);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-11T08:00:00Z"));
+    const first = await readMaterial("scan.pdf", pdf, { ...deps(seen), cacheDir });
+    vi.setSystemTime(new Date("2026-12-11T09:30:00Z"));
+    const again = await readMaterial("scan.pdf", pdf, { ...deps(seen), cacheDir });
+    expect(seen).toHaveLength(1);
+    expect(again).toMatchObject({ kind: "scan", text: first.text, truncated: true, usage: null });
+  } finally {
+    vi.useRealTimers();
+  }
 });
