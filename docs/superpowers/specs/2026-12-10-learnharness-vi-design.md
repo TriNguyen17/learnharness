@@ -718,3 +718,34 @@ Gemini đánh giá mọi bản sửa của lần 5 là đạt, kèm một lưu �
 Không làm, kèm lý do:
 - **Phần B của Gemini:** Gemini cho rằng việc chưa đo DNS prefetch "đã được bù bằng `x-dns-prefetch-control: off` kết hợp khóa proxy tầng Electron". Đo bằng NetLog thì cả hai đều không chặn được (xem mục bảo mật ở trên). Đã sửa bằng `host-resolver-rules`.
 - **Mở app bằng trình duyệt** (không qua app desktop): demo vẫn lách được lớp gỡ `RTCPeerConnection` bằng khung con srcdoc, và vẫn tra DNS được qua `dns-prefetch`. Một trang web không tự khóa được những việc này. Muốn chặn đủ thì dùng app desktop.
+
+
+## Sửa theo review ngoài lần 7 (Gemini, commit 58ad468)
+
+Gemini đánh giá bản sửa lần 6 phần lớn là đạt. Hai mục chưa đủ (micro, Obsidian khi tắt vault), và một điểm cần xác minh (mDNS). Mỗi phát hiện được kiểm lại với code trước khi sửa, và có test kèm: test trượt khi bỏ bản sửa, đạt khi có (trừ phần giao diện). Đã sửa:
+- **Obsidian khi tắt vault:**
+  - Trạng thái đồng bộ, lần quét và việc xử lý note chờ xóa giờ trả rỗng, không làm gì khi chưa có vault. Bản sửa ở lần 6 mới lo ghi chú buổi học và việc đổi vault.
+  - Trước đây, sau khi tắt Obsidian, trang Đồ thị vẫn hiện "N mệnh đề đã bị xóa note trong Obsidian". "Khôi phục tất cả" không đóng được banner này, còn "Xóa tất cả" vẫn xóa mệnh đề.
+  - Mục Obsidian trong Cài đặt tải lại trạng thái khi đổi từ vault này sang vault khác.
+- **Mốc "## Ghi chú của tôi":**
+  - Mốc được tìm theo dòng riêng (`notesStart`), không theo chuỗi con.
+  - Phần app viết (bài giảng, câu trả lời…) có dòng y hệt tiêu đề đó thì hạ một cấp thành `###`, nên mốc chỉ có một. Trước đây một bài giảng có dòng này làm note phình ra mỗi lần ghi lại, và phần sau nó bị coi là ghi chú của người học (rồi vào prompt).
+  - Gemini đề xuất lấy mốc cuối cùng; không làm theo cách đó, vì người học tự viết lại tiêu đề trong phần của mình thì ghi chú phía trên sẽ bị ghi đè.
+- **`isManaged`:** chỉ đọc `lh_managed: true` trong frontmatter. Trước đây dòng này ở thân một note người học tự viết cũng khiến app coi note là của mình, đọc và ghi đè được.
+- **Micro:**
+  - Ở trình duyệt, nút micro bị gỡ thì gỡ các callback trước khi `stop()`. `stop()` vẫn bắn kết quả cuối, mà ô nhập của nút đã không còn.
+  - Gemini nêu kịch bản bấm đúp ở app desktop. Kịch bản này không xảy ra: React 19 render cập nhật của một cú bấm trong microtask, trước khi trình duyệt xử lý cú bấm sau, nên cú thứ hai thấy đang nghe và hủy phiên. Vẫn đổi việc xét "đang nghe" sang cùng ref với bước dọn dẹp, vì không tốn gì.
+- **Cột "Đang luyện":** tải lại mức hiểu sau mỗi lượt chấm, kể cả khi xem lời giải. Xem lời giải không tăng số lần nộp hay số bài giải được, nên trước đây cột không đổi.
+- **Thêm tài liệu vào kho môn:**
+  - Môn và số file được xét lại trong khóa. Trước đây hai lần tải cùng lúc lấy được quá 200 file.
+  - Thất bại thì bỏ file chữ vừa ghi. Môn bị xóa giữa chừng thì bỏ cả thư mục mà lần ghi vừa tạo lại.
+- **Thả ghi chú vào trang Đồ thị:**
+  - Chỉ nhận ghi chú (`isNoteFile`), tối đa 20 file, bằng số ghi chú một lần nhập (`MAX_IMPORT_NOTES`, server và giao diện dùng chung).
+  - Ảnh đính kèm trong thư mục vault không chiếm chỗ. File thừa được báo trong "Bỏ qua …" thay vì bị cắt mà không báo.
+  - Trang chủ nhận số file bằng chỗ còn trống của buổi mới.
+- **mDNS (Gemini ghi cần xác minh):** đo bằng NetLog trên Electron 45.7.
+  - Tên `.local` của máy chủ TURN được tra khi chưa khóa; có khóa thì không tên nào được tra.
+  - Ứng viên ICE từ xa mang tên `.local`: NetLog không thấy lần tra nào ở cả hai chế độ, nên chưa đo được. mDNS chỉ ra mạng LAN, không ra Internet.
+
+Không làm, kèm lý do:
+- **`setError` trong hàm cập nhật của `setFiles` (Trang chủ):** không phải lỗi. React cho phép một component cập nhật state của chính nó trong lúc render. StrictMode chạy hàm này hai lần thì chỉ đặt cùng một thông báo hai lần.
