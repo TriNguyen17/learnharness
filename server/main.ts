@@ -98,7 +98,7 @@ if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đ
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
-  orch, dir, hub, staticDir, sync, cards, keys, media, status: async () => ({ ...(await claudeStatus()), demo: process.env.LH_ENGINE === "fake", demoDataSeparate: process.env.LH_ENGINE === "fake" && !process.env.LH_DATA_DIR }),
+  orch, dir, hub, staticDir, sync, cards, keys, media, demo: process.env.LH_ENGINE === "fake", status: async () => ({ ...(await claudeStatus()), demo: process.env.LH_ENGINE === "fake", demoDataSeparate: process.env.LH_ENGINE === "fake" && !process.env.LH_DATA_DIR }),
   onShutdown: () => void shutdown("Đã nhận lệnh tắt từ giao diện."),
 });
 

@@ -573,3 +573,25 @@ test("a card review is graded once: a repeated or second-tab grade from the same
   const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 });
   expect(r.status).toBe(200);
 });
+
+test("a tab that saw a demo server cannot write to a real server started on the same port, and the other way round", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
+  const sessions = new SessionStore(dir);
+  const hub = new SessionHub();
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    engineFor: () => new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })), hub, exporter: null,
+  });
+  const make = (demo: boolean) => createApp({ orch, dir, hub, staticDir: null, demo, status: async () => ({ claude: { ok: true, version: "x", error: null }, demo }) });
+  let n = 0;
+  const post = (app: ReturnType<typeof createApp>, expect: string | null) =>
+    app.request("/api/subjects", { method: "POST", headers: { "content-type": "application/json", ...(expect === null ? {} : { "x-lh-demo": expect }) }, body: JSON.stringify({ name: `Toán ${++n}`, field: "Toán" }) });
+  const real = make(false);
+  const r = await post(real, "1");
+  expect(r.status).toBe(409);
+  expect((await r.json()).error).toMatch(/dữ liệu thật/);
+  expect((await post(make(true), "0")).status).toBe(409);
+  // Đúng chế độ, hoặc trang chưa biết chế độ (chưa đọc được trạng thái): ghi như thường.
+  expect((await post(real, "0")).status).toBe(201);
+  expect((await post(real, null)).status).toBe(201);
+});

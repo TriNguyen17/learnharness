@@ -25,7 +25,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Chế độ server (DEMO hay thật) theo lần đọc trạng thái gần nhất; gửi kèm mọi lệnh ghi để server từ chối nếu đã đổi chế độ. */
+let seenDemo: boolean | null = null;
+
 async function call<T>(method: string, path: string, body?: unknown, extra: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<T> {
+  if (method !== "GET" && seenDemo !== null) extra = { ...extra, headers: { ...extra.headers, "x-lh-demo": seenDemo ? "1" : "0" } };
   const init: RequestInit = { method, signal: extra.signal };
   // File (Blob) gửi nguyên làm thân request: trình duyệt đọc dần từ đĩa, không nạp cả file vào bộ nhớ.
   if (body instanceof FormData || body instanceof Blob) {
@@ -34,6 +38,8 @@ async function call<T>(method: string, path: string, body?: unknown, extra: { he
   } else if (body !== undefined) {
     init.body = JSON.stringify(body);
     init.headers = { "content-type": "application/json", ...extra.headers };
+  } else {
+    init.headers = extra.headers;
   }
   let r: Response;
   try {
@@ -57,7 +63,7 @@ export type MediaStatus = {
 export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
-  status: () => call<Status>("GET", "/status"),
+  status: () => call<Status>("GET", "/status").then((s) => { seenDemo = !!s.demo; return s; }),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (s: Settings) => call<Settings>("PUT", "/settings", s),
   models: () => call<Record<EngineId, string[]>>("GET", "/models"),

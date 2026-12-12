@@ -46,6 +46,8 @@ export type AppDeps = {
   cards?: CardStore;
   /** Cho phép origin của Vite (cổng 5173) gửi lệnh ghi; mặc định chỉ khi không chạy production. */
   devOrigins?: boolean;
+  /** Server chạy engine giả (demo). Lệnh ghi gửi kèm x-lh-demo khác chế độ này thì bị từ chối (tab còn hiện chế độ cũ). */
+  demo?: boolean;
   /** API key của engine qua pi-ai; thiếu thì dùng kho trong dir. */
   keys?: KeyStore;
   /** Chép lời âm thanh/video (job chạy nền); thiếu thì các route âm thanh/video báo chưa bật. */
@@ -137,6 +139,14 @@ export function createApp(d: AppDeps): Hono {
       const fromDev = origin !== undefined && devOrigins.has(origin);
       if (!sameOrigin || (site && site !== "same-origin" && site !== "none" && !fromDev)) {
         return c.json({ error: "Từ chối request đến từ trang web khác." }, 403);
+      }
+      // Trang gửi kèm chế độ nó đang hiện (DEMO hay thật). Server trên cùng cổng đã được bật lại ở chế độ kia thì không ghi,
+      // để thao tác người học tưởng là thử trên demo không rơi vào dữ liệu thật (và ngược lại).
+      const seen = c.req.header("x-lh-demo");
+      if (d.demo !== undefined && seen !== undefined && seen !== (d.demo ? "1" : "0")) {
+        return c.json({ error: d.demo
+          ? "Server vừa được bật lại ở chế độ DEMO (dữ liệu thử), không còn là dữ liệu thật trang đang hiện. Tải lại trang rồi làm lại."
+          : "Server vừa được bật lại với dữ liệu thật, không còn là DEMO trang đang hiện. Tải lại trang rồi làm lại." }, 409);
       }
     }
     await next();
