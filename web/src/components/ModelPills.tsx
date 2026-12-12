@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { cn } from "@/lib/cn";
 import { nextModelChoice } from "@/sessionView";
 import { modelLabel, modelName } from "@/modelNames";
-import { overrideRef } from "../../../shared/session-model";
+import { overrideRef, shownModel } from "../../../shared/session-model";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -21,13 +21,19 @@ const PILL = "flex h-6 cursor-pointer items-center gap-1 rounded-md border borde
  */
 export function ModelPills({ role, value, onChange, disabled }: { role: RoleName; value: SessionModel | null; onChange: (m: SessionModel | null) => void; disabled?: boolean }) {
   const [info, setInfo] = useState<{ settings: Settings; models: Record<EngineId, string[]> } | null>(null);
-  useEffect(() => { load().then(setInfo).catch(() => {}); }, []);
+  // Đọc lại khi quay lại tab: Cài đặt có thể vừa đổi ở tab khác.
+  useEffect(() => {
+    const reload = () => { load().then(setInfo).catch(() => {}); };
+    reload();
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, []);
   if (!info) return null;
   const base = info.settings.roles[role];
   const models = info.models[base.engine] ?? [];
   // Đúng model server sẽ dùng: model đã chọn cho buổi mà không thuộc engine vai đang dùng thì server bỏ qua, pill cũng vậy.
   const ref = overrideRef(base, value, info.models);
-  const model = ref.model ?? models[0] ?? "mặc định";
+  const model = shownModel(base, value, info.models);
   const effort = ref.effort ?? "medium";
   const set = (change: { model?: string | null; effort?: Effort | null }) => onChange(nextModelChoice(value, change));
   return (

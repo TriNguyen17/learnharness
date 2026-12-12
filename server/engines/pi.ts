@@ -2,10 +2,11 @@
 import { getModels, streamSimple, type Context, type ImageContent, type Model, type TextContent, type ThinkingLevel } from "@mariozechner/pi-ai";
 import type { Effort } from "../../shared/schemas";
 import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
+import { DEFAULT_MODEL } from "../../shared/session-model";
 
 /** Engine của app → hãng trong pi-ai, model mặc định, và tên hiển thị. */
 export const PI_ENGINES = {
-  gemini: { provider: "google", defaultModel: "gemini-2.5-flash", label: "Google Gemini" },
+  gemini: { provider: "google", defaultModel: DEFAULT_MODEL.gemini, label: "Google Gemini" },
 } as const;
 export type PiEngineId = keyof typeof PI_ENGINES;
 

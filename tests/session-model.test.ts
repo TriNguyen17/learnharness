@@ -48,3 +48,11 @@ test("the model pill shows what the server will use: a session model from anothe
   expect(overrideRef({ engine: "claude", model: "opus", effort: "high" }, { model: "sonnet", effort: null }, models)).toEqual({ engine: "claude", model: "sonnet", effort: "high" });
   expect(overrideRef(gemini, null, models)).toEqual(gemini);
 });
+
+test("with no model set, the pill names the model the engine really runs by default (sonnet for Claude), not the first in the list", async () => {
+  const { shownModel } = await import("../shared/session-model");
+  const models = { claude: ["opus", "sonnet", "haiku"], gemini: ["gemini-2.5-pro", "gemini-2.5-flash"] };
+  expect(shownModel({ engine: "claude", model: null, effort: null }, null, models)).toBe("sonnet");
+  expect(shownModel({ engine: "gemini", model: null, effort: null }, null, models)).toBe("gemini-2.5-flash");
+  expect(shownModel({ engine: "claude", model: null, effort: null }, { model: "opus", effort: null }, models)).toBe("opus");
+});

@@ -22,3 +22,11 @@ export function checkSessionModel(m: SessionModel | null, engine: EngineId, mode
     ? `Model "${m.model}" không thuộc engine ${engine}.`
     : null;
 }
+
+/** Model mỗi engine chạy khi Cài đặt để trống (model: null). Engine và giao diện dùng chung, để pill hiện đúng model thật. */
+export const DEFAULT_MODEL: Record<EngineId, string> = { claude: "sonnet", gemini: "gemini-2.5-flash" };
+
+/** Model hiện trên pill của một vai chính: đúng model server sẽ dùng (kể cả model mặc định của engine khi để trống). */
+export function shownModel(base: ModelRef, m: SessionModel | null, models: Record<EngineId, string[]>): string {
+  return overrideRef(base, m, models).model ?? DEFAULT_MODEL[base.engine];
+}

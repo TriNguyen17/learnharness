@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
+import { DEFAULT_MODEL } from "../../shared/session-model";
 
 /** Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai. */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
@@ -70,7 +71,7 @@ export class ClaudeEngine implements Engine {
     req.signal.addEventListener("abort", onAbort, { once: true });
     // Bấm Dừng trong lúc đang tạo thư mục tạm: sự kiện abort đã qua, listener vừa gắn không bao giờ chạy.
     if (req.signal.aborted) ac.abort();
-    const model = req.model ?? "sonnet";
+    const model = req.model ?? DEFAULT_MODEL.claude;
     let sawAuth = false, sawLimit = false, resetsAt: number | undefined;
     try {
       const stream = this.query({
