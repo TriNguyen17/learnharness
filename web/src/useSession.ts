@@ -64,8 +64,15 @@ export function useSession(id: string): { session: Session | null; connected: bo
         // Hỏi thẳng buổi học: server báo lỗi không thử lại được (không có buổi này, file hỏng) thì dừng và báo; lấy được thì
         // hiện ngay, không đợi luồng nối lại.
         api.session(id).then(show, (e) => {
-          const msg = current === null ? loadFailure(e) : null;
-          if (msg) fail(msg);
+          // Chưa có buổi nào: lỗi không thử lại được thì dừng và báo. Đã đang xem buổi: chỉ dừng khi buổi không còn (404, bị xóa
+          // ở tab khác); lỗi khác có thể chỉ tạm thời, giữ buổi đang xem và nối lại.
+          const msg = current === null || (e instanceof ApiError && e.status === 404) ? loadFailure(e) : null;
+          if (!msg) return;
+          if (current !== null) {
+            current = null;
+            setSession(null);
+          }
+          fail(msg);
         });
         // EventSource đóng hẳn thì không tự nối lại: tự mở luồng mới sau một lúc.
         if (src.readyState === EventSource.CLOSED && !stopped && !timer) {

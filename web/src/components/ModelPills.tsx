@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Effort, EngineId, RoleName, SessionModel, Settings } from "../../../shared/schemas";
 import { api } from "@/api";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -22,8 +22,13 @@ const PILL = "flex h-6 cursor-pointer items-center gap-1 rounded-md border borde
 export function ModelPills({ role, value, onChange, disabled }: { role: RoleName; value: SessionModel | null; onChange: (m: SessionModel | null) => void; disabled?: boolean }) {
   const [info, setInfo] = useState<{ settings: Settings; models: Record<EngineId, string[]> } | null>(null);
   // Đọc lại khi quay lại tab: Cài đặt có thể vừa đổi ở tab khác.
+  // Chỉ nhận kết quả của lần đọc mới nhất: lần đọc cũ trả về muộn không ghi đè Cài đặt mới hơn.
+  const seq = useRef(0);
   useEffect(() => {
-    const reload = () => { load().then(setInfo).catch(() => {}); };
+    const reload = () => {
+      const n = ++seq.current;
+      load().then((x) => { if (n === seq.current) setInfo(x); }).catch(() => {});
+    };
     reload();
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);

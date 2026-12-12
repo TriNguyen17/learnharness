@@ -26,6 +26,8 @@ function useClaimTexts(s: Session): ClaimTexts {
     if (!key) return;
     let live = true;
     const ids = new Set(key.split(","));
+    // Lần tra mới: lỗi của lần trước không áp cho các id lần này (chúng "đang tải" tới khi có kết quả).
+    setT((old) => (old.status === "ready" && old.failed ? { ...old, failed: false } : old));
     api.graph().then(
       (g) => { if (live) setT({ status: "ready", texts: new Map(g.claims.filter((c) => ids.has(c.id)).map((c) => [c.id, c.text])), looked: ids }); },
       () => { if (live) setT((old) => (old.status === "ready" ? { ...old, failed: true } : { status: "error" })); },
