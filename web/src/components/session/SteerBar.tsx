@@ -1,11 +1,16 @@
 import { CornerDownLeft, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../../../shared/schemas";
 import { api } from "@/api";
 import { cn } from "@/lib/cn";
 import { useStoredState } from "@/lib/stored";
 import { steerHint } from "@/sessionView";
 import { MicButton } from "./Voice";
+
+/** Phần còn lại trong ô sau khi gửi xong tin `sent`: bỏ đúng phần đã gửi, giữ chữ thêm vào trong lúc gửi (đọc bằng micro). */
+export function afterSend(current: string, sent: string): string {
+  return current.startsWith(sent) ? current.slice(sent.length).trimStart() : current;
+}
 
 /**
  * Ô "Hỏi, trả lời hoặc lái bài học…" ở cuối buổi học (như video): gõ tự do bất cứ lúc nào. Lúc đang dạy hay đã xong thì gia
@@ -18,15 +23,22 @@ export function SteerBar({ s }: { s: Session }) {
   const running = s.turn.status === "running";
   // Enter lúc AI đang chạy: giữ chữ và tự gửi ngay khi lượt xong (server từ chối tin nhắn giữa lượt).
   const [queued, setQueued] = useState(false);
+  // Mọi thay đổi bản nháp (gõ phím hay đọc bằng micro) đều hủy lượt gửi đang chờ: Enter lại mới gửi bản mới.
+  const edit = (next: (old: string) => string) => { setText(next); setError(null); setQueued(false); };
+  const latest = useRef(text);
+  latest.current = text;
   const send = async () => {
-    const t = text.trim();
+    const raw = text;
+    const t = raw.trim();
     if (!t || busy) return;
     if (running) return setQueued(true);
     setBusy(true);
     setError(null);
     try {
       await api.message(s.id, t);
-      clearText();
+      // Chỉ bỏ đúng tin vừa gửi; ô không đổi gì thì xóa hẳn bản nháp đã lưu (kể cả khi đã rời trang trong lúc gửi).
+      if (latest.current === raw) clearText();
+      else setText((cur) => afterSend(cur, raw));
     } catch (e) {
       // Gửi lỗi (mất mạng, AI vừa bắt đầu lượt mới…) thì giữ nguyên chữ để gửi lại.
       setError((e as Error).message);
@@ -49,7 +61,7 @@ export function SteerBar({ s }: { s: Session }) {
           aria-label="Hỏi, trả lời hoặc lái bài học"
           value={text}
           // Sửa tin sau khi đã bấm Enter (đang chờ AI xong lượt): hủy lượt gửi chờ, để không tự gửi bản đã sửa. Bấm Enter lại để gửi.
-          onChange={(e) => { setText(e.target.value); setError(null); setQueued(false); }}
+          onChange={(e) => { const v = e.target.value; edit(() => v); }}
           // Đang gửi: không cho gõ thêm, kẻo phần gõ thêm bị xóa cùng tin vừa gửi.
           readOnly={busy}
           rows={Math.min(6, Math.max(1, text.split("\n").length))}
@@ -58,7 +70,7 @@ export function SteerBar({ s }: { s: Session }) {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
           className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 text-[13.5px] text-bright placeholder:text-faint focus:outline-none focus-visible:outline-none"
         />
-        <MicButton onText={(t) => setText((old) => (old.trim() ? `${old.trimEnd()} ${t}` : t))} />
+        <MicButton onText={(t) => edit((old) => (old.trim() ? `${old.trimEnd()} ${t}` : t))} />
         <button type="button" aria-label="Gửi tin nhắn" disabled={busy || queued || !text.trim()} onClick={() => void send()}
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line-strong text-muted transition-colors hover:border-white/30 hover:text-bright disabled:cursor-default disabled:opacity-40">
           {busy || queued ? <Loader2 className="size-3.5 animate-spin" /> : <CornerDownLeft className="size-3.5" />}
