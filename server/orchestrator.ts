@@ -292,7 +292,7 @@ export class Orchestrator {
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
    * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn. continueOf: "Luyện tiếp" một buổi luyện, giữ đúng thứ buổi đó luyện.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null; continueOf?: string }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null; continueOf?: string; keepSet?: boolean }): Promise<Session> {
     if (i.continueOf) return this.continuePractice(i.continueOf);
     const g = await this.graph.load();
     const focus = i.focus?.trim() || null;
@@ -306,7 +306,8 @@ export class Orchestrator {
       const weak = picked.filter((c) => mastery(c) !== "solid");
       picked = (weak.length ? weak : picked).sort((a, b) => (mastery(a) === "shaky" ? 0 : 1) - (mastery(b) === "shaky" ? 0 : 1) || ratio(a) - ratio(b));
     }
-    if (i.interleave) {
+    // keepSet (luyện tiếp): giữ đúng tập đã luyện, không chọn lại theo môn.
+    if (i.interleave && !i.keepSet) {
       // Xen kẽ: lấy lần lượt từ từng môn, tối đa 2 mệnh đề mỗi môn. Chỉ có một môn (lọc theo môn, hoặc mọi mệnh đề yếu
       // cùng môn) thì xen kẽ giữa các mệnh đề và loại bài của môn đó, đủ 5 mệnh đề như buổi luyện thường.
       const groups = new Map<string, typeof picked>();
@@ -342,7 +343,7 @@ export class Orchestrator {
     if (src.kind !== "practice" || !p) throw new InputError("Chỉ luyện tiếp được một buổi luyện.");
     const subjectId = (await this.subjects.resolver())(src);
     if (p.ownProblem) return this.createOwnProblemSession(p.ownProblem, p.focus, p.claimIds, subjectId, src.modelOverride, true);
-    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), ...(p.interleave ? { interleave: true } : {}), model: src.modelOverride });
+    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), ...(p.interleave ? { interleave: true, keepSet: true } : {}), model: src.modelOverride });
   }
 
   /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */

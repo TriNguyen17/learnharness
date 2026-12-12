@@ -306,3 +306,19 @@ test("Luyện tiếp of an interleaved practice stays interleaved, on the same c
   expect([...p.claimIds].sort()).toEqual([...first.claimIds].sort());
   expect(prompt).toContain("xen kẽ");
 });
+
+test("Luyện tiếp of an interleaved practice keeps every claim it had, even when the subjects changed since", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true });
+  await t.orch.idle(s.id);
+  // Buổi xen kẽ có 4 ý: c1–c3 cùng môn, c4 chưa xếp môn (ví dụ môn của nó vừa bị xóa). Chọn lại theo "2 ý mỗi môn" sẽ bớt ý.
+  const saved = (await t.sessions.load(s.id))!;
+  await t.sessions.save({ ...saved, practice: { ...saved.practice!, claimIds: ["c1", "c2", "c3", "c4"] } });
+  t.queue.push(exercise());
+  const next = await t.orch.createPracticeSession({ continueOf: s.id });
+  await t.orch.idle(next.id);
+  const p = (await t.sessions.load(next.id))!.practice!;
+  expect(p.interleave).toBe(true);
+  expect([...p.claimIds].sort()).toEqual(["c1", "c2", "c3", "c4"]);
+});
