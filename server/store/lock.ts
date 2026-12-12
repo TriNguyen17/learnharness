@@ -6,15 +6,14 @@ import { join } from "node:path";
 
 /** Khóa là một thư mục: mkdir là một bước nguyên tử, nên hai server khởi động cùng lúc chỉ một bên tạo được. */
 const LOCK = ".server.lock";
-/** Trong thư mục khóa: pid của server giữ khóa (để báo lỗi và nhận ra server đã chết). */
+/** Trong thư mục khóa: "<pid> <dấu khởi động của tiến trình>" của server giữ khóa. */
 const OWNER = "owner";
-/** Server giữ khóa chạm mtime thư mục khóa mỗi chừng này. */
+/** Server giữ khóa chạm mtime thư mục khóa mỗi chừng này (chỉ dùng khi không nhận diện được tiến trình qua /proc). */
 export const HEARTBEAT_MS = 3_000;
-/**
- * Khóa không được chạm quá chừng này là của server đã chết, kể cả khi PID cũ đã bị một tiến trình khác dùng lại (sau khi
- * khởi động lại WSL): khi đó chỉ nhìn PID thì tưởng server còn sống, app không mở được nữa.
- */
+/** Khi không nhận diện được tiến trình: khóa không được chạm quá chừng này là của server đã chết. */
 export const STALE_MS = 15_000;
+/** Mutex thu hồi khóa bị bỏ lại (tiến trình chết giữa lúc thu hồi) quá chừng này thì gỡ. */
+const RECLAIM_STALE_MS = 10_000;
 
 export class DataDirLocked extends Error {
   constructor(readonly pid: number | null, dir: string) {
@@ -32,13 +31,49 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Dấu khởi động của một tiến trình: trường starttime trong /proc/<pid>/stat (số nhịp từ lúc máy khởi động). Cùng PID mà khác
+ * dấu là tiến trình khác đã dùng lại PID đó. null: không có tiến trình này; undefined: không đọc được /proc (không phải
+ * Linux/WSL), khi đó không nhận diện được.
+ */
+export function processStart(pid: number): string | null | undefined {
+  try {
+    const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Tên tiến trình (trường 2, trong ngoặc) có thể chứa dấu cách: tách sau dấu ")" cuối; starttime là trường 22.
+    const fields = raw.slice(raw.lastIndexOf(")") + 2).split(" ");
+    return fields[19] ?? undefined;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    try {
+      readFileSync("/proc/self/stat");
+      return null;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** Tiến trình có phải một server LearnHarness không (đọc dòng lệnh trong /proc); undefined nếu không biết. */
+function isServer(pid: number): boolean | undefined {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("server/main.ts");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? false : undefined;
+  }
+}
+
 const code = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Holder = { stale: boolean; pid: number | null; ino: number };
+type Opts = {
+  waitMs?: number; pid?: number; staleMs?: number; heartbeatMs?: number;
+  isAlive?: (pid: number) => boolean;
+  identify?: (pid: number) => string | null | undefined;
+  isServerProcess?: (pid: number) => boolean | undefined;
+};
 
 /** Ai đang giữ khóa, và khóa đó đã chết chưa. null: khóa vừa biến mất. */
-async function inspect(path: string, isAlive: (pid: number) => boolean, staleMs: number): Promise<Holder | null> {
+async function inspect(path: string, o: Required<Pick<Opts, "staleMs" | "isAlive" | "identify" | "isServerProcess">>): Promise<{ stale: boolean; pid: number | null } | null> {
   let st;
   try {
     st = await stat(path);
@@ -46,21 +81,31 @@ async function inspect(path: string, isAlive: (pid: number) => boolean, staleMs:
     if (code(e) === "ENOENT") return null;
     throw e;
   }
-  const pidIn = async (file: string) => {
-    const n = Number((await readFile(file, "utf8").catch(() => "")).trim());
-    return Number.isInteger(n) && n > 0 ? n : null;
-  };
-  if (!st.isDirectory()) {
-    // Khóa kiểu cũ (file chứa PID) của bản trước: còn sống thì tôn trọng, không thì thu hồi.
-    const pid = await pidIn(path);
-    const alive = pid !== null && isAlive(pid);
-    return { stale: !alive, pid, ino: st.ino };
+  // Đọc lỗi (khác "không có file") thì không suy ra được gì: coi là khóa còn sống, thà báo lỗi còn hơn cướp khóa.
+  let text: string | null;
+  try {
+    text = await readFile(st.isDirectory() ? join(path, OWNER) : path, "utf8");
+  } catch (e) {
+    if (code(e) !== "ENOENT") return { stale: false, pid: null };
+    text = null;
   }
-  const pid = await pidIn(join(path, OWNER));
-  const beating = Date.now() - st.mtimeMs < staleMs;
-  // Chưa có pid (vừa được tạo, hoặc đọc lỗi): chỉ coi là chết khi đã lâu không được chạm.
-  if (pid === null) return { stale: !beating, pid, ino: st.ino };
-  return { stale: !isAlive(pid) || !beating, pid, ino: st.ino };
+  const [pidText, start] = (text ?? "").trim().split(/\s+/);
+  const n = Number(pidText);
+  const pid = Number.isInteger(n) && n > 0 ? n : null;
+  if (!st.isDirectory()) {
+    // Khóa kiểu file của bản trước (chỉ có PID): còn sống mà đúng là server LearnHarness thì tôn trọng.
+    if (pid === null) return { stale: true, pid };
+    const server = o.isServerProcess(pid);
+    return { stale: server === undefined ? !o.isAlive(pid) : !server || !o.isAlive(pid), pid };
+  }
+  const beating = Date.now() - st.mtimeMs < o.staleMs;
+  // Chưa có owner: đang được tạo, hoặc server chết giữa chừng; chỉ coi là chết khi đã lâu không được chạm.
+  if (pid === null) return { stale: !beating, pid };
+  const now = o.identify(pid);
+  // Nhận diện được tiến trình: chết khi không còn, hay PID đã thuộc tiến trình khác. Còn đúng tiến trình đó thì không bao giờ
+  // cướp khóa, kể cả khi nhịp tim dừng (tiến trình bị treo, máy ngủ).
+  if (start && start !== "-" && now !== undefined) return { stale: now !== start, pid };
+  return { stale: !o.isAlive(pid) || !beating, pid };
 }
 
 /**
@@ -68,35 +113,38 @@ async function inspect(path: string, isAlive: (pid: number) => boolean, staleMs:
  * thư mục (ví dụ `npm run dev` trong lúc app desktop đang chạy) xóa file tạm của video đang chép lời và đánh dấu lượt AI của
  * server đầu là bị gián đoạn, rồi mới báo trùng cổng.
  *
- * Khóa của server đã chết (PID không còn, hoặc quá STALE_MS không được chạm) thì thu hồi: đổi tên sang tên rác (chỉ một bên
- * làm được), kiểm lại đúng là khóa đã xét rồi mới xóa. Server giữ khóa còn sống thì chờ tới `waitMs` (để `tsx watch` kịp tắt
- * bản cũ), quá hạn thì ném DataDirLocked. Mọi vòng thử đều có hạn. Trả hàm nhả khóa, chạy đồng bộ để gọi được trong
- * process.on("exit"); hàm đó chỉ xóa khóa nếu khóa vẫn là của server này.
+ * Server giữ khóa còn sống thì chờ tới `waitMs` (để `tsx watch` kịp tắt bản cũ), quá hạn thì ném DataDirLocked. Khóa của
+ * server đã chết được thu hồi qua một mutex riêng (`.server.lock.reclaim`, cũng tạo bằng mkdir): chỉ một bên được thu hồi,
+ * và bên đó xét lại khóa ngay trong mutex trước khi gỡ. Mọi vòng thử đều có hạn. Trả hàm nhả khóa, chạy đồng bộ để gọi được
+ * trong process.on("exit"); hàm đó chỉ xóa khóa nếu khóa vẫn là của server này.
  */
-export async function lockDataDir(dir: string, opts: {
-  waitMs?: number; isAlive?: (pid: number) => boolean; pid?: number; staleMs?: number; heartbeatMs?: number;
-} = {}): Promise<() => void> {
-  const { waitMs = 3_000, isAlive = pidAlive, pid = process.pid, staleMs = STALE_MS, heartbeatMs = HEARTBEAT_MS } = opts;
+export async function lockDataDir(dir: string, opts: Opts = {}): Promise<() => void> {
+  const o = {
+    waitMs: opts.waitMs ?? 3_000, pid: opts.pid ?? process.pid, staleMs: opts.staleMs ?? STALE_MS,
+    heartbeatMs: opts.heartbeatMs ?? HEARTBEAT_MS, isAlive: opts.isAlive ?? pidAlive,
+    identify: opts.identify ?? processStart, isServerProcess: opts.isServerProcess ?? isServer,
+  };
   const path = join(dir, LOCK);
+  const mutex = `${path}.reclaim`;
   await mkdir(dir, { recursive: true });
-  const deadline = Date.now() + waitMs;
+  const deadline = Date.now() + o.waitMs;
   let holder: number | null = null;
   for (let attempt = 0; ; attempt++) {
     if (attempt > 0 && Date.now() >= deadline) throw new DataDirLocked(holder, dir);
     try {
       await mkdir(path);
-      await writeFile(join(path, OWNER), `${pid}\n`);
+      await writeFile(join(path, OWNER), `${o.pid} ${o.identify(o.pid) ?? "-"}\n`);
       const beat = setInterval(() => {
         const t = new Date();
         utimes(path, t, t).catch((e) => {
           if (code(e) === "ENOENT") console.error(`Khóa thư mục dữ liệu ${path} bị xóa mất; một server khác có thể đang dùng chung dữ liệu.`);
         });
-      }, heartbeatMs);
+      }, o.heartbeatMs);
       beat.unref();
       return () => {
         clearInterval(beat);
         try {
-          if (readFileSync(join(path, OWNER), "utf8").trim() === String(pid)) rmSync(path, { recursive: true, force: true });
+          if (readFileSync(join(path, OWNER), "utf8").trim().split(/\s+/)[0] === String(o.pid)) rmSync(path, { recursive: true, force: true });
         } catch {
           // Khóa không còn hoặc không đọc được: không có gì để nhả.
         }
@@ -104,27 +152,36 @@ export async function lockDataDir(dir: string, opts: {
     } catch (e) {
       if (code(e) !== "EEXIST") throw e;
     }
-    const h = await inspect(path, isAlive, staleMs);
+    const h = await inspect(path, o);
     if (!h) continue;
     holder = h.pid;
     if (!h.stale) {
       await sleep(100);
       continue;
     }
-    // Thu hồi khóa chết: đổi tên trước (chỉ một bên làm được), rồi kiểm lại đó đúng là khóa đã xét.
-    const trash = `${path}.cu-${randomBytes(4).toString("hex")}`;
+    // Thu hồi khóa chết, mỗi lần chỉ một bên: lấy mutex, xét lại khóa ngay trong mutex, rồi mới gỡ.
     try {
-      await rename(path, trash);
+      await mkdir(mutex);
     } catch (e) {
-      if (code(e) === "ENOENT") continue;
-      throw new Error(`Không thu hồi được khóa cũ ${path}: ${(e as Error).message}`);
-    }
-    const moved = await stat(trash).catch(() => null);
-    if (moved && moved.ino !== h.ino) {
-      // Lỡ dời khóa mới của một server vừa thu hồi trước mình: trả lại chỗ cũ, thử lại từ đầu.
-      await rename(trash, path).catch(() => {});
+      if (code(e) !== "EEXIST") throw new Error(`Không thu hồi được khóa cũ ${path}: ${(e as Error).message}`);
+      const m = await stat(mutex).catch(() => null);
+      if (m && Date.now() - m.mtimeMs > RECLAIM_STALE_MS) await rm(mutex, { recursive: true, force: true }).catch(() => {});
+      await sleep(50);
       continue;
     }
-    await rm(trash, { recursive: true, force: true });
+    try {
+      const again = await inspect(path, o);
+      if (again?.stale) {
+        const trash = `${path}.cu-${randomBytes(4).toString("hex")}`;
+        try {
+          await rename(path, trash);
+        } catch (e) {
+          if (code(e) !== "ENOENT") throw new Error(`Không thu hồi được khóa cũ ${path}: ${(e as Error).message}`);
+        }
+        await rm(trash, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(mutex, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
