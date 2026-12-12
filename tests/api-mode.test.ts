@@ -24,3 +24,25 @@ test("the page keeps the mode it first saw; a later status in the other mode blo
   await expect(api.shutdown()).rejects.toMatchObject({ status: 412 });
   expect(sent).toEqual([]);
 });
+
+test("the page takes its mode from the first answer it got, even if its first status read failed", async () => {
+  const sent: (string | null)[] = [];
+  let mode = "demo";
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    sent.push(new Headers(init.headers).get("x-lh-demo"));
+    if (url.endsWith("/status")) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "x-lh-mode": mode } });
+  });
+  const { api, serverModeChanged } = await import("../web/src/api");
+  // Trang Cài đặt tải dữ liệu từ server DEMO; lần đọc trạng thái lỗi.
+  await api.settings();
+  await api.status().catch(() => {});
+  sent.length = 0;
+  await api.shutdown();
+  expect(sent.at(-1)).toBe("1");
+  // Server được thay bằng server thật: phản hồi kế tiếp mang chế độ khác, trang ngừng ghi.
+  mode = "real";
+  await api.settings();
+  expect(serverModeChanged()).toBe(true);
+  await expect(api.shutdown()).rejects.toMatchObject({ status: 412 });
+});

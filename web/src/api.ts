@@ -26,12 +26,16 @@ export class ApiError extends Error {
 }
 
 /**
- * Chế độ server (DEMO hay thật) của trang: lần đọc trạng thái đầu tiên, ứng với dữ liệu trang đã tải; lần đọc sau không ghi
- * đè. Gửi kèm mọi lệnh ghi để server từ chối nếu đã đổi chế độ (412). Một lần đọc sau (ở bất kỳ đâu) thấy chế độ khác, hay
- * server trả 412: trang không ghi gì nữa cho tới khi tải lại.
+ * Chế độ server (DEMO hay thật) của trang: theo phản hồi đầu tiên trang nhận được (mọi phản hồi API mang header x-lh-mode;
+ * /status cũng báo), tức là chế độ của dữ liệu trang đã tải; về sau không ghi đè. Gửi kèm mọi lệnh ghi để server từ chối nếu
+ * đã đổi chế độ (412). Một phản hồi sau thấy chế độ khác, hay server trả 412: trang không ghi gì nữa cho tới khi tải lại.
  */
 let pageDemo: boolean | null = null;
 let modeChanged = false;
+function sawMode(demo: boolean): void {
+  if (pageDemo === null) pageDemo = demo;
+  else if (pageDemo !== demo) markModeChanged();
+}
 const MODE_CHANGED = "Server vừa được bật lại ở chế độ khác (DEMO hay dữ liệu thật) với trang đang hiện. Tải lại trang rồi làm lại.";
 function markModeChanged(): void {
   if (modeChanged) return;
@@ -63,6 +67,8 @@ async function call<T>(method: string, path: string, body?: unknown, extra: { he
     throw new ApiError("Không kết nối được máy chủ LearnHarness. Kiểm tra server còn chạy không.", 0);
   }
   if (r.status === 204) return undefined as T;
+  const mode = r.headers.get("x-lh-mode");
+  if (mode === "demo" || mode === "real") sawMode(mode === "demo");
   const data = await r.json().catch(() => null);
   if (r.status === 412) markModeChanged();
   if (!r.ok) throw new ApiError(data?.error ?? `Lỗi ${r.status}`, r.status);
@@ -79,8 +85,7 @@ export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
   status: () => call<Status>("GET", "/status").then((s) => {
-    if (pageDemo === null) pageDemo = !!s.demo;
-    else if (pageDemo !== !!s.demo) markModeChanged();
+    sawMode(!!s.demo);
     return s;
   }),
   settings: () => call<Settings>("GET", "/settings"),

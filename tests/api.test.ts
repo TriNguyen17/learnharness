@@ -607,6 +607,9 @@ test("a tab that saw a demo server cannot write to a real server started on the 
   const r = await post(real, "1");
   expect(r.status).toBe(412);
   expect((await r.json()).error).toMatch(/dữ liệu thật/);
+  // Mọi phản hồi API mang chế độ của server.
+  expect(r.headers.get("x-lh-mode")).toBe("real");
+  expect((await make(true).request("/api/health")).headers.get("x-lh-mode")).toBe("demo");
   expect((await post(make(true), "0")).status).toBe(412);
   // Đúng chế độ, hoặc trang chưa biết chế độ (chưa đọc được trạng thái): ghi như thường.
   expect((await post(real, "0")).status).toBe(201);
