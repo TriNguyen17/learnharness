@@ -25,6 +25,13 @@ function currentExercise(s: Session) {
 
 /** Giữ nguyên văn 4 vòng nộp–phản hồi gần nhất (8 sự kiện); các vòng trước chỉ tóm tắt, để prompt không phình khi kẹt lâu. */
 const RECENT = 8;
+/** Gợi ý tăng dần theo số lần xin trong một bài: thử tự nhìn ra trước, rồi mới tới kiến thức, rồi mới tới bước giải. */
+const HINT_LADDER = [
+  "Gợi ý mức 1/3: chỉ nói nên quan sát điều gì trong đề hay trong bài làm của họ (một chi tiết, một trường hợp nhỏ, một chỗ đáng ngờ). Chưa nêu kiến thức hay công thức cần dùng.",
+  "Gợi ý mức 2/3: nêu kiến thức hay tiền đề liên quan (có thể là một mệnh đề đang luyện ở trên), chưa nói áp dụng nó vào bước nào.",
+  "Gợi ý mức 3/3: chỉ ra một bước giải cụ thể tiếp theo từ chỗ họ đang đứng. Vẫn không giải hết bài.",
+] as const;
+
 function olderSummary(after: Session["events"]): string {
   const old = after.slice(0, -RECENT);
   if (!old.length) return "";
@@ -64,7 +71,7 @@ export const coach: Role<CoachTurn> = {
           : lastAttempt?.type === "attempt" && lastAttempt.solution
             ? "Người học xin xem lời giải. Trả `verdict: \"gave_up\"`, trình bày lời giải đầy đủ, từng bước trong `solution`, và chỉ ra bước then chốt họ đã thiếu trong `feedback`."
             : lastAttempt?.type === "attempt" && lastAttempt.wantHint
-              ? "Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý tối thiểu trong `hint` để họ đi tiếp một bước. Không lộ lời giải."
+              ? `Người học xin gợi ý. Xét đoạn suy nghĩ mới nhất, rồi cho **một** gợi ý trong \`hint\` để họ đi tiếp một bước. Không lộ lời giải.\n${HINT_LADDER[Math.min(after.filter((e) => e.type === "attempt" && e.wantHint && !e.solution).length, 3) - 1]}`
               : "Xét đoạn suy nghĩ mới nhất: người học đã giải xong chưa (`solved`), đang đi đúng (`progress`), hay lệch hướng (`off_track`). Nhận xét ngắn trong `feedback`; `hint` để trống trừ khi họ lệch hướng.";
     return join([
       `# Buổi luyện tập\nLevel hiện tại: ${p.level}/5. Đã giải được ${p.solved} bài, ${p.attempts} lần nộp, ${p.hintsUsed} gợi ý.${p.interleave ? `\nĐây là buổi luyện xen kẽ${new Set(claims.map((c) => c.subjectId)).size > 1 ? " nhiều môn" : ""}: mỗi bài đổi sang mệnh đề và loại bài khác bài trước, không nói trước bài thuộc mảng nào.` : ""}`,

@@ -322,3 +322,27 @@ test("Luyện tiếp of an interleaved practice keeps every claim it had, even w
   expect(p.interleave).toBe(true);
   expect([...p.claimIds].sort()).toEqual(["c1", "c2", "c3", "c4"]);
 });
+
+test("hints for one problem climb a ladder: what to look at, then the knowledge it uses, then one concrete step", () => {
+  const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 1, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
+  const base = [
+    { id: "x0", at: "t", type: "exercise", exerciseKind: "apply", level: 1, markdown: "bài cũ", claimIds: ["c2"] },
+    { id: "h0", at: "t", type: "attempt", text: "", wantHint: true, solution: false },
+    { id: "k0", at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null },
+    { id: "x1", at: "t", type: "exercise", exerciseKind: "apply", level: 2, markdown: "bài", claimIds: ["c2"] },
+  ];
+  const ask = (n: number) => {
+    const events = [...base];
+    for (let i = 0; i < n; i++) {
+      events.push({ id: `h${i + 1}`, at: "t", type: "attempt", text: "", wantHint: true, solution: false });
+      if (i < n - 1) events.push({ id: `k${i + 1}`, at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null });
+    }
+    const ctx = { session: { events, practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: {} as never, expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
+    return coach.prompt(ctx as never);
+  };
+  // Đếm theo bài hiện tại: gợi ý của bài trước không tính.
+  expect(ask(1)).toContain("Gợi ý mức 1/3");
+  expect(ask(2)).toContain("Gợi ý mức 2/3");
+  expect(ask(3)).toContain("Gợi ý mức 3/3");
+  expect(ask(5)).toContain("Gợi ý mức 3/3");
+});
