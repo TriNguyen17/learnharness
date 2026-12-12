@@ -38,6 +38,8 @@ const StateFile = z.strictObject({
   pendingDeletes: z.array(z.string()).default([]),
   /** Mệnh đề có note cần ghi lại mà chưa ghi được (lượt quét chưa trọn, note đọc lỗi, ghi lỗi): ghi ở lượt sau. */
   dirty: z.array(z.string()).default([]),
+  /** Mệnh đề đã chọn xóa hẳn mà việc xóa chưa xong (gỡ khỏi đồ thị, gỡ thẻ): lượt đồng bộ sau làm nốt. */
+  deleting: z.array(z.string()).default([]),
   lastSync: z.string().nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
@@ -539,13 +541,13 @@ export class ObsidianSync implements Exporter {
       if (action === "delete" && leftover.length) await this.d.cards.unlinkClaims(leftover);
       if (chosen.length && action === "delete") {
         const gone = new Set(chosen);
-        // Bỏ trọn bước suy luận mất tiền đề, không để lại một bước thiếu tiền đề (suy luận sai).
-        const neighbors = await this.d.graph.change((g) => {
-          const r = removeClaims(g, gone);
-          return { graph: { ...g, claims: r.claims, edges: r.edges }, out: r.touched };
-        });
-        await this.d.cards.unlinkClaims(chosen);
-        for (const id of chosen) delete st.claims[id];
+        // Ghi lại việc sắp làm trước khi làm: bị cắt ngang ở bước nào (ghi đồ thị, gỡ thẻ, ghi note hàng xóm) thì lượt đồng
+        // bộ sau vẫn biết để làm nốt, kể cả khi người học đã tải lại trang và không còn thấy mệnh đề trong danh sách chờ.
+        const neighbors = removeClaims(await this.d.graph.load(), gone).touched.filter((id) => !gone.has(id));
+        st.deleting = [...new Set([...st.deleting, ...chosen])];
+        st.dirty = [...new Set([...st.dirty, ...neighbors])];
+        await this.save(st);
+        await this.finishDeletes(st);
         st.pendingDeletes = st.pendingDeletes.filter((id) => !gone.has(id));
         // Chỉ ghi lại đúng các note có liên kết đổi; không lan sang hàng xóm của chúng.
         if (neighbors.length) await this.writeClaims(vault, st, [], sessions, errors, { skip: pulled.unreadable, exact: neighbors });
@@ -564,7 +566,26 @@ export class ObsidianSync implements Exporter {
    * Đọc note mệnh đề có mtime đổi; trả các mệnh đề cần ghi lại (touched) và các mệnh đề có note đọc lỗi ở lượt này
    * (unreadable): lượt này không được ghi đè note đó, vì có thể chứa chỉnh sửa chưa kéo về được. Cập nhật st tại chỗ.
    */
+  /**
+   * Làm nốt các lần xóa hẳn còn dở (st.deleting): gỡ mệnh đề (kèm trọn bước suy luận mất tiền đề) khỏi đồ thị, gỡ liên kết
+   * thẻ, quên note của chúng. Làm lại một bước đã xong thì vô hại.
+   */
+  private async finishDeletes(st: State): Promise<void> {
+    if (!st.deleting.length) return;
+    const gone = new Set(st.deleting);
+    await this.d.graph.change((g) => {
+      if (!g.claims.some((c) => gone.has(c.id))) return { graph: g, out: null };
+      const r = removeClaims(g, gone);
+      return { graph: { ...g, claims: r.claims, edges: r.edges }, out: null };
+    });
+    await this.d.cards.unlinkClaims([...gone]);
+    for (const id of gone) delete st.claims[id];
+    st.deleting = [];
+    await this.save(st);
+  }
+
   private async pullClaims(vault: string, st: State, errors: string[]): Promise<Pulled> {
+    await this.finishDeletes(st).catch((e: Error) => errors.push(`Chưa xóa xong mệnh đề đã chọn xóa: ${e.message}. Sẽ thử lại.`));
     const none = new Set<string>();
     const dir = join(vault, DIR, KNOWLEDGE);
     let listing: string[];

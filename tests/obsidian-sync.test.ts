@@ -457,11 +457,16 @@ test("retrying a delete whose card unlinking failed still unlinks the cards", as
     return t.cards.unlinkClaims(ids);
   }) as typeof t.cards.unlinkClaims;
   const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: flaky, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  const noteB = await t.pathOf(B.id);
+  expect(await readFile(noteB, "utf8")).toContain(claimFileName(A).replace(/\.md$/, ""));
   await rm(await t.pathOf(A.id));
   await sync.pull();
   await sync.resolveDeletes([A.id], "delete").catch(() => {});
-  await sync.resolveDeletes([A.id], "delete");
+  // Sau khi tải lại trang, A không còn trong danh sách chờ để bấm lại: lần đồng bộ kế tiếp tự làm nốt việc xóa.
+  await sync.pull();
   expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
+  // Note B (hàng xóm của A) được ghi lại, không còn link tới A.
+  expect(await readFile(noteB, "utf8")).not.toContain(claimFileName(A).replace(/\.md$/, ""));
 });
 
 test("each line under Tiền đề is one step: shrinking A ∧ B ∧ D to B ∧ D keeps one two-premise step, merging two lines makes one step, splitting makes two", () => {
