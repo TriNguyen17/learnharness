@@ -105,3 +105,16 @@ test("modelLabel adds the full Claude name to an alias and leaves other ids alon
   expect(modelName("opus")).toBe("Opus 5.5");
   expect(modelName("gemini-2.5-pro")).toBe("gemini-2.5-pro");
 });
+
+test("secondary text colours stay readable: faint text has at least WCAG AA contrast (4.5:1) on both dark backgrounds, muted is brighter", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../web/src/styles.css", import.meta.url), "utf8");
+  const color = (name: string) => css.match(new RegExp(`--color-${name}:\\s*(#[0-9a-fA-F]{6})`))![1];
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  for (const bg of ["surface", "void", "raised"]) expect(ratio(color("faint"), color(bg))).toBeGreaterThanOrEqual(4.5);
+  expect(lum(color("muted"))).toBeGreaterThan(lum(color("faint")) * 1.25);
+});

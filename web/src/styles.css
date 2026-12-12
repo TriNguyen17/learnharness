@@ -20,8 +20,9 @@
   /* Chữ dịu: không dùng trắng tinh, tiêu đề chỉ sáng hơn chữ thường một nấc. */
   --color-bright: #d9dde4;
   --color-text: #bfc4cd;
-  --color-muted: #7a8291;
-  --color-faint: #535a67;
+  /* Chữ phụ vẫn phải đọc được: faint đạt tối thiểu 4,5:1 (WCAG AA) trên cả ba nền tối, muted sáng hơn faint một nấc. */
+  --color-muted: #9098a6;
+  --color-faint: #7c8493;
   /* Một màu nhấn hổ phách dịu cho hành động chính và bước đang học; xanh thép cho thông tin phụ. */
   --color-star: #d2a85b;
   --color-star-dim: #d2a85b1c;
