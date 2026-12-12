@@ -618,3 +618,57 @@ test("changing the vault keeps an unfinished delete's card unlinking", async () 
   await sync.pull();
   expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
 });
+
+test("a premise line that is only the conclusion itself, or a cycle sharing nothing with the old step, never removes the old step", () => {
+  const D = claim("dddddd444", "Giới hạn tồn tại");
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const g: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }, { from: C.id, to: D.id }] };
+  const note = renderClaimNote(C, g, new Map(), null);
+  const last = { pre: [A.id, B.id], post: [D.id], steps: [inferenceKey([A.id, B.id], C.id)] };
+  const keys = (r: { graph: GraphData }) => inferencesOf(r.graph.edges).map((x) => inferenceKey(x.premises, x.conclusion));
+  for (const line of [`- [[${name(C)}]]`, `- [[${name(D)}]]`]) {
+    const r = applyClaimNote(g, parseClaimNote(note.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, line)), "now", last);
+    expect(r.errors.length).toBeGreaterThan(0);
+    expect(keys(r)).toContain(inferenceKey([A.id, B.id], C.id));
+  }
+});
+
+test("moving a link from Dẫn tới to Tiền đề reverses the step instead of losing it", () => {
+  const D = claim("dddddd444", "Giới hạn tồn tại");
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const g: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: C.id, to: D.id }] };
+  const note = renderClaimNote(C, g, new Map(), null);
+  expect(note).toContain(`[[${name(D)}]]`);
+  // Bỏ D khỏi "Dẫn tới", thêm D vào "Tiền đề": người học sửa chiều suy luận thành D ⟹ C.
+  const moved = note.replace(`## Dẫn tới\n- [[${name(D)}]]\n`, `## Tiền đề\n- [[${name(D)}]]\n`);
+  expect(moved).not.toBe(note);
+  const r = applyClaimNote(g, parseClaimNote(moved), "now", { pre: [], post: [D.id], steps: [] });
+  expect(r.graph.edges).toEqual([{ from: D.id, to: C.id }]);
+  expect(r.errors).toEqual([]);
+});
+
+test("editing only the learner's notes twice never removes a step the app added that the note did not show yet", async () => {
+  const t = await setup({ version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }], notes: {} });
+  // App thêm bước A ⟹ C nhưng ghi note C lỗi (note vẫn chỉ có A ∧ B).
+  const { chmod } = await import("node:fs/promises");
+  await t.graph.change((g) => ({ graph: { ...g, edges: [...g.edges, { from: A.id, to: C.id }] }, out: null }));
+  await chmod(t.kdir, 0o555);
+  try {
+    await t.sync.exportClaims([C.id]).catch(() => {});
+  } finally {
+    await chmod(t.kdir, 0o755);
+  }
+  const keys = async () => inferencesOf((await t.graph.load()).edges).map((x) => inferenceKey(x.premises, x.conclusion)).sort();
+  const path = await t.pathOf(C.id);
+  for (const note of ["lần một", "lần hai"]) {
+    // Chỉ sửa phần ghi chú riêng; giữ note không được ghi lại (thư mục chỉ đọc) để note vẫn thiếu dòng A ⟹ C.
+    await edit(path, (x) => x.replace("## Ghi chú của tôi\n", `## Ghi chú của tôi\n${note}\n`));
+    await chmod(t.kdir, 0o555);
+    try {
+      await t.sync.pull();
+    } finally {
+      await chmod(t.kdir, 0o755);
+    }
+    expect(await keys()).toEqual([inferenceKey([A.id], C.id), inferenceKey([A.id, B.id], C.id)].sort());
+  }
+});

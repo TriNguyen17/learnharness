@@ -152,7 +152,7 @@ function claimResolver(g: GraphData, files: Record<string, string> = {}): (targe
 export function applyClaimNote(
   g: GraphData, p: ParsedClaimNote, now: string, last: { pre: string[]; post: string[]; steps?: string[] } = { pre: [], post: [] },
   files: Record<string, string> = {},
-): { graph: GraphData; touched: string[]; errors: string[] } {
+): { graph: GraphData; touched: string[]; errors: string[]; shown?: { pre: string[]; post: string[]; steps: string[] } } {
   const id = p.id;
   const c = id ? g.claims.find((x) => x.id === id) : undefined;
   if (!id || !c) return { graph: g, touched: [], errors: [] };
@@ -180,6 +180,14 @@ export function applyClaimNote(
     touched.add(x.conclusion);
   };
 
+  // Mục "Dẫn tới" trước: bỏ link tới t thì bỏ trọn mọi bước tới t có mệnh đề này làm tiền đề. Làm trước khi kiểm vòng của
+  // các dòng tiền đề, để chuyển một link từ "Dẫn tới" sang "Tiền đề" (đảo chiều suy luận) không bị coi là tạo vòng.
+  const post = want(p.conclusions);
+  for (const t of last.post) {
+    if (post.includes(t)) continue;
+    for (const x of stepsTo(t)) if (x.premises.includes(id)) drop(x);
+  }
+
   // Mục "Tiền đề": mỗi dòng là một bước. So tập bước trong note với tập bước app ghi lần trước (theo inferenceKey):
   // bước người học bỏ thì gỡ trọn, bước mới thì thêm đúng như dòng viết. Bước app thêm sau lần ghi trước thì giữ.
   const lines = (p.premiseSteps ?? p.premises.map((x) => [x])).map((targets) => {
@@ -191,11 +199,11 @@ export function applyClaimNote(
   // bị bỏ, và bước nó định thay vẫn được giữ.
   const current = new Set(stepsTo(id).map((x) => keyOf(x.premises)));
   lines.forEach((l, i) => {
-    if (l.unresolved || !l.ids.length) return;
+    if (l.unresolved) return;
     if (l.self) {
       l.bad = true;
       errors.push(`Bỏ qua dòng tiền đề thứ ${i + 1}: có link tới chính mệnh đề "${name(id)}".`);
-    } else if (!lastKeys.has(keyOf(l.ids)) && !current.has(keyOf(l.ids)) && l.ids.some((f) => wouldCycle(edges, f, id))) {
+    } else if (l.ids.length && !lastKeys.has(keyOf(l.ids)) && !current.has(keyOf(l.ids)) && l.ids.some((f) => wouldCycle(edges, f, id))) {
       // Một tiền đề tạo vòng thì bỏ cả dòng: thêm một phần của bước thì các tiền đề còn lại không đủ ra kết luận.
       l.bad = true;
       errors.push(l.ids.length > 1 ? `Bỏ qua dòng tiền đề thứ ${i + 1} có ∧: sẽ tạo vòng tiền đề.` : `Bỏ qua liên kết "${name(l.ids[0])}" → "${name(id)}": sẽ tạo vòng tiền đề.`);
@@ -204,8 +212,9 @@ export function applyClaimNote(
   const noteKeys = new Set(lines.filter((l) => !l.unresolved && !l.bad && l.ids.length).map((l) => keyOf(l.ids)));
   // Dòng có link không nhận ra: không suy ra được bước của dòng đó, nên không gỡ bước nào có thể là nó.
   const unsure = lines.filter((l) => l.unresolved).map((l) => l.ids);
-  // Dòng bị bỏ: không gỡ bước nào có chung tiền đề với nó (đó có thể là bước người học định sửa).
-  const refused = lines.filter((l) => l.bad).map((l) => l.ids);
+  // Có dòng bị bỏ: không biết người học định thay bước nào bằng dòng đó, nên lượt này không gỡ bước tiền đề nào (note được
+  // ghi lại theo đồ thị, người học thấy và sửa lại).
+  const refused = lines.some((l) => l.bad);
   // State cũ không lưu danh sách bước: không biết chắc note đã ghi những bước nào, nên chỉ gỡ bước khi note không còn nhắc
   // tới tiền đề nào của nó (đồ thị có thể đã thêm bước sau lần ghi note đó).
   const mentioned = new Set(lines.flatMap((l) => l.ids));
@@ -213,16 +222,9 @@ export function applyClaimNote(
     const k = keyOf(x.premises);
     if (!lastKeys.has(k) || noteKeys.has(k)) continue;
     if (unsure.some((ids) => ids.every((f) => x.premises.includes(f)))) continue;
-    if (refused.some((ids) => ids.some((f) => x.premises.includes(f)))) continue;
+    if (refused) continue;
     if (!last.steps && x.premises.some((f) => mentioned.has(f))) continue;
     drop(x);
-  }
-
-  // Mục "Dẫn tới": bỏ link tới t thì bỏ trọn mọi bước tới t có mệnh đề này làm tiền đề.
-  const post = want(p.conclusions);
-  for (const t of last.post) {
-    if (post.includes(t)) continue;
-    for (const x of stepsTo(t)) if (x.premises.includes(id)) drop(x);
   }
 
   const have = new Set(stepsTo(id).map((x) => keyOf(x.premises)));
@@ -247,7 +249,10 @@ export function applyClaimNote(
     edges.push({ from: id, to: t });
     touched.add(id).add(t);
   }
-  return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors };
+  // Cấu trúc thật có trong note này (các dòng tiền đề và link "Dẫn tới" áp được): lưu cùng hash của note, để lần sửa sau so
+  // với đúng những gì người học đang thấy, không với cả đồ thị (có thể có bước app thêm mà note chưa hiện).
+  const shown = { pre: [...new Set(lines.filter((l) => !l.unresolved && !l.bad).flatMap((l) => l.ids))], post, steps: [...noteKeys] };
+  return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors, shown };
 }
 
 /**
@@ -652,11 +657,13 @@ export class ObsidianSync implements Exporter {
     edited.sort((a, b) => a.mtime - b.mtime);
     const now = this.now();
     // Không có note nào đổi thì không ghi lại graph.json (lần quét mỗi phút thường là vậy).
+    const shown = new Map<string, { pre: string[]; post: string[]; steps: string[] }>();
     const touched = !edited.length && !firstSeen.length ? [] : await this.d.graph.change((g) => {
       let graph = g;
       const out = new Set<string>();
       for (const { parsed, last } of edited) {
         const r = applyClaimNote(graph, parsed, now, last, files);
+        if (r.shown && parsed.id) shown.set(parsed.id, r.shown);
         graph = r.graph;
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
@@ -670,11 +677,12 @@ export class ObsidianSync implements Exporter {
 
     Object.assign(st.claims, updates);
     const g = await this.d.graph.load();
-    // Note vừa nhập: mốc hash là của nội dung note này, nên cấu trúc bước đi kèm cũng phải là của nó (đồ thị vừa áp xong), không
-    // phải của lần ghi note trước. Ghi lại note lỗi thì lần sau so với đúng bản người học đang thấy (hoàn tác vẫn nhận ra).
-    for (const { parsed } of edited) {
-      const e = st.claims[parsed.id!];
-      if (e) st.claims[parsed.id!] = { ...e, pre: premisesOf(g.edges, parsed.id!), post: conclusionsOf(g.edges, parsed.id!), steps: stepKeys(g.edges, parsed.id!) };
+    // Note vừa nhập: mốc hash là của nội dung note này, nên cấu trúc bước đi kèm cũng phải là cấu trúc có trong chính note đó
+    // (không phải của lần ghi note trước, cũng không phải cả đồ thị). Ghi lại note lỗi thì lần sau so với đúng bản người học
+    // đang thấy: hoàn tác vẫn nhận ra, và bước app thêm mà note chưa hiện vẫn được giữ.
+    for (const [id, s] of shown) {
+      const e = st.claims[id];
+      if (e) st.claims[id] = { ...e, ...s };
     }
     // Note có từ trước khi bật đồng bộ: ghi nhận các cạnh hiện có, để lần sau người học xóa link thì xóa được cạnh.
     for (const p of firstSeen) {
