@@ -26,7 +26,7 @@ import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
 import { RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
-import { extractor } from "./agents/extractor";
+import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
@@ -889,7 +889,10 @@ export class Orchestrator {
       if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt && hasLesson(result.session);
-      const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
+      // Phần học đã ghi hết từ giữa buổi và không còn gì mới (bài giảng, câu kiểm tra đã chấm): đánh dấu đã ghi, không gọi AI.
+      const nothingNew = justDone && !!result.session.graphedThrough && !hasNewToGraph(result.session);
+      if (nothingNew) result.session = { ...result.session, graphedAt: shownAt };
+      const nxt = result.next ?? (justDone && !nothingNew ? { role: "extractor" as const, expect: "extract" as const } : null);
       s = {
         ...result.session,
         usage: [...result.session.usage, usage],

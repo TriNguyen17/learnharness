@@ -67,20 +67,23 @@ export function demoResponder(req: EngineRequest): unknown {
         const labels = [...req.prompt.matchAll(/^## \[(n\d+)\] (.+)$/gm)];
         return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], inferences: [] };
       }
-      return {
-        claims: [
+      {
+        // Chỉ trả mệnh đề của các bước có trong prompt (phần đang ghi), như extractor thật phải làm.
+        const steps = new Set([...req.prompt.matchAll(/^- (n\d+): /gm)].map((m) => m[1]));
+        const claims = [
           { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x.", kind: "concept", nodeId: "n1" },
           { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại.", kind: "concept", nodeId: "n2" },
           { key: "k3", text: "Đạo hàm của $x^2$ là $2x$.", kind: "fact", nodeId: "n3" },
           { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0.", kind: "procedure", nodeId: "n3" },
-        ],
-        same: [],
-        inferences: [
+        ].filter((c) => steps.has(c.nodeId));
+        const keys = new Set(claims.map((c) => c.key));
+        const inferences = [
           { premises: ["k1"], conclusion: "k2" },
           { premises: ["k2"], conclusion: "k4" },
           { premises: ["k4", "k1"], conclusion: "k3" },
-        ],
-      };
+        ].filter((x) => keys.has(x.conclusion) && x.premises.every((p) => keys.has(p)));
+        return { claims, same: [], inferences };
+      }
     case "reader":
       // Đọc khung hình video (server/media/frames.ts): một mục cho mỗi ảnh gửi kèm.
       if ("frames" in ((req.schema as { properties?: object }).properties ?? {})) {

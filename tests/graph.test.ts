@@ -202,3 +202,57 @@ test("removeClaims drops a whole reasoning step when one of its premises goes, s
   expect(inferencesOf(r.edges).map((x) => `${x.premises.join("∧")}>${x.conclusion}`)).toEqual(["D>C", "B>G"]);
   expect([...r.touched].sort()).toEqual(["B", "C", "E", "G", "H"]);
 });
+
+const threeNodes = { message: "", bigPicture: "", metalearning: { why: "", concepts: [], facts: [], procedures: [], how: "" }, nodes: [
+  { id: "a", title: "A", summary: "", dependsOn: [] }, { id: "b", title: "B", summary: "", dependsOn: ["a"] }, { id: "c", title: "C", summary: "", dependsOn: ["b"] },
+] };
+const ev = {
+  ex: (id: string, nodeId: string) => ({ id, at: "t", type: "explanation" as const, nodeId, markdown: "…", isRepair: false, stepSummary: `Học ${nodeId}`, method: null }),
+  q: (id: string, nodeId: string, qid: string, role: "check" | "predict" = "check") => ({ id, at: "t", type: "question" as const, role, nodeId, dimension: null, question: choiceQ({ id: qid }) }),
+  a: (id: string, qid: string, correct: boolean) => ({ id, at: "t", type: "answer" as const, answer: answer({ questionId: qid, choiceIndex: 1, confidence: 80 }), correct }),
+};
+
+test("a mid-lesson extraction only accepts claims of the steps it covers, not of the step in progress or steps not yet taught", () => {
+  const s = makeSession({
+    id: "s1", phase: "teach", currentNodeId: "b", completedNodeIds: ["a"], plan: threeNodes,
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.q("pb", "b", "pb1", "predict"), ev.a("apb", "pb1", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb")],
+  });
+  const out = (nodeId: string | null) => ({ claims: [{ key: "k1", text: "Mệnh đề", kind: "concept", nodeId }], same: [], inferences: [] });
+  expect(extractor.check(ctx(s), out("a") as never)).toEqual([]);
+  expect(extractor.check(ctx(s), out(null) as never)).toEqual([]);
+  expect(extractor.check(ctx(s), out("b") as never).join()).toContain("b");
+  expect(extractor.check(ctx(s), out("c") as never).join()).toContain("c");
+});
+
+test("an old mark left in the middle of a step still counts that step's check, on the claims already written for it", () => {
+  // Bản trước ghi giữa buổi lúc câu kiểm tra b đang chờ: mốc nằm ngay tại câu hỏi đó, câu trả lời nằm sau mốc.
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", true),
+      ev.ex("ec", "c"), ev.q("qc", "c", "cc"), ev.a("ac", "cc", false)],
+  });
+  const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề C", kind: "fact", nodeId: "c" }], same: [], inferences: [] });
+  expect(r.extraction?.claims[0]).toMatchObject({ nodeId: "c", eventId: "ec", evidence: { correct: 0, total: 1 } });
+  expect(r.extraction?.nodeEvidence).toEqual([{ nodeId: "b", correct: 1, total: 1 }]);
+  const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
+  const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
+  expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(m.touched).toContain("x");
+});
+
+test("after everything was written mid-lesson, the closing extraction may add no new claim", () => {
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });
+  expect(extractor.check(ctx(s), { claims: [], same: [], inferences: [] } as never)).toEqual([]);
+  expect(extractor.check(ctx(learned()), { claims: [], same: [], inferences: [] } as never).length).toBeGreaterThan(0);
+});
+
+test("the demo extractor only returns claims of the steps listed in its prompt", async () => {
+  const { demoResponder } = await import("../server/engines/demo");
+  const req = (prompt: string) => ({ role: "extractor", expect: "extract", prompt, system: "", schema: {}, model: null, effort: null, signal: new AbortController().signal, meta: { sessionId: "s", goalType: "deep", currentNodeId: null, nextNodeId: null } });
+  const out = demoResponder(req("# Các bước đã học (id: tiêu đề — tóm tắt bài giảng)\n- n1: Độ dốc — Học n1\n") as never) as { claims: { key: string; nodeId: string | null }[]; inferences: { premises: string[]; conclusion: string }[] };
+  expect(out.claims.map((c) => c.nodeId)).toEqual(["n1"]);
+  expect(out.inferences).toEqual([]);
+  const all = demoResponder(req("# Các bước đã học\n- n1: A — a\n- n2: B — b\n- n3: C — c\n") as never) as { claims: unknown[] };
+  expect(all.claims).toHaveLength(4);
+});

@@ -10,6 +10,11 @@ export type Extraction = {
   same: { key: string; id: string }[];
   /** Bước suy luận giữa key mới hoặc id cũ: các tiền đề cùng nhau dẫn tới kết luận. */
   inferences: { premises: string[]; conclusion: string }[];
+  /**
+   * Kết quả câu kiểm tra của các bước không có mệnh đề mới ở lần này (mệnh đề của bước đó đã ghi từ trước): cộng vào các
+   * mệnh đề đã có của chính buổi và bước đó.
+   */
+  nodeEvidence?: { nodeId: string; correct: number; total: number }[];
 };
 
 /** Trả đồ thị mới (không sửa đồ thị cũ), số mệnh đề thêm mới và các id bị đụng tới. */
@@ -46,6 +51,17 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     keyToId.set(n.key, c.id);
     touched.add(c.id);
     added++;
+  }
+  for (const ne of x.nodeEvidence ?? []) {
+    if (!ne.total || !x.sessionId) continue;
+    for (const c of claims) {
+      if (!c.sources.some((src) => src.sessionId === x.sessionId && src.nodeId === ne.nodeId)) continue;
+      c.evidence.correct += ne.correct;
+      c.evidence.total += ne.total;
+      c.evidence.recent = [...(c.evidence.recent ?? []), ne.correct / ne.total >= SOLID_RATIO].slice(-RECENT_KEEP);
+      c.updatedAt = now;
+      touched.add(c.id);
+    }
   }
   const edges: Edge[] = [...g.edges];
   const known = new Set(inferencesOf(edges).map((x) => inferenceKey(x.premises, x.conclusion)));

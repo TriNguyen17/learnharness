@@ -817,3 +817,24 @@ test("writing to the graph mid-lesson leaves the step in progress for later, so 
   const g = await new GraphStore(t.dir).load();
   expect(g.claims.find((c) => c.text === "Mệnh đề B")!.evidence).toMatchObject({ correct: 1, total: 1 });
 });
+
+test("after writing everything to the graph while wrapping up, finishing the session marks it written without another AI call", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 4; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("wrapup");
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [] });
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  // Không còn output nào cho extractor: nếu app gọi lần nữa thì lượt đó lỗi.
+  s = await step(t, (await t.sessions.load(s.id))!.id, { type: "answers", answers: answersFor((await t.sessions.load(s.id))!) });
+  expect(s.phase).toBe("done");
+  expect(s.turn.status).toBe("idle");
+  expect(s.graphedAt).not.toBeNull();
+  expect(t.engine.calls.filter((c) => c.role === "extractor")).toHaveLength(1);
+});
