@@ -54,14 +54,43 @@ test("a lock folder left by a server of the previous version that is still runni
   const dir = await fresh();
   // Bản trước: thư mục .server.lock chứa "<pid> <dấu khởi động>"; chủ là một server còn sống.
   await mkdir(join(dir, ".server.lock"));
-  await writeFile(join(dir, ".server.lock", "owner"), "4242 x");
-  const err = await lockDataDir(dir, { isServer: (pid) => pid === 4242 }).catch((e) => e);
+  // Chủ: một tiến trình còn sống (tiến trình cha của test), với đúng dấu khởi động của nó.
+  const live = process.ppid;
+  const stat = await readFile(`/proc/${live}/stat`, "utf8");
+  await writeFile(join(dir, ".server.lock", "owner"), `${live} ${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`);
+  const err = await lockDataDir(dir, { isServer: (pid) => pid === live }).catch((e) => e);
   expect(err).toBeInstanceOf(DataDirLocked);
-  expect(err.pid).toBe(4242);
+  expect(err.pid).toBe(live);
   // Chủ không còn là server (đã chết, PID dùng lại): bỏ qua, lấy khóa như thường.
   (await lockDataDir(dir, { isServer: () => false }))();
   // PID cũ trùng PID của chính server mới (máy vừa khởi động lại): không tự chặn mình.
   await writeFile(join(dir, ".server.lock", "owner"), `${process.pid} x`);
+  (await lockDataDir(dir, { isServer: () => true }))();
+});
+
+test("a server of the version that named its lock after the folder path, still running, is respected", async () => {
+  const dir = await fresh();
+  const { createHash } = await import("node:crypto");
+  const { realpath } = await import("node:fs/promises");
+  const { createServer } = await import("node:net");
+  const legacy = createServer((c) => c.end("4243\n"));
+  const name = `\0learnharness-data-${createHash("sha256").update(await realpath(dir)).digest("hex").slice(0, 32)}`;
+  await new Promise<void>((ok) => legacy.listen({ path: name }, ok));
+  try {
+    const err = await lockDataDir(dir).catch((e) => e);
+    expect(err).toBeInstanceOf(DataDirLocked);
+    expect(err.pid).toBe(4243);
+  } finally {
+    legacy.close();
+  }
+  (await lockDataDir(dir))();
+});
+
+test("an old lock owner whose start mark no longer matches its pid (pid reused after a restart) is ignored", async () => {
+  const dir = await fresh();
+  await mkdir(join(dir, ".server.lock"));
+  // PID của tiến trình test còn sống, nhưng dấu khởi động ghi trong owner là của một tiến trình khác đã chết.
+  await writeFile(join(dir, ".server.lock", "owner"), `${process.ppid} 1`);
   (await lockDataDir(dir, { isServer: () => true }))();
 });
 

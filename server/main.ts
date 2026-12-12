@@ -27,11 +27,17 @@ const releaseLock = await lockDataDir(dir).catch((e: unknown) => {
   process.exit(1);
 });
 process.on("exit", releaseLock);
+const port = Number(process.env.LH_PORT ?? 4321);
+// Bản LearnHarness cũ chưa có khóa thư mục dữ liệu không bị khóa ở trên chặn: nếu đã có LearnHarness trả lời trên cổng này thì
+// nhường, trước khi dọn file tạm hay khôi phục lượt dở (có thể là của server đó).
+if (port && (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1_500) }).then((r) => r.ok, () => false))) {
+  console.error(`Đã có một LearnHarness đang chạy ở cổng ${port}. Tắt nó trước, hoặc chạy với LH_PORT và LH_DATA_DIR khác.`);
+  process.exit(1);
+}
 // Thanh bên hỏi trạng thái mỗi 30 giây: nhớ kết quả kiểm Claude Code 5 phút thay vì chạy lại chương trình mỗi lần.
 const claudeStatus = cachedStatus(() => getStatus(execRunner));
 // Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
 setPromptOverrideDir(dir);
-const port = Number(process.env.LH_PORT ?? 4321);
 const hub = new SessionHub();
 // Một GraphStore và một CardStore dùng chung, để mọi lần ghi (học, ôn thẻ, đồng bộ Obsidian) nối đuôi nhau.
 const graph = new GraphStore(dir);

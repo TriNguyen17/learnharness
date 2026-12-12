@@ -1,13 +1,14 @@
 // Khóa thư mục dữ liệu: mỗi thư mục chỉ một server LearnHarness được dùng tại một thời điểm.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
+import { writeTextAtomic } from "./files";
 
 export class DataDirLocked extends Error {
   constructor(readonly pid: number | null, dir: string) {
-    super(`Dữ liệu ở ${dir} đang được một LearnHarness khác dùng${pid ? ` (pid ${pid})` : ""}. Tắt server đó trước, hoặc chạy với LH_DATA_DIR khác.`);
+    super(`Dữ liệu ở ${dir} đang được một LearnHarness khác dùng${pid ? ` (pid ${pid})` : ""}. Tắt server đó trước, hoặc chạy với LH_DATA_DIR khác. Nếu thư mục này là bản chép nguyên của một thư mục dữ liệu khác, xóa file .lh-store-id trong bản chép rồi chạy lại.`);
   }
 }
 
@@ -23,7 +24,8 @@ async function storeId(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, STORE_ID);
   try {
-    await writeFile(path, randomBytes(16).toString("hex"), { flag: "wx" });
+    // Tạo độc quyền mà nguyên tử (ghi file tạm rồi link): bên thua không bao giờ đọc thấy file còn rỗng.
+    await writeTextAtomic(path, randomBytes(16).toString("hex"), undefined, true);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
@@ -32,18 +34,31 @@ async function storeId(dir: string): Promise<string> {
   return id;
 }
 
-/** Hỏi server đang giữ khóa PID của nó (để báo lỗi rõ); không hỏi được thì null. */
-function holderPid(name: string): Promise<number | null> {
+/**
+ * Hỏi tiến trình đang nghe ở tên socket này PID của nó. Không ai nghe: false. Có người nghe mà không trả PID (hết giờ): null.
+ */
+function holderPid(name: string): Promise<number | null | false> {
   return new Promise((ok) => {
     let data = "";
-    const c = createConnection({ path: name });
-    const done = () => { c.destroy(); ok(/^\d+$/.test(data.trim()) ? Number(data.trim()) : null); };
+    let connected = false;
+    const c = createConnection({ path: name }, () => { connected = true; });
+    const done = () => { c.destroy(); ok(!connected ? false : /^\d+$/.test(data.trim()) ? Number(data.trim()) : null); };
     c.setEncoding("utf8");
     c.on("data", (x) => { data += x; });
     c.on("end", done);
     c.on("error", done);
     c.setTimeout(1_000, done);
   });
+}
+
+/** Dấu khởi động của một tiến trình (trường starttime trong /proc/<pid>/stat); null nếu không đọc được. */
+function processStart(pid: number): string | null {
+  try {
+    const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return raw.slice(raw.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Tiến trình có phải một server LearnHarness đang chạy không (đọc dòng lệnh trong /proc). */
@@ -61,9 +76,13 @@ function isServerProcess(pid: number): boolean {
  */
 async function oldServerPid(dir: string, isServer: (pid: number) => boolean): Promise<number | null> {
   const raw = await readFile(join(dir, ".server.lock", "owner"), "utf8").catch(() => readFile(join(dir, ".server.lock"), "utf8")).catch(() => null);
-  const pid = Number(raw?.trim().split(/\s+/)[0]);
-  // PID của chính tiến trình này (máy vừa khởi động lại, PID được dùng lại) không phải server cũ.
-  return Number.isInteger(pid) && pid > 0 && pid !== process.pid && isServer(pid) ? pid : null;
+  const [p, mark] = raw?.trim().split(/\s+/) ?? [];
+  const pid = Number(p);
+  // PID của chính tiến trình này, hay PID nay thuộc tiến trình khác (dấu khởi động không khớp: máy vừa khởi động lại, PID được
+  // dùng lại), không phải server cũ.
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+  if (mark && processStart(pid) !== mark) return null;
+  return isServer(pid) ? pid : null;
 }
 
 /**
@@ -81,13 +100,16 @@ export async function lockDataDir(dir: string, opts: { isServer?: (pid: number) 
     server.once("error", fail);
     server.listen({ path: name }, () => { server.off("error", fail); ok(); });
   }).catch(async (e: NodeJS.ErrnoException) => {
-    if (e.code === "EADDRINUSE") throw new DataDirLocked(await holderPid(name), dir);
+    if (e.code === "EADDRINUSE") throw new DataDirLocked((await holderPid(name)) || null, dir);
     throw e;
   });
-  const old = await oldServerPid(dir, opts.isServer ?? isServerProcess);
+  // Server đời trước đặt tên khóa theo đường dẫn thư mục (chưa có .lh-store-id): còn chạy thì nhường.
+  const pathName = `\0learnharness-data-${createHash("sha256").update(await realpath(dir)).digest("hex").slice(0, 32)}`;
+  const byPath = await holderPid(pathName);
+  const old = byPath !== false ? byPath ?? 0 : await oldServerPid(dir, opts.isServer ?? isServerProcess);
   if (old !== null) {
     server.close();
-    throw new DataDirLocked(old, dir);
+    throw new DataDirLocked(old || null, dir);
   }
   server.unref();
   return () => { server.close(); };
