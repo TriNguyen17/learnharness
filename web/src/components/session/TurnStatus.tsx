@@ -26,7 +26,7 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
 
   if (turn.status === "error") {
     return (
-      <div className="flex items-center gap-3 rounded-md border border-bad/40 bg-bad/10 px-4 py-3">
+      <div role="alert" className="flex items-center gap-3 rounded-md border border-bad/40 bg-bad/10 px-4 py-3">
         <TriangleAlert className="size-4 shrink-0 text-bad" />
         <p className="flex-1 text-[13px]">{turn.error}</p>
         <Button variant="primary" size="sm" onClick={onRetry} disabled={busy}><RotateCcw />Thử lại</Button>
@@ -37,7 +37,8 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
   return (
     <div className="flex items-center gap-3 rounded-md border border-line bg-surface/60 px-4 py-3">
       <span className="label-mono shrink-0">AI</span>
-      <AnimatedShinyText className="flex-1 font-mono text-[12px]">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}…</AnimatedShinyText>
+      {/* Trình đọc màn hình đọc khi việc AI đang làm đổi; đồng hồ nằm ngoài vùng này để không bị đọc lại mỗi giây. */}
+      <span role="status" className="flex-1"><AnimatedShinyText className="font-mono text-[12px]">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}…</AnimatedShinyText></span>
       <span className="tabular text-[11px] text-faint">{String(Math.floor(secs / 60)).padStart(2, "0")}:{String(secs % 60).padStart(2, "0")}</span>
       {stopError && <span role="alert" className="text-[11px] text-bad">{stopError}</span>}
       <button type="button" disabled={stopping === turn.startedAt}

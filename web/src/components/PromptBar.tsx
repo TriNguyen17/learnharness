@@ -124,7 +124,8 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
           </ul>
         )}
 
-        <div className="relative rounded-lg border border-line-strong bg-surface/90 shadow-[0_24px_60px_-24px_#000] backdrop-blur-md">
+        {/* Ô nhập tắt viền focus riêng: khung bao sáng lên thay (người dùng bàn phím thấy đang ở đâu). */}
+        <div className="relative rounded-lg border border-line-strong bg-surface/90 shadow-[0_24px_60px_-24px_#000] backdrop-blur-md transition-colors focus-within:border-star/70 focus-within:ring-1 focus-within:ring-star/40">
           <div className="flex items-end gap-2 p-2 pl-3">
             <textarea
               id="goal"

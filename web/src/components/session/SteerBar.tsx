@@ -43,7 +43,8 @@ export function SteerBar({ s }: { s: Session }) {
   const later = s.phase === "probe" || s.phase === "plan" || s.phase === "report";
   return (
     <div className="sticky bottom-0 z-10 bg-[linear-gradient(transparent,var(--color-void)_35%)] pt-6 pb-4">
-      <div className="flex items-end gap-2 rounded-lg border border-line-strong bg-surface/95 p-2 pl-3 backdrop-blur-md">
+      {/* Ô nhập tắt viền focus riêng: khung bao sáng lên thay. */}
+      <div className="flex items-end gap-2 rounded-lg border border-line-strong bg-surface/95 p-2 pl-3 backdrop-blur-md transition-colors focus-within:border-star/70 focus-within:ring-1 focus-within:ring-star/40">
         <textarea
           aria-label="Hỏi, trả lời hoặc lái bài học"
           value={text}
