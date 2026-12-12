@@ -65,6 +65,7 @@ const sync = new ObsidianSync({
   dir, graph, cards,
   vaultPath: async () => (await loadSettings(dir)).vaultPath,
   sessions: async () => new Map((await sessions.all()).map((s) => [s.id, { title: s.title, createdAt: s.createdAt }])),
+  session: (id) => sessions.load(id),
 });
 const engineFor = createEngineResolver(process.env, keys);
 const orch = new Orchestrator({

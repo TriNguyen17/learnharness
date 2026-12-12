@@ -40,6 +40,8 @@ const StateFile = z.strictObject({
   dirty: z.array(z.string()).default([]),
   /** Mệnh đề đã chọn xóa hẳn mà việc xóa chưa xong (gỡ khỏi đồ thị, gỡ thẻ): lượt đồng bộ sau làm nốt. */
   deleting: z.array(z.string()).default([]),
+  /** Buổi học có note chưa ghi được (lượt quét note buổi chưa trọn, nhiều bản cùng id, ghi lỗi): lượt quét sau ghi lại. */
+  sessionExports: z.array(z.string()).default([]),
   lastSync: z.string().nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
@@ -426,6 +428,8 @@ export class ObsidianSync implements Exporter {
     cards: CardStore;
     /** Tiêu đề và ngày tạo của mọi buổi học, để dựng link tới note buổi học. */
     sessions: () => Promise<SessionMeta>;
+    /** Một buổi học đầy đủ, để ghi lại note buổi đã bị hoãn; thiếu thì không ghi lại được. */
+    session?: (id: string) => Promise<Session | null>;
     now?: () => string;
   }) {}
 
@@ -481,24 +485,45 @@ export class ObsidianSync implements Exporter {
       const vault = await this.d.vaultPath();
       if (!vault || s.kind !== "learn") return;
       const st = await this.loadFor(vault);
-      const dir = join(vault, DIR, SESSIONS);
-      await mkdir(dir, { recursive: true });
-      // Người học có thể vừa đổi tên note buổi mà lượt quét chưa thấy: quét trước, kẻo ghi lại một note mới ở tên cũ.
       const errors: string[] = [];
-      const unsure = await this.pullSessions(vault, st, errors);
-      if (errors.length) st.errors = errors;
-      if (unsure.has(s.id)) return void (await this.save(st));
-      const file = noteFileName(s.title, s.createdAt, s.id);
-      const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
-      const note = userNotesOf(w.text);
-      if (note) st.sessionNotes[s.id] = note;
-      else delete st.sessionNotes[s.id];
-      const before = st.sessions[s.id]?.file;
-      st.sessions[s.id] = { file: w.file, hash: hash(w.text), mtime: w.mtime, pre: [], post: [] };
-      await this.sessionRenamed(st, s.id, before, w.file);
-      await this.save(st);
+      try {
+        await this.writeSession(vault, st, s, errors);
+      } finally {
+        if (errors.length) st.errors = errors;
+        await this.save(st);
+      }
     });
   }
+
+  /**
+   * Ghi note của một buổi học. Chưa ghi được an toàn (note app biết đọc lỗi hay đã mất mà lượt quét chưa trọn, nhiều note cùng
+   * id) thì để id trong sessionExports cho lượt quét sau ghi lại; ghi xong mới bỏ ra. scanned: các buổi chưa ghi được theo
+   * lượt quét vừa làm (không quét lại).
+   */
+  private async writeSession(vault: string, st: State, s: Session, errors: string[], scanned?: Set<string>): Promise<void> {
+    const dir = join(vault, DIR, SESSIONS);
+    await mkdir(dir, { recursive: true });
+    st.sessionExports = [...new Set([...st.sessionExports, s.id])];
+    let unsure = scanned;
+    if (!unsure) {
+      // Note app biết còn đó và vẫn là note của buổi này: ghi thẳng vào đó, không quét cả thư mục mỗi lần lưu buổi. Còn lại
+      // (người học có thể vừa đổi tên note mà lượt quét chưa thấy) thì quét trước, kẻo ghi lại một note mới ở tên cũ.
+      const prev = st.sessions[s.id];
+      const known = prev ? await readOrNull(join(dir, prev.file)).catch(() => null) : null;
+      unsure = known !== null && frontmatterId(known) === s.id ? new Set() : await this.pullSessions(vault, st, errors);
+    }
+    if (unsure.has(s.id)) return;
+    const file = noteFileName(s.title, s.createdAt, s.id);
+    const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
+    const note = userNotesOf(w.text);
+    if (note) st.sessionNotes[s.id] = note;
+    else delete st.sessionNotes[s.id];
+    const before = st.sessions[s.id]?.file;
+    st.sessions[s.id] = { file: w.file, hash: hash(w.text), mtime: w.mtime, pre: [], post: [] };
+    await this.sessionRenamed(st, s.id, before, w.file);
+    st.sessionExports = st.sessionExports.filter((x) => x !== s.id);
+  }
+
 
   /** Trước khi ghi đè, kéo các chỗ người học vừa sửa về; rồi ghi note của các mệnh đề và hàng xóm. */
   exportClaims(ids: string[]): Promise<void> {
@@ -524,7 +549,23 @@ export class ObsidianSync implements Exporter {
       try {
         const pulled = await this.pullClaims(vault, st, errors);
         await this.writeRound(vault, st, once(this.d.sessions), errors, pulled);
-        await this.pullSessions(vault, st, errors);
+        const unsure = await this.pullSessions(vault, st, errors);
+        // Note buổi học đã bị hoãn ghi: ghi lại khi lượt quét này đã chắc note nào là của buổi đó.
+        for (const id of [...st.sessionExports]) {
+          if (unsure.has(id)) continue;
+          let s: Session | null | undefined;
+          try {
+            s = await this.d.session?.(id);
+          } catch (e) {
+            errors.push(`Chưa ghi được note của một buổi học: không đọc được buổi học (${(e as Error).message}). Sẽ thử lại.`);
+            continue;
+          }
+          if (!s || s.kind !== "learn") {
+            if (this.d.session) st.sessionExports = st.sessionExports.filter((x) => x !== id);
+            continue;
+          }
+          await this.writeSession(vault, st, s, errors, unsure).catch((e: Error) => errors.push(`Chưa ghi được note buổi học "${s.title}": ${e.message}. Sẽ thử lại.`));
+        }
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
       }
@@ -744,18 +785,25 @@ export class ObsidianSync implements Exporter {
    * Đọc các note buổi học có thay đổi: phần ghi chú của người học, và tên thật của note (người học đổi tên trong Obsidian).
    * Gom theo id buổi: note app biết còn nguyên, hay còn là note của buổi này, thì bản trùng id (bản sao, file xung đột của
    * dịch vụ đồng bộ) bị bỏ qua. Note app biết không còn là note của buổi (đã đổi tên, tên cũ nay là file khác) thì theo note
-   * cùng id còn lại; nhiều bản thì chọn bản giữ nguyên nội dung đã biết. Không chọn được: giữ nguyên, báo lỗi, và trả id đó để
-   * lượt ghi note buổi bỏ qua (kẻo tạo thêm một note nữa).
+   * cùng id duy nhất còn lại. Nhiều bản, hay lượt quét chưa trọn: giữ nguyên (nhiều bản thì báo lỗi), và trả id đó để lượt ghi
+   * note buổi chờ (kẻo tạo thêm một note nữa).
    */
   private async pullSessions(vault: string, st: State, errors: string[]): Promise<Set<string>> {
     const dir = join(vault, DIR, SESSIONS);
+    let listingFailed = false;
     const listing = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== "ENOENT" || Object.keys(st.sessions).length) errors.push(`Không đọc được thư mục ${dir}: ${e.message}`);
+      if (e.code !== "ENOENT" || Object.keys(st.sessions).length) {
+        errors.push(`Không đọc được thư mục ${dir}: ${e.message}`);
+        listingFailed = true;
+      }
       return [] as string[];
     });
     const { same, changed, unreadable } = await scanNotes(dir, listing, st.sessions);
     for (const u of unreadable) errors.push(`Không đọc được note "${u.file}": ${u.error}. Giữ nguyên, sẽ thử lại ở lần quét sau.`);
     const unreadableFiles = new Set(unreadable.map((u) => u.file));
+    // Chưa đọc trọn thư mục (liệt kê lỗi, có file đọc lỗi chưa biết là note của buổi nào): note của một buổi có thể nằm trong
+    // phần chưa đọc, nên chưa theo note nào khác ngoài note app biết.
+    const incomplete = listingFailed || unreadable.some((u) => !u.id);
     const byId = new Map<string, typeof changed>();
     for (const n of changed) {
       const id = frontmatterId(n.raw);
@@ -764,23 +812,33 @@ export class ObsidianSync implements Exporter {
     const unsure = new Set<string>();
     for (const [id, notes] of byId) {
       const prev = st.sessions[id];
-      // Note app biết còn nguyên (bản kia là bản trùng), hay đọc lỗi (chưa biết còn là note của buổi không): chưa đổi gì.
-      if (prev && (same.includes(id) || unreadableFiles.has(prev.file))) continue;
-      const own = prev && notes.find((n) => n.file === prev.file);
-      const unchanged = prev ? notes.filter((n) => hash(n.raw) === prev.hash) : [];
-      const pick = own ?? (notes.length === 1 ? notes[0]
-        : !prev ? [...notes].sort((a, b) => a.file.length - b.file.length || (a.file < b.file ? -1 : 1))[0]
-        : unchanged.length === 1 ? unchanged[0] : null);
-      if (!pick) {
+      // Note app biết còn nguyên: bản kia là bản trùng, không đổi gì.
+      if (prev && same.includes(id)) continue;
+      // Note app biết đọc lỗi: chưa biết nó còn là note của buổi này không, chờ lượt sau.
+      if (prev && unreadableFiles.has(prev.file)) {
         unsure.add(id);
-        errors.push(`Có ${notes.length} note cùng một buổi học (${notes.map((n) => `"${n.file}"`).join(", ")}) mà note "${prev!.file}" không còn: không biết bản nào là note thật. Giữ một bản, xóa các bản thừa.`);
         continue;
       }
+      const own = prev && notes.find((n) => n.file === prev.file);
+      if (!own && (incomplete || notes.length > 1)) {
+        // Nhiều bản cùng id mà không có note app biết (hay chưa đọc trọn thư mục): không đoán bản nào là thật, kể cả theo nội
+        // dung (bản sao có từ trước vẫn mang đúng nội dung cũ) hay theo tên.
+        unsure.add(id);
+        if (notes.length > 1) errors.push(`Có ${notes.length} note cùng một buổi học (${notes.map((n) => `"${n.file}"`).join(", ")}): không biết bản nào là note thật. Giữ một bản, xóa các bản thừa.`);
+        continue;
+      }
+      const pick = own || notes[0];
       const note = userNotesOf(pick.raw);
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
       st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
       await this.sessionRenamed(st, id, prev?.file, pick.file);
+    }
+    // Note app biết không còn (hay đọc lỗi) mà không thấy note nào khác của buổi: lượt quét chưa trọn thì có thể nó nằm trong
+    // phần chưa đọc, nên chưa ghi note mới cho buổi đó.
+    for (const [id, e] of Object.entries(st.sessions)) {
+      if (same.includes(id) || byId.has(id)) continue;
+      if (incomplete || unreadableFiles.has(e.file)) unsure.add(id);
     }
     return unsure;
   }

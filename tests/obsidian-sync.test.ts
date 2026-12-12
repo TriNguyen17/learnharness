@@ -8,6 +8,7 @@ import { claimFileName, renderClaimNote } from "../server/obsidian";
 import { ObsidianSync, applyClaimNote, parseClaimNote } from "../server/obsidian-sync";
 import { CardStore } from "../server/store/cards";
 import { GraphStore } from "../server/store/graph";
+import type { Session } from "../shared/schemas";
 import { makeSession } from "./helpers";
 
 const claim = (id: string, text: string, over: Partial<Claim> = {}): Claim => ({
@@ -33,12 +34,14 @@ async function setup(g: GraphData = { version: 1, claims: [A, B, C], edges: [{ f
   await graph.change(() => ({ graph: g, out: null }));
   const cards = new CardStore(dir);
   const sessions = new Map<string, { title: string; createdAt: string }>();
-  const sync = new ObsidianSync({ dir, graph, cards, vaultPath: async () => vault, sessions: async () => sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  // Buổi học đầy đủ, để lượt đồng bộ ghi lại được note buổi đã bị hoãn.
+  const full = new Map<string, Session>();
+  const sync = new ObsidianSync({ dir, graph, cards, vaultPath: async () => vault, sessions: async () => sessions, session: async (id) => full.get(id) ?? null, now: () => "2026-12-11T00:00:00.000Z" });
   const kdir = join(vault, "LearnHarness", "Kiến thức");
   const fileOf = async (id: string) => (await readdir(kdir)).find((f) => f.includes(`(${id.slice(0, 6)})`));
   const pathOf = async (id: string) => join(kdir, (await fileOf(id))!);
   await sync.exportClaims([A.id, B.id, C.id]);
-  return { dir, vault, graph, cards, sync, kdir, fileOf, pathOf, sessions };
+  return { dir, vault, graph, cards, sync, kdir, fileOf, pathOf, sessions, full };
 }
 
 test("parseClaimNote reads back what renderClaimNote writes", () => {
@@ -754,6 +757,7 @@ async function sessionSetup() {
   const A2 = { ...A, sources: [{ sessionId: s.id, nodeId: null, eventId: null }] };
   const t = await setup({ version: 1, claims: [A2, B, C], edges: [], notes: {} });
   t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  t.full.set(s.id, s);
   await t.sync.exportSession(s);
   await t.sync.pull();
   const sdir = join(t.vault, "LearnHarness", "Buổi học");
@@ -771,9 +775,78 @@ test("a session note renamed while a sync-conflict copy with older notes exists:
     // Bản xung đột mang ghi chú cũ; rồi người học đổi tên note thật.
     await writeFile(join(t.sdir, conflictName), t.withNote(old, "ghi chú cũ"));
     await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+    // Hai bản cùng id mà note app biết đã mất: không đoán, báo xung đột (dù bản nào được đọc trước), giữ ghi chú đã biết.
+    expect((await t.sync.pull()).errors.join("\n")).toContain("không biết bản nào là note thật");
+    expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú mới");
+    await rm(join(t.sdir, conflictName));
     expect((await t.sync.pull()).errors).toEqual([]);
     expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú mới");
   }
+});
+
+test("a copy that still holds the known content is not taken for the session note when the real one is renamed and edited", async () => {
+  const t = await sessionSetup();
+  await writeFile(join(t.sdir, "X.md"), await readFile(join(t.sdir, t.orig), "utf8"));
+  await t.sync.pull();
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Bản chính.md"));
+  await edit(join(t.sdir, "Bản chính.md"), (x) => t.withNote(x, "NEW"));
+  expect((await t.sync.pull()).errors.join("\n")).toContain("không biết bản nào là note thật");
+  expect((await t.sync.sessionNotes())[t.s.id]).toBeUndefined();
+  await rm(join(t.sdir, "X.md"));
+  await t.sync.pull();
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("NEW");
+});
+
+test("a new vault holding two notes of one session reports the conflict instead of picking one by name", async () => {
+  const t = await sessionSetup();
+  const raw = await readFile(join(t.sdir, t.orig), "utf8");
+  await writeFile(join(t.sdir, t.orig), t.withNote(raw, "bản chính"));
+  await writeFile(join(t.sdir, "X.md"), t.withNote(raw, "bản cũ"));
+  const moved = await mkdtemp(join(tmpdir(), "lh-vault-moi-"));
+  const { cp } = await import("node:fs/promises");
+  await cp(join(t.vault, "LearnHarness"), join(moved, "LearnHarness"), { recursive: true });
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => moved, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  expect((await sync.pull()).errors.join("\n")).toContain("không biết bản nào là note thật");
+  expect((await sync.sessionNotes())[t.s.id]).toBeUndefined();
+});
+
+test("a renamed session note that cannot be read yet is not replaced by a new note at the old name", async () => {
+  const t = await sessionSetup();
+  const { chmod } = await import("node:fs/promises");
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+  await edit(join(t.sdir, "Tên mới.md"), (x) => t.withNote(x, "ghi chú mới"));
+  await chmod(join(t.sdir, "Tên mới.md"), 0o000);
+  const s2 = { ...t.s, phase: "done" as const };
+  t.full.set(t.s.id, s2);
+  await t.sync.exportSession(s2);
+  expect((await readdir(t.sdir)).filter((f) => f.endsWith(".md"))).toEqual(["Tên mới.md"]);
+  await chmod(join(t.sdir, "Tên mới.md"), 0o644);
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú mới");
+  // Lần ghi note buổi bị hoãn được làm nốt ở lượt quét đó: note mang trạng thái mới, vẫn giữ ghi chú.
+  const [only] = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  const text = await readFile(join(t.sdir, only), "utf8");
+  expect(text).toContain("phase: done");
+  expect(text).toContain("ghi chú mới");
+});
+
+test("a session note export held back by a conflict is written once the conflict is resolved, even after a restart", async () => {
+  const t = await sessionSetup();
+  const old = await readFile(join(t.sdir, t.orig), "utf8");
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+  await edit(join(t.sdir, "Tên mới.md"), (x) => t.withNote(x, "bản một"));
+  await writeFile(join(t.sdir, "xung dot.md"), t.withNote(old, "bản hai"));
+  const s2 = { ...t.s, phase: "done" as const };
+  t.full.set(t.s.id, s2);
+  await t.sync.exportSession(s2);
+  await rm(join(t.sdir, "xung dot.md"));
+  // Khởi động lại: một đối tượng đồng bộ mới, cùng thư mục dữ liệu.
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => t.sessions, session: async (id) => t.full.get(id) ?? null, now: () => "2026-12-11T00:00:00.000Z" });
+  expect((await sync.pull()).errors).toEqual([]);
+  const [only] = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  const text = await readFile(join(t.sdir, only), "utf8");
+  expect(text).toContain("phase: done");
+  expect(text).toContain("bản một");
 });
 
 test("a session note renamed, then a personal note made at the old name: the renamed note is still followed", async () => {
