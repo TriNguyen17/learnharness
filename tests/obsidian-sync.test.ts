@@ -564,3 +564,16 @@ test("renaming a session rewrites the links in the claim notes that came from it
   expect(note).toContain("Đổi tên");
   expect(note).not.toContain("Hiểu đạo hàm");
 });
+
+test("a sync with nothing to write does not load the session list", async () => {
+  const t = await setup();
+  let loads = 0;
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => { loads++; return t.sessions; }, now: () => "2026-12-11T00:00:00.000Z" });
+  await sync.pull();
+  await sync.pull();
+  expect(loads).toBe(0);
+  // Có chỉnh sửa cần ghi lại thì mới tải.
+  await edit(await t.pathOf(A.id), (x) => x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  await sync.pull();
+  expect(loads).toBeGreaterThan(0);
+});

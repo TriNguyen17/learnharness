@@ -57,6 +57,12 @@ export const MAX_CLAIM_TEXT = 500;
 export const SYNC_FILE = "obsidian-sync.json";
 const hash = (t: string) => createHash("sha1").update(t).digest("hex");
 type SessionMeta = Map<string, { title: string; createdAt: string }>;
+/** Danh sách buổi học chỉ tải khi thật sự ghi note (đọc mọi file buổi học tốn kém với vài nghìn buổi); tải một lần mỗi lượt. */
+type LoadSessions = () => Promise<SessionMeta>;
+const once = (load: () => Promise<SessionMeta>): LoadSessions => {
+  let p: Promise<SessionMeta> | null = null;
+  return () => (p ??= load());
+};
 
 const ID = /^[A-Za-z0-9_-]+$/;
 
@@ -471,7 +477,7 @@ export class ObsidianSync implements Exporter {
       const st = await this.loadFor(vault);
       const errors: string[] = [];
       const pulled = await this.pullClaims(vault, st, errors);
-      await this.writeRound(vault, st, await this.d.sessions(), errors, pulled, ids);
+      await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
       if (errors.length) st.errors = errors;
       await this.save(st);
     });
@@ -486,7 +492,7 @@ export class ObsidianSync implements Exporter {
       const errors: string[] = [];
       try {
         const pulled = await this.pullClaims(vault, st, errors);
-        await this.writeRound(vault, st, await this.d.sessions(), errors, pulled);
+        await this.writeRound(vault, st, once(this.d.sessions), errors, pulled);
         await this.pullSessions(vault, st, errors);
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
@@ -524,7 +530,7 @@ export class ObsidianSync implements Exporter {
       const errors: string[] = [];
       // Kéo chỉnh sửa mới trong vault về trước khi ghi bất kỳ note nào, để không ghi đè lên chúng.
       const pulled = await this.pullClaims(vault, st, errors);
-      const sessions = await this.d.sessions();
+      const sessions = once(this.d.sessions);
       if (!pulled.complete) {
         // Chưa đọc trọn thư mục: không biết chắc note nào còn, note nào mất, nên chưa xóa hay khôi phục gì.
         errors.push("Chưa đọc trọn thư mục note trong vault; chưa xóa hay khôi phục, hãy thử lại sau.");
@@ -710,7 +716,7 @@ export class ObsidianSync implements Exporter {
    * Ghi note sau khi đã kéo chỉnh sửa (pulled): `ids` kèm hàng xóm (thay đổi từ app), cùng pulled.touched và các note còn nợ
    * (st.dirty) đúng như vậy, không kèm hàng xóm. Lượt quét chưa trọn thì không ghi gì, chỉ ghi nợ cho lượt sau.
    */
-  private async writeRound(vault: string, st: State, sessions: SessionMeta, errors: string[], pulled: Pulled, ids: string[] = []): Promise<void> {
+  private async writeRound(vault: string, st: State, sessions: LoadSessions, errors: string[], pulled: Pulled, ids: string[] = []): Promise<void> {
     if (!pulled.complete) {
       // Nợ được ghi đúng từng mệnh đề (không lan sang hàng xóm), nên tính sẵn hàng xóm của ids ngay bây giờ: note ở đầu kia
       // của cạnh mới cũng cần ghi lại link.
@@ -727,7 +733,7 @@ export class ObsidianSync implements Exporter {
    * opts.exact: ghi đúng các mệnh đề này, không kèm hàng xóm. opts.skip: không được ghi ở lượt này (note đọc lỗi, có thể chứa
    * chỉnh sửa chưa kéo về); chúng vào danh sách nợ (st.dirty), cũng như note ghi lỗi.
    */
-  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[], opts: { skip?: Set<string>; exact?: string[] } = {}): Promise<void> {
+  private async writeClaims(vault: string, st: State, ids: string[], sessions: LoadSessions, errors: string[], opts: { skip?: Set<string>; exact?: string[] } = {}): Promise<void> {
     const exact = opts.exact ?? [];
     if (!ids.length && !exact.length) return;
     const dir = join(vault, DIR, KNOWLEDGE);
@@ -741,7 +747,7 @@ export class ObsidianSync implements Exporter {
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
     // Link tới note buổi học theo tên file thật đã ghi (có thể là tên cũ), không suy lại từ tiêu đề.
-    const meta = new Map([...sessions].map(([id, m]) => [id, { ...m, file: st.sessions[id]?.file }]));
+    const meta = new Map([...(await sessions())].map(([id, m]) => [id, { ...m, file: st.sessions[id]?.file }]));
     for (const c of g.claims) {
       if (!want.has(c.id) || st.pendingDeletes.includes(c.id)) continue;
       const file = fileOf(c);
