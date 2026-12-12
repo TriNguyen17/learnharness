@@ -252,7 +252,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     if (drafting && !eventId) document.getElementById("draft")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [drafting, eventId]);
 
-  if (!s && loadError) return <div className="flex h-screen flex-col items-center justify-center gap-3 text-muted"><p>{loadError}</p><a href="#/" className="text-sm underline">Về trang chủ</a></div>;
+  if (!s && loadError) return <div className="flex h-screen flex-col items-center justify-center gap-3 text-muted"><p className="max-w-xl text-center">{loadError}</p><div className="flex gap-4 text-sm"><button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>Thử lại</button><a href="#/" className="underline">Về trang chủ</a></div></div>;
   if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
 
   /** Gửi một thao tác; trả false nếu server từ chối hoặc mất mạng (lỗi đã hiện), để nơi gọi giữ nguyên chữ đang viết. */
