@@ -213,6 +213,22 @@ test("a note the learner creates at the name of a new note just before it is wri
   expect(await readFile(target, "utf8")).toBe("File của tôi.\n");
 });
 
+test("a write put off because the folder could not be listed still updates the neighbours' links later", async () => {
+  const t = await claimSetup("vault-defer");
+  const B = { ...t.A, id: "bbbbbb222", text: "Tích phân là diện tích có dấu" };
+  await t.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, B], edges: [{ from: t.A.id, to: B.id }] }, out: null }));
+  let n = 0;
+  fault((fn, args) => { if (fn === "readdir" && String(args[0]) === t.kdir && n++ === 0) throw errno("EIO"); });
+  try {
+    await t.sync.exportClaims([B.id]);
+  } finally {
+    fault();
+  }
+  await t.sync.pull();
+  // Note A phải có mục "Dẫn tới" trỏ tới B, như khi B được ghi ngay.
+  expect(await readFile(join(t.kdir, t.file), "utf8")).toContain("Tích phân là diện tích có dấu");
+});
+
 test("if the notes folder cannot be listed once, nothing is written that round, and the edit is pulled on the next one", async () => {
   const t = await claimSetup("vault-scan");
   const path = join(t.kdir, t.file);

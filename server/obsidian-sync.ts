@@ -670,7 +670,11 @@ export class ObsidianSync implements Exporter {
    */
   private async writeRound(vault: string, st: State, sessions: SessionMeta, errors: string[], pulled: Pulled, ids: string[] = []): Promise<void> {
     if (!pulled.complete) {
-      st.dirty = [...new Set([...st.dirty, ...ids, ...pulled.touched])];
+      // Nợ được ghi đúng từng mệnh đề (không lan sang hàng xóm), nên tính sẵn hàng xóm của ids ngay bây giờ: note ở đầu kia
+      // của cạnh mới cũng cần ghi lại link.
+      const g = ids.length ? await this.d.graph.load() : null;
+      const near = g ? g.edges.filter((e) => ids.includes(e.from) || ids.includes(e.to)).flatMap((e) => [e.from, e.to]) : [];
+      st.dirty = [...new Set([...st.dirty, ...ids, ...near, ...pulled.touched])];
       if (st.dirty.length) errors.push("Chưa đọc trọn thư mục note trong vault; hoãn ghi note tới lần đồng bộ sau.");
       return;
     }
