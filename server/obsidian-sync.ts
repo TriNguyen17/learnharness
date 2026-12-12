@@ -3,8 +3,8 @@
 // Chiều về: note mệnh đề có mã băm khác bản đã ghi là do người học sửa; app đọc lại câu mệnh đề,
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
-import { createHash } from "node:crypto";
-import { mkdir, readdir, stat, unlink } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
@@ -189,12 +189,39 @@ export function applyClaimNote(
  * để giữ phần ghi chú của người học, rồi xóa file cũ (chỉ khi đó là note của app).
  */
 async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string): Promise<{ text: string; mtime: number }> {
+  if (prevFile && prevFile !== file && sameName(prevFile, file) && (await renameCase(dir, prevFile, file))) {
+    const path = join(dir, file);
+    const text = await writeManaged(path, render);
+    return { text, mtime: (await stat(path)).mtimeMs };
+  }
   const old = prevFile && prevFile !== file ? await readOrNull(join(dir, prevFile)) : null;
   const carry = old !== null && isManaged(old) ? old : null;
   const path = join(dir, file);
   const text = await writeManaged(path, (ex) => render(ex ?? carry));
   if (carry !== null) await unlink(join(dir, prevFile!)).catch(() => {});
   return { text, mtime: (await stat(path)).mtimeMs };
+}
+
+/** Hai tên chỉ khác hoa/thường hay dạng Unicode (NFC/NFD): trên ổ Windows hay macOS đó là cùng một file. */
+const sameName = (a: string, b: string): boolean => a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase();
+
+/**
+ * Đổi tên note sang tên chỉ khác hoa/thường, qua một tên tạm để ổ không phân biệt hoa thường cũng nhận cách viết mới.
+ * Không theo cách thường (ghi tên mới rồi xóa tên cũ): trên ổ đó, xóa tên cũ là xóa luôn note vừa ghi cùng ghi chú của người
+ * học. Trả false (để ghi theo cách thường) khi note cũ không còn, không phải note của app, hoặc tên mới là một file khác hẳn
+ * (ổ phân biệt hoa thường và đã có file đó).
+ */
+async function renameCase(dir: string, prevFile: string, file: string): Promise<boolean> {
+  const from = join(dir, prevFile);
+  const to = join(dir, file);
+  const old = await readOrNull(from);
+  if (old === null || !isManaged(old)) return false;
+  const [a, b] = await Promise.all([stat(from), stat(to).catch(() => null)]);
+  if (b && (a.ino !== b.ino || a.dev !== b.dev)) return false;
+  const tmp = join(dir, `.${randomBytes(4).toString("hex")}.doi-ten.tmp`);
+  await rename(from, tmp);
+  await rename(tmp, to);
+  return true;
 }
 
 /**
