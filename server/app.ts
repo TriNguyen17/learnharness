@@ -25,7 +25,7 @@ import { engineModels } from "./engines/models";
 import { MAIN_ROLES, checkSessionModel } from "../shared/session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
-import { CardInput, CardNotFound, CardStore, ReviewConflict } from "./store/cards";
+import { CardInput, CardNotFound, CardStore, ReviewConflict, type Card } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
@@ -375,25 +375,34 @@ export function createApp(d: AppDeps): Hono {
     await cards.remove(c.req.param("id"));
     return c.json({ ok: true });
   });
+  /**
+   * Ghi vào đồ thị các kết quả ôn đã lưu trong thẻ mà đồ thị chưa nhận. Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là
+   * đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, nên ghi lại không cộng hai lần.
+   */
+  const settleReviews = async (card: Card) => {
+    for (const p of card.pending ?? []) {
+      await d.orch.recordEvidence([p.claimId], p.correct, p.op);
+      await cards.settled(card.id, p.op);
+    }
+  };
+  // Kết quả ôn bị bỏ dở lần trước (ghi đồ thị lỗi, tắt server): ghi nốt khi server chạy.
+  void cards.all().then(async (all) => { for (const x of all) await settleReviews(x); }).catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
     const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
-    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, để ghi lại
-    // (sau khi lần trước lưu thẻ xong mà ghi đồ thị lỗi) không cộng hai lần.
-    const evidence = (claimId: string | null, op: string) => (claimId ? d.orch.recordEvidence([claimId], rating >= 3, op) : Promise.resolve());
     let card;
     try {
       card = await cards.review(c.req.param("id"), rating, new Date(), reps);
     } catch (e) {
       if (!(e instanceof ReviewConflict)) throw e;
-      // Thẻ đã được chấm đúng một lần từ trạng thái này (lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt
-      // kết quả vào đồ thị trước khi báo "đã chấm".
+      // Thẻ đã được chấm từ trạng thái này (tab khác, hay lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt
+      // kết quả đã lưu (không phải mức chấm của request bị từ chối này) trước khi báo "đã chấm".
       const now = (await cards.all()).find((x) => x.id === c.req.param("id"));
-      if (now && now.srs.reps === reps + 1) await evidence(now.claimId, `review:${now.id}:${reps + 1}`);
+      if (now) await settleReviews(now);
       throw new ConflictError(e.message);
     }
-    // Thẻ đã lưu mà ghi đồ thị lỗi: báo lỗi để người học bấm lại; lần bấm đó không chấm thẻ thêm mà chỉ ghi nốt đồ thị (ở trên).
-    await evidence(card.claimId, `review:${card.id}:${card.srs.reps}`);
+    // Ghi đồ thị lỗi: báo lỗi để người học bấm lại; lần bấm đó không chấm thẻ thêm mà chỉ ghi nốt kết quả đã lưu (ở trên).
+    await settleReviews(card);
     // Kèm khoảng ôn dự kiến mới: thẻ "Quên" quay lại cuối hàng trong buổi ôn với lịch đã cập nhật.
     return c.json({ ...card, preview: previewIntervals(card.srs, new Date()) });
   });

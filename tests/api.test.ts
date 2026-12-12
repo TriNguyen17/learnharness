@@ -629,3 +629,23 @@ test("while a subject is being deleted nothing new can be filed under it", async
   expect(cards[0].subjectId).toBeNull();
   expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
 });
+
+test("a review's result reaches the graph exactly as graded: a refused grade from another tab cannot change it, and a result left unwritten is finished on the next start", async () => {
+  const t = await setup();
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, { id: "cl1", text: "Mệnh đề", kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "cl1" })).json();
+  // Tab A chấm Dễ; tab B (cùng trạng thái) chấm Quên và bị từ chối: đồ thị giữ kết quả của A.
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 })).status).toBe(200);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0 })).status).toBe(409);
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1, recent: [true] });
+  // Lần chấm sau: ghi đồ thị lỗi; người học tải lại trang (không gửi lại). Lần khởi động sau ghi nốt, đúng một lần.
+  const real = t.orch.recordEvidence.bind(t.orch);
+  t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 })).status).toBeGreaterThanOrEqual(500);
+  t.orch.recordEvidence = real;
+  expect((await evidence()).total).toBe(1);
+  createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(await evidence()).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
+});
