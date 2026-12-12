@@ -858,3 +858,54 @@ test("finishing the profile interview keeps changes saved to the profile while t
   expect(s.phase).toBe("done");
   expect(await loadProfile(t.dir)).toMatchObject({ summary: "Bạn thích ví dụ", adaptedAt: "2026-12-12T09:00:00.000Z" });
 });
+
+test("if saving the session fails after a tutor turn, Thử lại runs that same turn again, not the next one on top of it", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), explain("a"));
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.events.some((e) => e.type === "explanation")) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.turn).toMatchObject({ status: "error", expect: "explain" });
+  expect(s.events.filter((e) => e.type === "explanation")).toHaveLength(0);
+  s = await step(t, s.id, { type: "retry" });
+  expect(s.turn.status).toBe("idle");
+  expect(s.events.filter((e) => e.type === "explanation")).toHaveLength(1);
+});
+
+test("an extraction already written to the graph is not written again when the session save failed and the write is retried", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const out = { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] };
+  t.queues.extractor.push(out, out);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.graphedAt) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  for (let i = 0; i < 5; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.graphedAt).toBeNull();
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedAt).not.toBeNull();
+  const g = await new GraphStore(t.dir).load();
+  expect(g.claims).toHaveLength(1);
+  expect(g.claims[0].sources).toHaveLength(1);
+  expect(g.claims[0].evidence.total).toBe(1);
+});

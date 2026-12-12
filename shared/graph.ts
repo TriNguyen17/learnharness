@@ -30,7 +30,13 @@ export type Edge = { from: string; to: string; inf?: string };
 /** Một bước suy luận: các tiền đề cùng nhau dẫn tới kết luận. */
 export type Inference = { id: string; premises: string[]; conclusion: string };
 /** notes: ghi chú đã nhập (đường dẫn → thời điểm sửa lúc nhập) để biết note nào mới hoặc đã đổi. */
-export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string> };
+/**
+ * ops: mã các lần ghi đã áp dụng (một lần ghi buổi học, kết quả một bài luyện), để thử lại sau lỗi hay sau crash không cộng
+ * bằng chứng hai lần; chỉ giữ các mã gần nhất.
+ */
+export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string>; ops?: string[] };
+/** Số mã thao tác gần nhất được nhớ trong đồ thị. */
+export const OPS_KEEP = 500;
 
 /** Gom cạnh thành các bước suy luận, giữ thứ tự xuất hiện. */
 export function inferencesOf(edges: Edge[]): Inference[] {

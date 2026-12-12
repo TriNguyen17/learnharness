@@ -126,6 +126,6 @@ export const coach: Role<CoachTurn> = {
     const session = withEvents(ctx, s, [{ type: "coach", verdict: a.verdict, hint: a.hint, feedback: a.feedback, solution: a.verdict === "gave_up" ? a.solution : null }], { practice });
     const ex = currentExercise(s).ex;
     const final = a.verdict === "solved" || a.verdict === "gave_up";
-    return { session, next: null, practiceResult: final && ex?.type === "exercise" ? { claimIds: ex.claimIds, correct: a.verdict === "solved" } : undefined };
+    return { session, next: null, practiceResult: final && ex?.type === "exercise" ? { claimIds: ex.claimIds, correct: a.verdict === "solved", exerciseId: ex.id } : undefined };
   },
 };

@@ -25,7 +25,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
+import { OPS_KEEP, RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -41,6 +41,16 @@ import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 
 const Illustration = z.strictObject({ kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() });
 import { formatSubjectMemory } from "./agents/context";
+
+/**
+ * Mã của một lần ghi buổi học vào đồ thị: theo phần buổi được ghi (sự kiện nội dung đầu và cuối trong cửa sổ), không theo
+ * kết quả AI, để thử lại (AI trả lời khác) vẫn nhận ra phần đó đã ghi rồi.
+ */
+function extractOp(s: Session): string {
+  const w = graphWindow(s);
+  const content = s.events.slice(w.start, w.end).filter((e) => e.type === "explanation" || e.type === "answer" || e.type === "finish");
+  return `extract:${s.id}:${content[0]?.id ?? "-"}:${content.at(-1)?.id ?? "-"}`;
+}
 
 export class ConflictError extends Error {
   constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
@@ -141,12 +151,14 @@ export class Orchestrator {
    * Một lần kiểm tra mệnh đề (bài luyện, ôn thẻ): cộng vào bằng chứng (đúng/tổng) rồi ghi lại note Obsidian.
    * Mọi thay đổi mức hiểu đi qua đây để không quên bước nào.
    */
-  async recordEvidence(claimIds: string[], correct: boolean): Promise<void> {
+  /** op: mã của lần ghi này; đã áp dụng rồi (thử lại sau lỗi, sau crash) thì bỏ qua. */
+  async recordEvidence(claimIds: string[], correct: boolean, op?: string): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
-    await this.graph.change((g) => ({
+    await this.graph.change((g) => (op && g.ops?.includes(op) ? { graph: g, out: null } : {
       graph: {
         ...g,
+        ...(op ? { ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : {}),
         claims: g.claims.map((c) => (claimIds.includes(c.id)
           ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1, recent: [...(c.evidence.recent ?? []), correct].slice(-RECENT_KEEP) }, updatedAt: now }
           : c)),
@@ -817,11 +829,13 @@ export class Orchestrator {
 
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
-  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[]): Promise<void> {
+  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[], op?: string): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
     const { touched } = await this.graph.change((g) => {
+      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong nhưng lưu buổi lỗi): không ghi lần nữa.
+      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: [] as string[] } };
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
-      return { graph: r.graph, out: r };
+      return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
     this.exportClaimIds(touched);
   }
@@ -829,6 +843,8 @@ export class Orchestrator {
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
   private async turn(id: string, roleName: RoleName, expect: Expect, controller: AbortController): Promise<{ role: RoleName; expect: Expect } | null> {
     let s = await this.get(id);
+    // Phiên trước khi áp dụng kết quả lượt này: lưu lỗi thì lưu dựa trên bản này, để Thử lại chạy lại đúng lượt hỏng.
+    const prior = s;
     let draft: ReturnType<typeof draftSink> | null = null;
     try {
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
@@ -895,9 +911,9 @@ export class Orchestrator {
       const shownAt = this.now();
       const before = new Set(s.events.map((e) => e.id));
       result.session = { ...result.session, updatedAt: shownAt, events: result.session.events.map((e) => (before.has(e.id) ? e : { ...e, at: shownAt })) };
-      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
+      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all, extractOp(prior));
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
-      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
+      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct, `practice:${result.practiceResult.exerciseId}`);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt && hasLesson(result.session);
       // Phần học đã ghi hết từ giữa buổi và không còn gì mới (bài giảng, câu kiểm tra đã chấm): đánh dấu đã ghi, không gọi AI.
@@ -926,6 +942,9 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
+      // Kết quả lượt này chưa được lưu (lỗi xảy ra trước hay ngay lúc lưu): mọi trạng thái lỗi dưới đây dựa trên phiên trước
+      // lượt, không phải phiên đã áp dụng kết quả, để Thử lại chạy lại đúng lượt hỏng.
+      s = prior;
       // Lượt trả lời tin nhắn lỗi hay bị dừng: không để trạng thái lỗi che câu hỏi đang chờ. Buổi về trạng thái rảnh kèm
       // ghi chú; tin nhắn vẫn chưa đọc nên lượt gia sư kế tiếp sẽ trả lời nó.
       if (roleName === "teacher" && expect === "reply") {
