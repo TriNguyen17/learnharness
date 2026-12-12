@@ -25,7 +25,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { OPS_KEEP, RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
+import { OPS_KEEP, RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims, type Claim } from "../shared/graph";
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -171,20 +171,37 @@ export class Orchestrator {
    * Một lần kiểm tra mệnh đề (bài luyện, ôn thẻ): cộng vào bằng chứng (đúng/tổng) rồi ghi lại note Obsidian.
    * Mọi thay đổi mức hiểu đi qua đây để không quên bước nào.
    */
-  /** op: mã của lần ghi này; đã áp dụng rồi (thử lại sau lỗi, sau crash) thì bỏ qua. */
+  /**
+   * op: mã của lần ghi này, lưu kèm kết quả (op=1 đúng, op=0 sai). Đã áp dụng cùng kết quả (thử lại sau lỗi, sau crash) thì
+   * bỏ qua. Đã áp dụng kết quả ngược lại (lưu buổi lỗi, thử lại thì AI chấm khác) thì sửa lần đó cho khớp kết quả buổi lưu
+   * được, không cộng thêm một lần kiểm tra.
+   */
   async recordEvidence(claimIds: string[], correct: boolean, op?: string): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
-    await this.graph.change((g) => (op && g.ops?.includes(op) ? { graph: g, out: null } : {
-      graph: {
-        ...g,
-        ...(op ? { ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : {}),
-        claims: g.claims.map((c) => (claimIds.includes(c.id)
-          ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1, recent: [...(c.evidence.recent ?? []), correct].slice(-RECENT_KEEP) }, updatedAt: now }
-          : c)),
-      },
-      out: null,
-    }));
+    const tag = op ? `${op}=${correct ? 1 : 0}` : null;
+    const opposite = op ? `${op}=${correct ? 0 : 1}` : null;
+    await this.graph.change((g) => {
+      const ops = g.ops ?? [];
+      // Mã dạng cũ (không kèm kết quả) hay cùng kết quả: đã ghi rồi.
+      if (op && (ops.includes(op) || ops.includes(tag!))) return { graph: g, out: null };
+      const flip = !!opposite && ops.includes(opposite);
+      const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
+        if (!flip) return { correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP) };
+        const recent = [...(ev.recent ?? [])];
+        const i = recent.lastIndexOf(!correct);
+        if (i >= 0) recent[i] = correct;
+        return { ...ev, correct: Math.max(0, ev.correct + (correct ? 1 : -1)), recent };
+      };
+      return {
+        graph: {
+          ...g,
+          ...(tag ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
+        },
+        out: null,
+      };
+    });
     this.exportClaimIds(claimIds);
   }
 

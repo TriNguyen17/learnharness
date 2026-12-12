@@ -273,3 +273,20 @@ test("Luyện tiếp keeps what the practice was about: the learner's own proble
   const profile = await t.orch.createProfileSession().catch(() => null);
   if (profile) await expect(t.orch.createPracticeSession({ continueOf: profile.id })).rejects.toBeInstanceOf(InputError);
 });
+
+test("a retried exercise result that the AI graded differently replaces the first one in the graph instead of being dropped", async () => {
+  const t = await setup();
+  const c2 = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence;
+  const before = await c2();
+  await t.orch.recordEvidence(["c2"], true, "practice:e1");
+  expect((await c2()).correct).toBe(before.correct + 1);
+  // Lưu buổi lỗi, thử lại: lần này người học xem lời giải (sai). Đồ thị phải theo kết quả buổi lưu được, không giữ "đúng".
+  await t.orch.recordEvidence(["c2"], false, "practice:e1");
+  let e = await c2();
+  expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
+  expect(e.recent?.at(-1)).toBe(false);
+  // Thử lại lần nữa với cùng kết quả: không cộng thêm.
+  await t.orch.recordEvidence(["c2"], false, "practice:e1");
+  e = await c2();
+  expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
+});
