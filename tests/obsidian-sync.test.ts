@@ -672,3 +672,30 @@ test("editing only the learner's notes twice never removes a step the app added 
     expect(await keys()).toEqual([inferenceKey([A.id], C.id), inferenceKey([A.id, B.id], C.id)].sort());
   }
 });
+
+test("a session note renamed in Obsidian gets its claim notes' links rewritten on a later sync", async () => {
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  const A2 = { ...A, sources: [{ sessionId: s.id, nodeId: null, eventId: null }] };
+  const t = await setup({ version: 1, claims: [A2, B, C], edges: [], notes: {} });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  await t.sync.exportSession(s);
+  await t.sync.exportClaims([A.id]);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const [old] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  await rename(join(sdir, old), join(sdir, "Đạo hàm của tôi.md"));
+  await t.sync.pull();
+  await t.sync.pull();
+  expect(await readFile(await t.pathOf(A.id), "utf8")).toContain("[[Đạo hàm của tôi");
+});
+
+test("a sync whose only claim to write is waiting for delete does not load the session list", async () => {
+  const t = await setup({ version: 1, claims: [A, B, C], edges: [], notes: {} });
+  let loads = 0;
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => { loads++; return t.sessions; }, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await sync.pull();
+  loads = 0;
+  // A vừa chờ xóa vừa cần ghi (bằng chứng mới): không ghi note nào, không cần danh sách buổi.
+  await sync.exportClaims([A.id]);
+  expect(loads).toBe(0);
+});

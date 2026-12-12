@@ -473,11 +473,7 @@ export class ObsidianSync implements Exporter {
       else delete st.sessionNotes[s.id];
       const before = st.sessions[s.id]?.file;
       st.sessions[s.id] = { file: w.file, hash: hash(w.text), mtime: w.mtime, pre: [], post: [] };
-      // Note buổi đổi tên: các note mệnh đề có nguồn từ buổi này đang link tên cũ, đưa vào danh sách ghi lại ở lượt sau.
-      if (before && before !== w.file) {
-        const from = (await this.d.graph.load()).claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id);
-        st.dirty = [...new Set([...st.dirty, ...from.filter((id) => st.claims[id])])];
-      }
+      await this.sessionRenamed(st, s.id, before, w.file);
       await this.save(st);
     });
   }
@@ -712,6 +708,13 @@ export class ObsidianSync implements Exporter {
     return { touched, unreadable: skip, complete: true };
   }
 
+  /** Note buổi đổi tên (app đổi, hay người học đổi trong Obsidian): các note mệnh đề có nguồn từ buổi này đang link tên cũ, đưa vào danh sách ghi lại. */
+  private async sessionRenamed(st: State, id: string, before: string | undefined, after: string): Promise<void> {
+    if (!before || before === after) return;
+    const from = (await this.d.graph.load()).claims.filter((c) => c.sources.some((x) => x.sessionId === id)).map((c) => c.id);
+    st.dirty = [...new Set([...st.dirty, ...from.filter((x) => st.claims[x])])];
+  }
+
   private async pullSessions(vault: string, st: State, errors: string[]): Promise<void> {
     const dir = join(vault, DIR, SESSIONS);
     const listing = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
@@ -726,7 +729,9 @@ export class ObsidianSync implements Exporter {
       const note = userNotesOf(raw);
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
+      const before = st.sessions[id]?.file;
       st.sessions[id] = { file, hash: hash(raw), mtime, pre: [], post: [] };
+      await this.sessionRenamed(st, id, before, file);
     }
   }
 
@@ -769,13 +774,16 @@ export class ObsidianSync implements Exporter {
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
     // Link tới note buổi học theo tên file thật đã ghi (có thể là tên cũ), không suy lại từ tiêu đề.
-    const meta = new Map([...(await sessions())].map(([id, m]) => [id, { ...m, file: st.sessions[id]?.file }]));
+    // Chỉ tải danh sách buổi khi thật sự có note cần ghi (mọi mệnh đề cần ghi có thể đang chờ xóa hay bị bỏ qua lượt này).
+    let meta: Map<string, { title: string; createdAt: string; file: string | undefined }> | null = null;
+    const metaOf = async () => (meta ??= new Map([...(await sessions())].map(([id, m]) => [id, { ...m, file: st.sessions[id]?.file }])));
     for (const c of g.claims) {
       if (!want.has(c.id) || st.pendingDeletes.includes(c.id)) continue;
       const file = fileOf(c);
       try {
         const known = st.claims[c.id]?.hash;
-        const w = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, meta, ex, fileOf), c.id, known ? (ex) => hash(ex) === known : undefined);
+        const m = await metaOf();
+        const w = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, m, ex, fileOf), c.id, known ? (ex) => hash(ex) === known : undefined);
         st.claims[c.id] = {
           file: w.file, hash: hash(w.text), mtime: w.mtime,
           pre: premisesOf(g.edges, c.id), post: conclusionsOf(g.edges, c.id), steps: stepKeys(g.edges, c.id),
