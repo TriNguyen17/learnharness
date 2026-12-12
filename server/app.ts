@@ -146,7 +146,7 @@ export function createApp(d: AppDeps): Hono {
       if (d.demo !== undefined && seen !== undefined && seen !== (d.demo ? "1" : "0")) {
         return c.json({ error: d.demo
           ? "Server vừa được bật lại ở chế độ DEMO (dữ liệu thử), không còn là dữ liệu thật trang đang hiện. Tải lại trang rồi làm lại."
-          : "Server vừa được bật lại với dữ liệu thật, không còn là DEMO trang đang hiện. Tải lại trang rồi làm lại." }, 409);
+          : "Server vừa được bật lại với dữ liệu thật, không còn là DEMO trang đang hiện. Tải lại trang rồi làm lại." }, 412);
       }
     }
     await next();
@@ -374,17 +374,24 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true });
   });
   app.post("/api/cards/:id/review", async (c) => {
-    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0).optional() }));
+    // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
+    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
+    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, để ghi lại
+    // (sau khi lần trước lưu thẻ xong mà ghi đồ thị lỗi) không cộng hai lần.
+    const evidence = (claimId: string | null, op: string) => (claimId ? d.orch.recordEvidence([claimId], rating >= 3, op) : Promise.resolve());
     let card;
     try {
       card = await cards.review(c.req.param("id"), rating, new Date(), reps);
     } catch (e) {
-      if (e instanceof ReviewConflict) throw new ConflictError(e.message);
-      throw e;
+      if (!(e instanceof ReviewConflict)) throw e;
+      // Thẻ đã được chấm đúng một lần từ trạng thái này (lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt
+      // kết quả vào đồ thị trước khi báo "đã chấm".
+      const now = (await cards.all()).find((x) => x.id === c.req.param("id"));
+      if (now && now.srs.reps === reps + 1) await evidence(now.claimId, `review:${now.id}:${reps + 1}`);
+      throw new ConflictError(e.message);
     }
-    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa. Thẻ đã được chấm và lưu rồi: ghi đồ thị lỗi
-    // thì chỉ ghi log, không trả lỗi (trả lỗi thì người học sẽ chấm lại, thẻ bị tính hai lần).
-    if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3).catch((e) => console.error(`Ghi kết quả ôn thẻ vào đồ thị lỗi (thẻ ${card.id}):`, e));
+    // Thẻ đã lưu mà ghi đồ thị lỗi: báo lỗi để người học bấm lại; lần bấm đó không chấm thẻ thêm mà chỉ ghi nốt đồ thị (ở trên).
+    await evidence(card.claimId, `review:${card.id}:${card.srs.reps}`);
     // Kèm khoảng ôn dự kiến mới: thẻ "Quên" quay lại cuối hàng trong buổi ôn với lịch đã cập nhật.
     return c.json({ ...card, preview: previewIntervals(card.srs, new Date()) });
   });

@@ -566,12 +566,25 @@ test("a card review is graded once: a repeated or second-tab grade from the same
   expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBe(409);
   const after = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id);
   expect(after.srs.reps).toBe(1);
-  // Ghi đồ thị lỗi sau khi thẻ đã lưu: vẫn trả thành công, không để người học chấm lại.
-  const linked = await (await t.json("POST", "/api/cards", { front: "f2", back: "b2", kind: "basic", claimId: null })).json();
+  // Thiếu reps: không biết người học chấm từ trạng thái nào, nên không nhận (hai lần gửi sẽ chấm hai lần).
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3 })).status).toBe(400);
+  // Thẻ gắn mệnh đề; ghi đồ thị lỗi sau khi thẻ đã lưu: báo lỗi để người học bấm lại; lần bấm lại không chấm thẻ thêm (409)
+  // nhưng ghi nốt kết quả vào đồ thị, đúng một lần.
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, { id: "cl1", text: "Mệnh đề", kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  const linked = await (await t.json("POST", "/api/cards", { front: "f2", back: "b2", kind: "basic", claimId: "cl1" })).json();
   const real = t.orch.recordEvidence.bind(t.orch);
-  t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
+  let fail = true;
+  t.orch.recordEvidence = (async (...a: Parameters<typeof real>) => { if (fail) { fail = false; throw new Error("EBUSY: graph.json"); } return real(...a); }) as typeof real;
   const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 });
-  expect(r.status).toBe(200);
+  expect(r.status).toBeGreaterThanOrEqual(500);
+  const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
+  expect((await evidence()).total).toBe(0);
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect((await evidence()).total).toBe(1);
+  const card2 = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === linked.id);
+  expect(card2.srs.reps).toBe(1);
 });
 
 test("a tab that saw a demo server cannot write to a real server started on the same port, and the other way round", async () => {
@@ -587,10 +600,11 @@ test("a tab that saw a demo server cannot write to a real server started on the 
   const post = (app: ReturnType<typeof createApp>, expect: string | null) =>
     app.request("/api/subjects", { method: "POST", headers: { "content-type": "application/json", ...(expect === null ? {} : { "x-lh-demo": expect }) }, body: JSON.stringify({ name: `Toán ${++n}`, field: "Toán" }) });
   const real = make(false);
+  // 412, không phải 409: 409 ở trang ôn thẻ nghĩa là "thẻ đã được chấm".
   const r = await post(real, "1");
-  expect(r.status).toBe(409);
+  expect(r.status).toBe(412);
   expect((await r.json()).error).toMatch(/dữ liệu thật/);
-  expect((await post(make(true), "0")).status).toBe(409);
+  expect((await post(make(true), "0")).status).toBe(412);
   // Đúng chế độ, hoặc trang chưa biết chế độ (chưa đọc được trạng thái): ghi như thường.
   expect((await post(real, "0")).status).toBe(201);
   expect((await post(real, null)).status).toBe(201);
