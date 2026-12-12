@@ -31,3 +31,10 @@ test("effectiveRef keeps the configured model for effort-only overrides and limi
   expect(effectiveRef(base, "teacher", { kind: "practice", modelOverride }, models)).toEqual(base);
   expect(effectiveRef(base, "profiler", { kind: "profile", modelOverride }, models)).toEqual(base);
 });
+
+test("an override with no effort keeps each role's own effort; one with no model keeps each role's own model", () => {
+  const models = { claude: ["opus", "sonnet"], gemini: [] };
+  const base = { engine: "claude", model: "opus", effort: "high" } as const;
+  expect(effectiveRef(base, "teacher", { kind: "learn", modelOverride: { model: "sonnet", effort: null } }, models)).toEqual({ engine: "claude", model: "sonnet", effort: "high" });
+  expect(effectiveRef(base, "teacher", { kind: "learn", modelOverride: { model: null, effort: "low" } }, models)).toEqual({ engine: "claude", model: "opus", effort: "low" });
+});

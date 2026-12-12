@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { formatMessages } from "../server/agents/context";
 import { FakeEngine } from "../server/engines/fake";
-import type { EngineRequest } from "../server/engines/types";
+import { EngineError, type EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { ConflictError, InputError, Orchestrator } from "../server/orchestrator";
 import { SessionStore } from "../server/store/sessions";
@@ -195,19 +195,46 @@ test.each(["wrapup", "done"] as const)("a reply in %s preserves the phase and pe
   expect(next.events.at(-1)?.type).toBe("teacher_reply");
 });
 
-test("a failed reply keeps unread messages for retry", async () => {
+test("a reply that fails or is stopped leaves the pending question answerable and keeps the message for the next turn", async () => {
   const t = await setup();
-  await t.sessions.save(makeSession({ phase: "teach" }));
-  t.queues.teacher.push(() => { throw new Error("Lỗi thử nghiệm"); });
-  let s = await step(t, "s1", { type: "message", text: "Giải thích thêm" });
-  expect(s.turn.status).toBe("error");
-  expect(s.unreadMessages).toEqual([s.events.at(-1)!.id]);
-  expect(s.events.some((e) => e.type === "agent_note")).toBe(false);
-  t.queues.teacher.push(reply);
-  s = await step(t, s.id, { type: "retry" });
-  expect(t.engine.calls.at(-1)!.prompt).toContain("Giải thích thêm");
-  expect(s.unreadMessages).toEqual([]);
+  let s = await teaching(t);
+  // Không có lời trả lời nào trong hàng đợi: lượt reply lỗi.
+  s = await step(t, s.id, { type: "message", text: "Giải thích thêm" });
   expect(s.turn.status).toBe("idle");
+  expect(s.pending?.role).toBe("check");
+  expect(s.unreadMessages).toEqual([s.events.findLast((e) => e.type === "learner_message")!.id]);
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
+  expect(s.events.some((e) => e.type === "agent_note" && e.text === "lm" && s.events.indexOf(e) > s.events.findIndex((x) => x.type === "learner_message"))).toBe(false);
+  // Trả lời câu đang chờ: lượt teacher kế tiếp đọc tin nhắn chưa trả lời, rồi đánh dấu đã đọc.
+  let prompt = "";
+  t.queues.teacher.push((r: EngineRequest) => { prompt = r.prompt; return { learnerModel: "lm2", questionUpdates: [], action: { kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ() }, check: null }; });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(prompt).toContain("Giải thích thêm");
+  expect(s.unreadMessages).toEqual([]);
+});
+
+test("a message while the last turn failed is stored without a turn; Thử lại still works and sees it", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone);
+  t.queues.planner.push(planOut);
+  // Câu đoán được, nhưng lượt giảng sau đó lỗi (hết output).
+  t.queues.teacher.push({ learnerModel: "lm", questionUpdates: [], action: { kind: "predict", nodeId: "a", question: choiceQ() }, check: null });
+  let s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.turn).toMatchObject({ status: "error", role: "teacher", expect: "explain" });
+  s = await step(t, s.id, { type: "message", text: "giải thích cách khác" });
+  expect(s.turn).toMatchObject({ status: "error", role: "teacher", expect: "explain" });
+  expect(s.events.at(-1)).toMatchObject({ type: "learner_message", text: "giải thích cách khác" });
+  expect(s.unreadMessages).toHaveLength(1);
+  let prompt = "";
+  t.queues.teacher.push((r: EngineRequest) => { prompt = r.prompt; return { learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId: "a", markdown: "Giảng A", isRepair: false, stepSummary: "A", method: null }, check: choiceQ() }; });
+  s = await step(t, s.id, { type: "retry" });
+  expect(prompt).toContain("giải thích cách khác");
+  expect(s.turn.status).toBe("idle");
+  expect(s.pending?.role).toBe("check");
+  expect(s.unreadMessages).toEqual([]);
 });
 
 test("formatMessages includes only unread learner messages in event order", () => {
@@ -224,4 +251,38 @@ test("formatMessages includes only unread learner messages in event order", () =
   expect(text).not.toContain("Ghi chú");
   expect(text.indexOf("Tin một")).toBeLessThan(text.indexOf("Tin hai"));
   expect(formatMessages({ ...s, unreadMessages: [] })).toBe("");
+});
+
+test("a reply cut off by a restart leaves the session idle with a note, the pending question still answerable", async () => {
+  const t = await setup();
+  const q = choiceQ({ id: "chk" });
+  await t.sessions.save(makeSession({
+    phase: "teach", currentNodeId: "a", pending: { role: "check", nodeId: "a", questions: [q] }, unreadMessages: ["m1"],
+    events: [{ id: "m1", at: "t", type: "learner_message", text: "giải thích thêm" }],
+    turn: { status: "running", role: "teacher", expect: "reply", error: null, startedAt: "t" },
+  }));
+  await t.orch.recover();
+  const s = (await t.sessions.load("s1"))!;
+  expect(s.turn.status).toBe("idle");
+  expect(s.pending?.questions[0].id).toBe("chk");
+  expect(s.unreadMessages).toEqual(["m1"]);
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
+});
+
+test("stopping a reply leaves the pending question answerable with a note, the message still unread", async () => {
+  const t = await setup();
+  let s = await teaching(t);
+  const inEngine = new Promise<void>((entered) => t.queues.teacher.push((req: EngineRequest) => {
+    entered();
+    return new Promise((_, rej) => req.signal.addEventListener("abort", () => rej(new EngineError("Đã dừng.", true))));
+  }));
+  await t.orch.submit(s.id, LearnerInput.parse({ type: "message", text: "chậm lại" }));
+  await inEngine;
+  await t.orch.abort(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.turn.status).toBe("idle");
+  expect(s.pending?.role).toBe("check");
+  expect(s.unreadMessages).toHaveLength(1);
+  expect(s.events.at(-1)).toMatchObject({ type: "feedback", text: "Đã dừng trả lời tin nhắn. Gia sư sẽ đọc tin nhắn đó ở lượt sau." });
 });

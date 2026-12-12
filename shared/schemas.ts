@@ -7,7 +7,8 @@ export const EngineId = z.enum(["claude", "gemini"]);
 export type EngineId = z.infer<typeof EngineId>;
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
-export const SessionModel = z.strictObject({ model: z.string().min(1).nullable(), effort: Effort });
+/** Model và mức suy nghĩ riêng của buổi; null ở trường nào thì vai đó giữ giá trị trong Cài đặt. */
+export const SessionModel = z.strictObject({ model: z.string().min(1).nullable(), effort: Effort.nullable() });
 export type SessionModel = z.infer<typeof SessionModel>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;

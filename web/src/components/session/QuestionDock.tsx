@@ -28,7 +28,8 @@ function ConfidenceSlider({ value, onChange }: { value: number | null; onChange:
     <div className="flex items-center gap-3">
       <span className="label-mono shrink-0">Độ tự tin</span>
       <Slider aria-label="Độ tự tin" min={0} max={100} step={5} value={[value ?? 50]} onValueChange={([v]) => onChange(v)}
-        className={cn("flex-1 cursor-pointer", value === null && "opacity-40")} style={{ "--color-primary": color } as React.CSSProperties} />
+        className={cn("flex-1 cursor-pointer [&_[data-slot=slider-range]]:bg-(--conf) [&_[data-slot=slider-thumb]]:border-(--conf)", value === null && "opacity-40")}
+        style={{ "--conf": color } as React.CSSProperties} />
       <span className="tabular w-16 text-right text-[12px] whitespace-nowrap" style={{ color: value === null ? undefined : color }}>{value === null ? "chưa chọn" : `${value}%`}</span>
     </div>
   );

@@ -106,6 +106,10 @@ export function renderSessionNote(s: Session, existing: string | null): string {
       log.push(`### Bài giảng · ${e.nodeId}${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
     } else if (e.type === "feedback") {
       log.push(`> ${e.text}`);
+    } else if (e.type === "learner_message") {
+      log.push(`### Bạn nhắn\n${e.text}`);
+    } else if (e.type === "teacher_reply") {
+      log.push(`### Gia sư trả lời\n${e.markdown}`);
     }
   }
   if (log.length) parts.push(`## Diễn biến\n\n${log.join("\n\n")}`);

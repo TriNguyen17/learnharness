@@ -4,18 +4,18 @@ import type { Effort, EngineId, RoleName, SessionModel, Settings } from "../../.
 import { api } from "@/api";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
+import { nextModelChoice } from "@/sessionView";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
-// Cài đặt và danh sách model đọc một lần cho mọi thanh chọn trên trang.
-let shared: Promise<{ settings: Settings; models: Record<EngineId, string[]> }> | null = null;
-const load = () => (shared ??= Promise.all([api.settings(), api.models()]).then(([settings, models]) => ({ settings, models })).catch((e) => { shared = null; throw e; }));
+// Đọc lại mỗi lần thanh chọn hiện ra, để vừa lưu Cài đặt xong là pill thấy model và engine mới.
+const load = () => Promise.all([api.settings(), api.models()]).then(([settings, models]) => ({ settings, models }));
 
 const PILL = "flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line px-2 font-mono text-[11px] text-muted transition-colors hover:border-line-strong hover:text-text disabled:cursor-default disabled:opacity-40 [&_svg]:size-3";
 
 /**
- * Hai pill chọn model và mức suy nghĩ cho vai chính (như chân thẻ trong video). null là theo Cài đặt; chọn một trong hai
- * thì lưu cả cặp. Model chỉ liệt kê model của engine mà vai đó đang dùng.
+ * Hai pill chọn model và mức suy nghĩ cho vai chính (như chân thẻ trong video). Chỉ trường được chọn đổi; trường còn lại
+ * giữ theo Cài đặt của từng vai (null). Model chỉ liệt kê model của engine mà vai đó đang dùng.
  */
 export function ModelPills({ role, value, onChange, disabled }: { role: RoleName; value: SessionModel | null; onChange: (m: SessionModel | null) => void; disabled?: boolean }) {
   const [info, setInfo] = useState<{ settings: Settings; models: Record<EngineId, string[]> } | null>(null);
@@ -25,7 +25,7 @@ export function ModelPills({ role, value, onChange, disabled }: { role: RoleName
   const models = info.models[base.engine] ?? [];
   const model = value?.model ?? base.model ?? models[0] ?? "mặc định";
   const effort = value?.effort ?? base.effort ?? "medium";
-  const set = (patch: Partial<SessionModel>) => onChange({ model: value?.model ?? base.model ?? null, effort, ...patch });
+  const set = (change: { model?: string | null; effort?: Effort | null }) => onChange(nextModelChoice(value, change));
   return (
     <div className="flex items-center gap-1">
       <DropdownMenu>

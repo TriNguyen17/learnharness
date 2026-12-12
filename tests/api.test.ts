@@ -80,10 +80,11 @@ test("PUT /api/sessions/:id/model returns 409 during a turn without changing the
   }
 });
 
-test("session model validation uses teacher for learning and coach for practice", async () => {
+test("session model validation refuses a model no main role's engine has (learn: prober/planner/teacher; practice: coach)", async () => {
   const t = await setup();
   const settings = await loadSettings(t.dir);
-  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, teacher: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" }, coach: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } } });
+  const gem = { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } as const;
+  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, prober: gem, planner: gem, teacher: gem, coach: gem } });
   await t.sessions.save(makeSession());
   await t.sessions.save(makeSession({ id: "practice", kind: "practice", phase: "practice" }));
   const model = { model: "opus", effort: "low" };
@@ -514,4 +515,27 @@ test("system prompts: list, edit (used by the next turn), reset to the original;
   } finally {
     setPromptOverrideDir(null);
   }
+});
+
+test("session model validation accepts a model from the engine of any main role of the session", async () => {
+  const t = await setup();
+  const { saveSettings } = await import("../server/store/settings");
+  const { engineModels } = await import("../server/engines/models");
+  const gem = engineModels().gemini[0];
+  const st = await loadSettings(t.dir);
+  await saveSettings(t.dir, { ...st, roles: { ...st.roles, prober: { engine: "gemini", model: gem, effort: "medium" } } });
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: gem, effort: "low" } })).status).toBe(200);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "opus", effort: "low" } })).status).toBe(200);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "gpt-5", effort: "low" } })).status).toBe(400);
+});
+
+test("a session model may leave the effort empty: only the model changes", async () => {
+  const t = await setup();
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  const r = await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "sonnet", effort: null } });
+  expect(r.status).toBe(200);
+  expect((await t.sessions.load(s.id))!.modelOverride).toEqual({ model: "sonnet", effort: null });
 });

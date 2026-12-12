@@ -574,7 +574,9 @@ export class Orchestrator {
         if (!text) throw new InputError("Hãy viết tin nhắn trước khi gửi.");
         const next = this.push(s, [{ type: "learner_message", text }]);
         next.unreadMessages = [...s.unreadMessages, next.events.at(-1)!.id];
-        if (s.phase === "teach" || s.phase === "wrapup" || s.phase === "done") return this.start(next, "teacher", "reply");
+        // Lượt trước đang lỗi: chỉ ghi tin nhắn, giữ nguyên lượt lỗi để "Thử lại" vẫn chạy (lượt đó sẽ đọc tin nhắn này).
+        // Chạy lượt trả lời ở đây sẽ ghi đè lượt lỗi bằng trạng thái rảnh, mất nút Thử lại và kẹt buổi học.
+        if (s.turn.status !== "error" && (s.phase === "teach" || s.phase === "wrapup" || s.phase === "done")) return this.start(next, "teacher", "reply");
         await this.save(next);
         return next;
       }
@@ -684,7 +686,9 @@ export class Orchestrator {
       }
       await this.save(s.turn.role === "extractor"
         ? this.graphNotWritten(s, 'Lượt ghi buổi này vào đồ thị tri thức bị gián đoạn (server khởi động lại). Bấm "Ghi vào đồ thị" để thử lại.')
-        : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
+        : s.turn.role === "teacher" && s.turn.expect === "reply"
+          ? this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: "Lượt trả lời tin nhắn bị gián đoạn (server khởi động lại). Gia sư sẽ đọc tin nhắn đó ở lượt sau." }])
+          : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
       n++;
     }
     return n;
@@ -903,6 +907,19 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
+      // Lượt trả lời tin nhắn lỗi hay bị dừng: không để trạng thái lỗi che câu hỏi đang chờ. Buổi về trạng thái rảnh kèm
+      // ghi chú; tin nhắn vẫn chưa đọc nên lượt gia sư kế tiếp sẽ trả lời nó.
+      if (roleName === "teacher" && expect === "reply") {
+        const text = controller.signal.aborted
+          ? "Đã dừng trả lời tin nhắn. Gia sư sẽ đọc tin nhắn đó ở lượt sau."
+          : `Chưa trả lời được tin nhắn (${message}). Gia sư sẽ đọc tin nhắn đó ở lượt sau, hoặc bạn gửi lại.`;
+        try {
+          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text }]));
+        } catch (saveErr) {
+          console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
+        }
+        return null;
+      }
       if (roleName === "extractor") {
         const text = controller.signal.aborted
           ? 'Đã dừng ghi buổi này vào đồ thị tri thức. Bấm "Ghi vào đồ thị" khi muốn ghi.'

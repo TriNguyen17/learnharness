@@ -173,7 +173,8 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
         </div>
       )}
 
-      <PromptBar picked={[...picked]} onClearPicked={() => setPicked(new Set())} initialSubject={subjectId} />
+      {/* Khung chi tiết rộng 360px + lề: thanh nhập căn giữa phần còn lại để không che các link nguồn ở cuối khung. */}
+      <PromptBar picked={[...picked]} onClearPicked={() => setPicked(new Set())} initialSubject={subjectId} rightInset={selected && g ? 384 : 0} />
 
       {selected && g && (
         <aside className="absolute top-12 right-3 bottom-3 z-10 w-[360px] overflow-y-auto rounded-lg border border-line-strong bg-surface/95 p-4 backdrop-blur">

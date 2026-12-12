@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { sessionStatusLine } from "../web/src/labels";
 import { promptAction } from "../web/src/promptBar";
-import { confidenceColor, formatTokens, mainRole, totalTokens } from "../web/src/sessionView";
+import { confidenceColor, formatTokens, mainRole, nextModelChoice, steerHint, totalTokens } from "../web/src/sessionView";
 
 test("sessionStatusLine says what the session is waiting for", () => {
   const now = Date.parse("2026-12-11T12:00:00Z");
@@ -51,4 +51,22 @@ test("mainRole picks the role a model change applies to", () => {
   expect(mainRole({ kind: "practice", phase: "practice" })).toBe("coach");
   expect(mainRole({ kind: "learn", phase: "report" })).toBe("prober");
   expect(mainRole({ kind: "profile", phase: "interview" })).toBeNull();
+});
+
+test("nextModelChoice changes only the field picked; clearing both means follow Settings", () => {
+  expect(nextModelChoice(null, { effort: "low" })).toEqual({ model: null, effort: "low" });
+  expect(nextModelChoice(null, { model: "sonnet" })).toEqual({ model: "sonnet", effort: null });
+  expect(nextModelChoice({ model: "sonnet", effort: null }, { effort: "max" })).toEqual({ model: "sonnet", effort: "max" });
+  expect(nextModelChoice({ model: null, effort: "low" }, { model: "haiku" })).toEqual({ model: "haiku", effort: "low" });
+  expect(nextModelChoice({ model: "sonnet", effort: "low" }, { model: null, effort: null })).toBeNull();
+});
+
+test("steerHint says what Enter will do", () => {
+  const base = { running: false, queued: false, failed: false, later: false, error: null };
+  expect(steerHint(base)).toBe("↵ gửi · ⇧↵ xuống dòng");
+  expect(steerHint({ ...base, later: true })).toBe("Tin nhắn được ghi lại; AI đọc ở lượt kế tiếp.");
+  expect(steerHint({ ...base, running: true })).toBe("AI đang làm; ↵ để gửi ngay khi xong lượt này.");
+  expect(steerHint({ ...base, running: true, queued: true })).toBe("Sẽ gửi khi AI xong lượt này.");
+  expect(steerHint({ ...base, failed: true })).toBe("Lượt AI đang lỗi: tin nhắn được ghi lại, AI đọc khi bạn bấm Thử lại.");
+  expect(steerHint({ ...base, running: true, error: "mất mạng" })).toBe("mất mạng");
 });

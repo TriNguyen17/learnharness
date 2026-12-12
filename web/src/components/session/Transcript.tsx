@@ -220,9 +220,8 @@ const DRAFT_LABEL: Partial<Record<string, string>> = {
 
 function DraftCard({ text, coach, label }: { text: string; coach: boolean; label: string }) {
   return (
-    <article id="draft" aria-live="off" aria-busy="true" className={cn("relative rounded-xl border p-6 pl-7", coach ? "border-star/25" : "border-nebula/25 bg-[linear-gradient(180deg,#8b9be80d,transparent_120px)]")}>
-      <span className={cn("absolute top-6 bottom-6 left-0 w-[3px] rounded-full", coach ? "bg-star/60" : "bg-nebula/60")} />
-      <p className={cn("mb-1 flex items-center gap-2 text-xs font-medium", coach ? "text-star" : "text-nebula")}>
+    <article id="draft" aria-live="off" aria-busy="true" className="relative scroll-mb-32 rounded-lg border border-line bg-surface/60 p-6">
+      <p className={cn("label-mono mb-2 flex items-center gap-2", coach ? "text-star" : "text-muted")}>
         <Loader2 className="size-3.5 animate-spin" />{label}
       </p>
       <Markdown className="draft-caret">{text}</Markdown>

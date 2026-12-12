@@ -22,7 +22,7 @@ import { loadProfile, updateProfile } from "./store/profile";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
 import { engineModels } from "./engines/models";
-import { checkSessionModel } from "./session-model";
+import { MAIN_ROLES, checkSessionModel } from "./session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
 import { CardInput, CardNotFound, CardStore } from "./store/cards";
@@ -263,10 +263,10 @@ export function createApp(d: AppDeps): Hono {
     if (model === null) return;
     if (kind === "profile") throw new InputError("Chỉ đổi model riêng trong buổi học hoặc buổi luyện.");
     const settings = await loadSettings(d.dir);
-    // Buổi học chọn theo teacher dù lượt đầu là prober; mỗi vai tự bỏ qua model không hợp engine.
-    const engine = settings.roles[kind === "learn" ? "teacher" : "coach"].engine;
-    const error = checkSessionModel(model, engine, engineModels());
-    if (error) throw new InputError(error);
+    // Nhận model thuộc engine của bất kỳ vai chính nào của buổi; vai nào khác engine thì tự bỏ qua model đó (effectiveRef).
+    const engines = [...new Set(MAIN_ROLES[kind].map((r) => settings.roles[r].engine))];
+    const errors = engines.map((engine) => checkSessionModel(model, engine, engineModels()));
+    if (errors.every((e) => e !== null)) throw new InputError(errors[0]!);
   };
   const createIn = async ({ mediaJobs: _, ...info }: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
     return d.orch.createLearnSession({ ...info, materials });

@@ -231,10 +231,13 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     if (eventId) return;
     // Đã bỏ neo khỏi địa chỉ (trang không mount lại): quên neo cũ, để quay lại đúng neo đó (nút Back) vẫn cuộn tới.
     anchored.current = null;
-    // Có bài giảng / bài luyện / tổng kết mới: cuộn tới đầu của nó để đọc từ trên xuống, không đẩy nó trôi lên.
+    // Có bài giảng / lời trả lời tin nhắn / bài luyện / tổng kết mới: cuộn tới đầu của nó để đọc từ trên xuống, không đẩy nó
+    // trôi lên (lời trả lời nằm trên thẻ câu hỏi đang chờ; cuộn xuống đáy thì nó khuất hẳn).
     const prev = seen.current;
     seen.current = s.events.length;
-    const fresh = prev !== null && s.events.length > prev ? s.events.slice(prev).find((e) => e.type === "explanation" || e.type === "exercise" || e.type === "finish") : undefined;
+    const fresh = prev !== null && s.events.length > prev
+      ? s.events.slice(prev).find((e) => e.type === "explanation" || e.type === "teacher_reply" || e.type === "exercise" || e.type === "finish")
+      : undefined;
     if (fresh) {
       setTimeout(() => document.getElementById(`ev-${fresh.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
       return;
@@ -269,7 +272,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
 
   let dock: React.ReactNode = null;
   if (s.turn.status !== "idle") {
-    dock = <TurnStatus turn={s.turn} busy={busy} onRetry={() => send({ type: "retry" })} />;
+    dock = <TurnStatus turn={s.turn} busy={busy} onAbort={() => void api.abort(s.id)} onRetry={() => send({ type: "retry" })} />;
   } else if (s.pending) {
     const p = s.pending;
     dock = (
@@ -318,7 +321,8 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
                 <SessionFooter s={s} />
               </div>
             )}
-            <div ref={bottom} className="h-4" />
+            {/* Chừa chỗ cho ô lái bài học dính ở đáy: tự cuộn xuống thì chân thẻ (Dừng, model) vẫn ở trên ô đó. */}
+            <div ref={bottom} className="h-4 scroll-mb-32" />
             {s.kind === "learn" && <SteerBar s={s} />}
           </div>
         </div>

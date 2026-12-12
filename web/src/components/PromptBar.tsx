@@ -25,7 +25,11 @@ const PILL = "flex h-6 cursor-pointer items-center gap-1 rounded-md border borde
  * Thanh nhập nổi ở giữa cạnh dưới màn đồ thị (như video): Học thì chữ là mục tiêu buổi học mới (kèm kiểu mục tiêu, môn,
  * bối cảnh, tài liệu); Luyện thì chữ là trọng tâm cho các mệnh đề đang chọn, hoặc đề bài của bạn, hoặc để trống để luyện chỗ yếu.
  */
-export function PromptBar({ picked, onClearPicked, initialSubject }: { picked: string[]; onClearPicked: () => void; initialSubject: string | null }) {
+export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 0 }: {
+  picked: string[]; onClearPicked: () => void; initialSubject: string | null;
+  /** Bề rộng bị khung bên phải che (khung chi tiết mệnh đề): thanh căn giữa trong phần còn lại để không đè lên khung đó. */
+  rightInset?: number;
+}) {
   const { sessions, subjects } = useLibrary();
   const ns = useNewSession();
   const [mode, setMode] = useState<Mode>("learn");
@@ -83,7 +87,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject }: { picked: s
   };
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center px-6">
+    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center px-6" style={rightInset ? { paddingRight: rightInset } : undefined}>
       <div className="pointer-events-auto flex w-[640px] max-w-full flex-col gap-2">
         {!hasProfile && !interviewing && !skipped && (
           <ProfileBanner onSkip={() => { localStorage.setItem("lh.skipProfile", "1"); setSkipped(true); }} />

@@ -10,7 +10,7 @@ export const MAIN_ROLES: Record<Session["kind"], RoleName[]> = {
 export function effectiveRef(base: ModelRef, role: RoleName, s: Pick<Session, "kind" | "modelOverride">, models: Record<EngineId, string[]>): ModelRef {
   const m = s.modelOverride;
   if (!m || !MAIN_ROLES[s.kind].includes(role)) return base;
-  return { ...base, model: m.model !== null && models[base.engine].includes(m.model) ? m.model : base.model, effort: m.effort };
+  return { ...base, model: m.model !== null && models[base.engine].includes(m.model) ? m.model : base.model, effort: m.effort ?? base.effort };
 }
 
 export function checkSessionModel(m: SessionModel | null, engine: EngineId, models: Record<EngineId, string[]>): string | null {
