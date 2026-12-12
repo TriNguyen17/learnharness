@@ -179,3 +179,10 @@ test("a backup that fails halfway leaves no folder, so a later start the same da
   expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-10"]);
   expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
 });
+
+test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR says otherwise", () => {
+  expect(dataDir({ LH_ENGINE: "fake" })).toMatch(/[/\\]\.local[/\\]share[/\\]learnharness-demo$/);
+  expect(dataDir({})).toMatch(/[/\\]\.local[/\\]share[/\\]learnharness$/);
+  expect(dataDir({ LH_ENGINE: "fake", LH_DATA_DIR: "/tmp/lh-x" })).toBe("/tmp/lh-x");
+  expect(dataDir({ LH_DATA_DIR: "/tmp/lh-y" })).toBe("/tmp/lh-y");
+});

@@ -85,7 +85,7 @@ if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đ
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
-  orch, dir, hub, staticDir, sync, cards, keys, media, status: () => getStatus(execRunner),
+  orch, dir, hub, staticDir, sync, cards, keys, media, status: async () => ({ ...(await getStatus(execRunner)), demo: process.env.LH_ENGINE === "fake" }),
   onShutdown: () => void shutdown("Đã nhận lệnh tắt từ giao diện."),
 });
 

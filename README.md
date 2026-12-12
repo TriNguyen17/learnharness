@@ -51,7 +51,7 @@ Gỡ app và shortcut (giữ dữ liệu học): `npm run uninstall-app`.
 
 ```bash
 npm run dev                 # server :4321 + giao diện Vite :5173, mở http://localhost:5173
-LH_ENGINE=fake npm run dev  # chế độ demo, không gọi Claude
+LH_ENGINE=fake npm run dev  # chế độ demo, không gọi Claude; dữ liệu riêng ở ~/.local/share/learnharness-demo
 npm test                    # test
 npm run typecheck
 npm run smoke               # gọi thử Claude một lần

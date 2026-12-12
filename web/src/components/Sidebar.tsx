@@ -132,8 +132,8 @@ export function Sidebar({ route }: { route: Route }) {
       </div>
       <div className="flex items-center gap-2 border-t border-line py-2.5 pr-2.5 pl-4">
         <p className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10.5px] text-faint" title={ok && status?.claude.version ? `Claude Code v${status.claude.version} · ${location.host}` : location.host}>
-          <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
-          <span className="truncate">{status === null ? "Đang kiểm tra…" : ok ? "Claude sẵn sàng" : "Claude chưa sẵn sàng"}</span>
+          <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : status.demo ? "bg-star" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
+          <span className="truncate">{status === null ? "Đang kiểm tra…" : status.demo ? "DEMO · dữ liệu riêng" : ok ? "Claude sẵn sàng" : "Claude chưa sẵn sàng"}</span>
         </p>
         <button type="button" onClick={requestShutdown} title="Tắt hẳn LearnHarness (không chạy nền)" aria-label="Tắt hẳn LearnHarness"
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line text-muted transition-colors hover:border-bad/50 hover:bg-bad/10 hover:text-bad">
