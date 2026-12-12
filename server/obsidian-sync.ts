@@ -54,6 +54,13 @@ const stepKeys = (edges: Edge[], id: string): string[] => inferencesOf(edges.fil
  */
 type Pulled = { touched: string[]; unreadable: Set<string>; complete: boolean };
 const emptyState = (): State => StateFile.parse({ version: 1 });
+/**
+ * Kết quả quét note buổi học: unsure (buổi chắc chắn chưa được ghi note: nhiều bản cùng id, note app biết đọc lỗi),
+ * incomplete (chưa đọc trọn thư mục), confirmed (buổi đã xác nhận được note của nó ở lượt này).
+ */
+type SessionScan = { unsure: Set<string>; incomplete: boolean; confirmed: Set<string> };
+/** Buổi này chưa được ghi note: chưa biết chắc note nào là của nó (lượt quét chưa trọn thì mọi buổi chưa xác nhận đều chờ). */
+const mustWait = (scan: SessionScan, id: string) => scan.unsure.has(id) || (scan.incomplete && !scan.confirmed.has(id));
 
 export const MAX_CLAIM_TEXT = 500;
 export const SYNC_FILE = "obsidian-sync.json";
@@ -503,19 +510,22 @@ export class ObsidianSync implements Exporter {
    * id) thì để id trong sessionExports cho lượt quét sau ghi lại; ghi xong mới bỏ ra. scanned: các buổi chưa ghi được theo
    * lượt quét vừa làm (không quét lại).
    */
-  private async writeSession(vault: string, st: State, s: Session, errors: string[], scanned?: Set<string>): Promise<void> {
+  private async writeSession(vault: string, st: State, s: Session, errors: string[], scanned?: SessionScan): Promise<void> {
+    // Ghi nhận việc phải ghi trước mọi thao tác với vault: lỗi ở bất kỳ bước nào (kể cả tạo thư mục) thì lượt sau làm nốt.
+    st.sessionExports = [...new Set([...st.sessionExports, s.id])];
     const dir = join(vault, DIR, SESSIONS);
     await mkdir(dir, { recursive: true });
-    st.sessionExports = [...new Set([...st.sessionExports, s.id])];
-    let unsure = scanned;
-    if (!unsure) {
-      // Note app biết còn đó và vẫn là note của buổi này: ghi thẳng vào đó, không quét cả thư mục mỗi lần lưu buổi. Còn lại
-      // (người học có thể vừa đổi tên note mà lượt quét chưa thấy) thì quét trước, kẻo ghi lại một note mới ở tên cũ.
+    let wait: boolean;
+    if (scanned) wait = mustWait(scanned, s.id);
+    else {
+      // Note app biết còn đó, do app quản lý và vẫn là note của buổi này: ghi thẳng vào đó, không quét cả thư mục mỗi lần lưu
+      // buổi. Còn lại (người học có thể vừa đổi tên note, hay bỏ lh_managed của nó, mà lượt quét chưa thấy) thì quét trước,
+      // kẻo ghi lại một note mới ở tên cũ.
       const prev = st.sessions[s.id];
       const known = prev ? await readOrNull(join(dir, prev.file)).catch(() => null) : null;
-      unsure = known !== null && frontmatterId(known) === s.id ? new Set() : await this.pullSessions(vault, st, errors);
+      wait = known !== null && isManaged(known) && frontmatterId(known) === s.id ? false : mustWait(await this.pullSessions(vault, st, errors), s.id);
     }
-    if (unsure.has(s.id)) return;
+    if (wait) return;
     const file = noteFileName(s.title, s.createdAt, s.id);
     const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
     const note = userNotesOf(w.text);
@@ -552,10 +562,10 @@ export class ObsidianSync implements Exporter {
       try {
         const pulled = await this.pullClaims(vault, st, errors);
         await this.writeRound(vault, st, once(this.d.sessions), errors, pulled);
-        const unsure = await this.pullSessions(vault, st, errors);
+        const scan = await this.pullSessions(vault, st, errors);
         // Note buổi học đã bị hoãn ghi: ghi lại khi lượt quét này đã chắc note nào là của buổi đó.
         for (const id of [...st.sessionExports]) {
-          if (unsure.has(id)) continue;
+          if (mustWait(scan, id)) continue;
           let s: Session | null | undefined;
           try {
             s = await this.d.session?.(id);
@@ -567,7 +577,7 @@ export class ObsidianSync implements Exporter {
             if (this.d.session) st.sessionExports = st.sessionExports.filter((x) => x !== id);
             continue;
           }
-          await this.writeSession(vault, st, s, errors, unsure).catch((e: Error) => errors.push(`Chưa ghi được note buổi học "${s.title}": ${e.message}. Sẽ thử lại.`));
+          await this.writeSession(vault, st, s, errors, scan).catch((e: Error) => errors.push(`Chưa ghi được note buổi học "${s.title}": ${e.message}. Sẽ thử lại.`));
         }
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
@@ -793,7 +803,7 @@ export class ObsidianSync implements Exporter {
    * cùng id duy nhất còn lại. Nhiều bản, hay lượt quét chưa trọn: giữ nguyên (nhiều bản thì báo lỗi), và trả id đó để lượt ghi
    * note buổi chờ (kẻo tạo thêm một note nữa).
    */
-  private async pullSessions(vault: string, st: State, errors: string[]): Promise<Set<string>> {
+  private async pullSessions(vault: string, st: State, errors: string[]): Promise<SessionScan> {
     const dir = join(vault, DIR, SESSIONS);
     let listingFailed = false;
     const listing = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
@@ -806,6 +816,8 @@ export class ObsidianSync implements Exporter {
     const { same, changed, unreadable } = await scanNotes(dir, listing, st.sessions);
     for (const u of unreadable) errors.push(`Không đọc được note "${u.file}": ${u.error}. Giữ nguyên, sẽ thử lại ở lần quét sau.`);
     const unreadableFiles = new Set(unreadable.map((u) => u.file));
+    // Note đọc lỗi mà nhận ra được là của buổi nào (theo tên, kể cả tên chỉ khác hoa/thường).
+    const unreadableIds = new Set(unreadable.flatMap((u) => (u.id ? [u.id] : [])));
     // Chưa đọc trọn thư mục (liệt kê lỗi, có file đọc lỗi chưa biết là note của buổi nào): note của một buổi có thể nằm trong
     // phần chưa đọc, nên chưa theo note nào khác ngoài note app biết.
     const incomplete = listingFailed || unreadable.some((u) => !u.id);
@@ -815,12 +827,13 @@ export class ObsidianSync implements Exporter {
       if (id) byId.set(id, [...(byId.get(id) ?? []), n]);
     }
     const unsure = new Set<string>();
+    const confirmed = new Set(same);
     for (const [id, notes] of byId) {
       const prev = st.sessions[id];
       // Note app biết còn nguyên: bản kia là bản trùng, không đổi gì.
       if (prev && same.includes(id)) continue;
       // Note app biết đọc lỗi: chưa biết nó còn là note của buổi này không, chờ lượt sau.
-      if (prev && unreadableFiles.has(prev.file)) {
+      if (prev && (unreadableFiles.has(prev.file) || unreadableIds.has(id))) {
         unsure.add(id);
         continue;
       }
@@ -837,15 +850,16 @@ export class ObsidianSync implements Exporter {
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
       st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
+      confirmed.add(id);
       await this.sessionRenamed(st, id, prev?.file, pick.file);
     }
     // Note app biết không còn (hay đọc lỗi) mà không thấy note nào khác của buổi: lượt quét chưa trọn thì có thể nó nằm trong
     // phần chưa đọc, nên chưa ghi note mới cho buổi đó.
     for (const [id, e] of Object.entries(st.sessions)) {
       if (same.includes(id) || byId.has(id)) continue;
-      if (incomplete || unreadableFiles.has(e.file)) unsure.add(id);
+      if (incomplete || unreadableFiles.has(e.file) || unreadableIds.has(id)) unsure.add(id);
     }
-    return unsure;
+    return { unsure, incomplete, confirmed };
   }
 
 

@@ -933,3 +933,105 @@ test("the result of a delete or restore carries only that action's errors, not t
   expect(st.actionErrors).toEqual([]);
   expect(await t.fileOf(C.id)).toBeDefined();
 });
+
+/** Chuyển sang một vault mới là bản chép của vault cũ; trả đồng bộ mới (state note của vault cũ bị quên). */
+async function moveVault(t: Awaited<ReturnType<typeof sessionSetup>>) {
+  const moved = await mkdtemp(join(tmpdir(), "lh-vault-moi-"));
+  const { cp } = await import("node:fs/promises");
+  await cp(join(t.vault, "LearnHarness"), join(moved, "LearnHarness"), { recursive: true });
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => moved, sessions: async () => t.sessions, session: async (id) => t.full.get(id) ?? null, now: () => "2026-12-11T00:00:00.000Z" });
+  return { sync, sdir: join(moved, "LearnHarness", "Buổi học") };
+}
+const mdFiles = async (dir: string) => (await readdir(dir)).filter((f) => f.endsWith(".md")).sort();
+
+test("just after a vault move, a session note that cannot be read yet is not replaced by a new note", async () => {
+  const t = await sessionSetup();
+  const { chmod } = await import("node:fs/promises");
+  await rename(join(t.sdir, t.orig), join(t.sdir, "B.md"));
+  await edit(join(t.sdir, "B.md"), (x) => t.withNote(x, "NEW"));
+  const m = await moveVault(t);
+  await chmod(join(m.sdir, "B.md"), 0o000);
+  const s2 = { ...t.s, phase: "done" as const };
+  t.full.set(t.s.id, s2);
+  await m.sync.exportSession(s2);
+  expect(await mdFiles(m.sdir)).toEqual(["B.md"]);
+  await chmod(join(m.sdir, "B.md"), 0o644);
+  await m.sync.pull();
+  expect(await mdFiles(m.sdir)).toHaveLength(1);
+  expect((await m.sync.sessionNotes())[t.s.id]).toBe("NEW");
+  const text = await readFile(join(m.sdir, (await mdFiles(m.sdir))[0]), "utf8");
+  expect(text).toContain("phase: done");
+  expect(text).toContain("NEW");
+});
+
+test("a held-back export retried while the folder cannot be listed does not write a third note", async () => {
+  const t = await sessionSetup();
+  const { chmod } = await import("node:fs/promises");
+  const raw = await readFile(join(t.sdir, t.orig), "utf8");
+  await rename(join(t.sdir, t.orig), join(t.sdir, "B.md"));
+  await writeFile(join(t.sdir, "B.md"), t.withNote(raw, "NEW"));
+  await writeFile(join(t.sdir, "X.md"), t.withNote(raw, "cũ"));
+  const m = await moveVault(t);
+  const s2 = { ...t.s, phase: "done" as const };
+  t.full.set(t.s.id, s2);
+  await m.sync.exportSession(s2);
+  expect(await mdFiles(m.sdir)).toEqual(["B.md", "X.md"]);
+  await chmod(m.sdir, 0o300);
+  try {
+    await m.sync.pull();
+  } finally {
+    await chmod(m.sdir, 0o755);
+  }
+  expect(await mdFiles(m.sdir)).toEqual(["B.md", "X.md"]);
+  await rm(join(m.sdir, "X.md"));
+  await m.sync.pull();
+  expect(await mdFiles(m.sdir)).toHaveLength(1);
+  expect((await m.sync.sessionNotes())[t.s.id]).toBe("NEW");
+});
+
+test("a session note renamed only in letter case and unreadable for a moment is not replaced by a new note", async () => {
+  const t = await sessionSetup();
+  const { chmod } = await import("node:fs/promises");
+  const lower = t.orig.toLowerCase();
+  expect(lower).not.toBe(t.orig);
+  await rename(join(t.sdir, t.orig), join(t.sdir, lower));
+  await chmod(join(t.sdir, lower), 0o000);
+  try {
+    await t.sync.exportSession({ ...t.s, phase: "done" as const });
+    expect(await mdFiles(t.sdir)).toEqual([lower]);
+  } finally {
+    await chmod(join(t.sdir, lower), 0o644);
+  }
+});
+
+test("a session export that fails to create the notes folder is written by a later scan", async () => {
+  const t = await setup();
+  const { chmod } = await import("node:fs/promises");
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  t.full.set(s.id, s);
+  const root = join(t.vault, "LearnHarness");
+  await chmod(root, 0o500);
+  try {
+    await expect(t.sync.exportSession(s)).rejects.toThrow();
+  } finally {
+    await chmod(root, 0o755);
+  }
+  await t.sync.pull();
+  expect(await mdFiles(join(root, "Buổi học"))).toHaveLength(1);
+});
+
+test("a known session note that the learner unmanaged (lh_managed removed, lh_id kept) is not written into; the managed copy is followed", async () => {
+  const t = await sessionSetup();
+  const raw = await readFile(join(t.sdir, t.orig), "utf8");
+  await writeFile(join(t.sdir, "B.md"), t.withNote(raw, "NEW"));
+  await writeFile(join(t.sdir, t.orig), raw.replace("lh_managed: true\n", ""));
+  const s2 = { ...t.s, title: "Hiểu đạo hàm sâu hơn" };
+  t.sessions.set(t.s.id, { title: s2.title, createdAt: s2.createdAt });
+  t.full.set(t.s.id, s2);
+  await t.sync.exportSession(s2);
+  for (let i = 0; i < 3; i++) await t.sync.pull();
+  expect(await mdFiles(t.sdir)).toHaveLength(2);
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("NEW");
+  expect(await readFile(join(t.sdir, t.orig), "utf8")).toBe(raw.replace("lh_managed: true\n", ""));
+});
