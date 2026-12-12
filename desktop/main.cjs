@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
+const { ensureServer: ensureServerWith, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -24,30 +24,32 @@ svg{width:46px;height:46px;animation:p 1.6s ease-in-out infinite}@keyframes p{50
 <svg viewBox="0 0 32 32"><path d="M6 24 L13 9 L20 17 L26 6" fill="none" stroke="#d2a85b" stroke-opacity=".5" stroke-width="1.2"/><circle cx="6" cy="24" r="2" fill="#bfc4cd"/><circle cx="13" cy="9" r="2.2" fill="#bfc4cd"/><circle cx="20" cy="17" r="1.8" fill="#bfc4cd"/><circle cx="26" cy="6" r="3" fill="#d2a85b"/></svg>
 Đang khởi động LearnHarness…</body></html>`)}`;
 
-async function healthy() {
+/** Server trả lời ra sao: "up" (200), "starting" (503: đang khởi động), "down" (không ai trả lời, hay trả lời khác). */
+async function probe() {
   try {
-    return (await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) })).ok;
+    const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) });
+    return r.ok ? "up" : r.status === 503 ? "starting" : "down";
   } catch {
-    return false;
+    return "down";
   }
 }
 
-/** Bật server trong WSL nếu chưa chạy, chờ tối đa 45 giây. */
-async function ensureServer() {
-  if (await healthy()) return true;
-  // Không dùng detached: tiến trình detached có console riêng nên Windows Terminal mở một tab cho nó.
-  // Không detached thì wsl.exe chạy ẩn hoàn toàn, và Windows tự dừng nó nếu app bị đóng đột ngột.
-  const child = spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, stdio: "ignore" });
-  // wsl.exe chạy suốt đời server; nó thoát sớm nghĩa là server không lên được (Node hỏng, distro mất…): báo ngay, không chờ đủ 45 giây.
-  let exited = false;
-  child.on("exit", () => { exited = true; });
-  child.on("error", () => { exited = true; });
-  for (let i = 0; i < 90; i++) {
-    await new Promise((r) => setTimeout(r, 500));
-    if (await healthy()) return true;
-    if (exited) return false;
-  }
-  return false;
+/** Bật server trong WSL nếu chưa chạy (đang khởi động thì chỉ chờ), chờ tối đa 45 giây. */
+function ensureServer() {
+  return ensureServerWith({
+    probe,
+    // Không dùng detached: tiến trình detached có console riêng nên Windows Terminal mở một tab cho nó.
+    // Không detached thì wsl.exe chạy ẩn hoàn toàn, và Windows tự dừng nó nếu app bị đóng đột ngột.
+    start: () => {
+      const child = spawn("wsl.exe", serveArgs(cfg), { windowsHide: true, stdio: "ignore" });
+      // wsl.exe chạy suốt đời server; nó thoát sớm nghĩa là server không lên được (Node hỏng, distro mất…).
+      let exited = false;
+      child.on("exit", () => { exited = true; });
+      child.on("error", () => { exited = true; });
+      return { exited: () => exited };
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
 }
 
 function loadState() {

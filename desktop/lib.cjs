@@ -112,4 +112,23 @@ function voiceSessions({ create, cancel }) {
   };
 }
 
-module.exports = { serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };
+/**
+ * Bật server nếu chưa có, chờ tới khi nó trả lời (tối đa tries lần thử, mỗi lần cách 500 ms). probe(): "up" (trả 200),
+ * "starting" (server đang khởi động: trả 503), "down" (không ai trả lời). Server đang khởi động thì chỉ chờ, không bật thêm
+ * một server (server thêm đó bị khóa dữ liệu từ chối và thoát, làm launcher tưởng là không lên được). Server vừa bật thoát
+ * sớm (Node hỏng, distro mất, khóa dữ liệu) mà vẫn không ai trả lời thì báo lỗi ngay, không chờ hết giờ.
+ */
+async function ensureServer({ probe, start, sleep, tries = 90 }) {
+  let state = await probe();
+  if (state === "up") return true;
+  const child = state === "down" ? start() : null;
+  for (let i = 0; i < tries; i++) {
+    await sleep(500);
+    state = await probe();
+    if (state === "up") return true;
+    if (child?.exited() && state === "down") return false;
+  }
+  return false;
+}
+
+module.exports = { ensureServer, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };

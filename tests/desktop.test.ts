@@ -11,6 +11,7 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   isAppUrl(url: string, base: string): boolean;
   stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
   lockRendererNetwork(app: unknown, port: number): void;
+  ensureServer(d: { probe(): Promise<"up" | "starting" | "down">; start(): { exited(): boolean }; sleep(ms: number): Promise<void>; tries?: number }): Promise<boolean>;
   voiceSessions(d: { create(): Promise<string>; cancel(id: string): Promise<void> }): {
     listen(wait: (id: string) => Promise<string | null>): Promise<string | null>;
     cancel(): Promise<void>;
@@ -159,4 +160,18 @@ test("one voice listen at a time; cancelling while its ticket is still being cre
   const third = v.listen(async () => "xin chào");
   created("v3");
   expect(await third).toBe("xin chào");
+});
+
+test("ensureServer waits for a server that is still starting (503) instead of starting another one and giving up", async () => {
+  const answers: ("up" | "starting" | "down")[] = ["starting", "starting", "starting", "up"];
+  const start = vi.fn(() => ({ exited: () => true }));
+  const ok = await lib.ensureServer({ probe: async () => answers.shift() ?? "up", start, sleep: async () => {} });
+  expect(ok).toBe(true);
+  expect(start).not.toHaveBeenCalled();
+  // Không có server: bật một, chờ tới khi nó trả lời; nó thoát sớm thì báo lỗi ngay.
+  const down = vi.fn(() => ({ exited: () => false }));
+  const seq: ("up" | "starting" | "down")[] = ["down", "down", "starting", "up"];
+  expect(await lib.ensureServer({ probe: async () => seq.shift() ?? "up", start: down, sleep: async () => {} })).toBe(true);
+  expect(down).toHaveBeenCalledTimes(1);
+  expect(await lib.ensureServer({ probe: async () => "down", start: () => ({ exited: () => true }), sleep: async () => {} })).toBe(false);
 });
