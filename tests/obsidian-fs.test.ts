@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -174,6 +174,44 @@ async function claimSetup(vaultName: string) {
   return { sync, graph, A, kdir, file };
 }
 const bump = async (path: string) => { const { utimes } = await import("node:fs/promises"); const t = new Date(Date.now() + 60_000); await utimes(path, t, t); };
+
+test("an edit saved between the scan and the write is not overwritten: it is pulled on the next sync", async () => {
+  const t = await claimSetup("vault-race");
+  const path = join(t.kdir, t.file);
+  const edited = (await readFile(path, "utf8")).replace(t.A.text, "Đạo hàm là giới hạn của tỉ số gia số");
+  let n = 0;
+  // Lần quét thấy note không đổi; đúng lúc app sắp ghi lại note, người học lưu một chỉnh sửa trong Obsidian.
+  fault((fn, args) => {
+    if (fn === "readFile" && String(args[0]) === path && n++ === 0) { writeFileSync(path, edited); utimesSync(path, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000)); }
+  });
+  try {
+    await t.sync.exportClaims([t.A.id]);
+  } finally {
+    fault();
+  }
+  expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
+  await t.sync.pull();
+  expect((await t.graph.load()).claims[0].text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+});
+
+test("a note the learner creates at the name of a new note just before it is written is not replaced", async () => {
+  const t = await claimSetup("vault-new");
+  const B = { ...t.A, id: "bbbbbb222", text: "Tích phân là diện tích có dấu" };
+  await t.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, B] }, out: null }));
+  let target = "";
+  fault((fn, args) => {
+    // App vừa thấy tên còn trống (ENOENT); người học tạo file ở đúng tên đó trước khi app ghi xong.
+    const f = String(args[0]);
+    if (fn === "writeFile" && f.includes("(bbbbbb)") && f.endsWith(".tmp") && !target) { target = f.replace(/\.\d+\.[0-9a-f]+\.tmp$/, ""); writeFileSync(target, "File của tôi.\n"); }
+  });
+  try {
+    await t.sync.exportClaims([B.id]).catch(() => {});
+  } finally {
+    fault();
+  }
+  expect(target).not.toBe("");
+  expect(await readFile(target, "utf8")).toBe("File của tôi.\n");
+});
 
 test("if the notes folder cannot be listed once, nothing is written that round, and the edit is pulled on the next one", async () => {
   const t = await claimSetup("vault-scan");

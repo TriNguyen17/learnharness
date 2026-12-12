@@ -225,7 +225,10 @@ export const isManaged = (text: string): boolean => {
 };
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
-export async function writeManaged(path: string, render: (existing: string | null) => string, id?: string): Promise<string> {
+/** Note đã khác bản app quét được: không ghi, chờ lần đồng bộ sau đọc chỉnh sửa vào. */
+export class NoteChanged extends Error {}
+
+export async function writeManaged(path: string, render: (existing: string | null) => string, id?: string, unchanged?: (existing: string) => boolean): Promise<string> {
   const existing = await readOrNull(path);
   if (existing !== null && !isManaged(existing)) {
     throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
@@ -235,7 +238,16 @@ export async function writeManaged(path: string, render: (existing: string | nul
   if (id && owner && owner !== id) {
     throw new Error(`Không ghi đè ${path}: đó là note của mục khác (lh_id ${owner}).`);
   }
+  // Note đã khác bản app vừa quét (người học lưu một chỉnh sửa giữa lúc quét và lúc ghi): không dựng lại từ đồ thị cũ đè lên,
+  // để lần đồng bộ sau đọc chỉnh sửa đó vào.
+  if (existing !== null && unchanged && !unchanged(existing)) {
+    throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa sau lần quét; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
+  }
   const text = render(existing);
-  await writeTextAtomic(path, text);
+  // Tên còn trống lúc đọc: tạo mới mà không thay một file người học vừa tạo ở đúng tên đó.
+  await writeTextAtomic(path, text, undefined, existing === null).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "EEXIST") throw new Error(`Chưa ghi ${path}: vừa có file ở tên này; giữ nguyên file đó, sẽ thử lại ở lần đồng bộ sau.`);
+    throw e;
+  });
   return text;
 }

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
-  DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
+  DIR, KNOWLEDGE, NOTES, NoteChanged, PROFILE_FILE, SESSIONS,
   claimFileName, isManaged, noteFileName, notesStart, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, splitFrontmatter, writeManaged,
 } from "./obsidian";
 import type { Exporter } from "./orchestrator";
@@ -231,10 +231,11 @@ export function applyClaimNote(
  * đầu) thì dời chính note cũ sang tên mới, để giữ phần ghi chú của người học. Không bao giờ ghi đè một file khác đang nằm ở
  * tên mới, cũng không xóa note cũ: tên mới đã có file khác, hay không kiểm được tên mới, thì ghi tiếp vào tên cũ lần này.
  */
-async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string, id?: string): Promise<{ file: string; text: string; mtime: number }> {
-  const write = async (name: string) => {
+async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string, id?: string, unchanged?: (existing: string) => boolean): Promise<{ file: string; text: string; mtime: number }> {
+  // own: ghi vào chính note app biết (tên cũ, hay note vừa dời): kiểm nó còn đúng bản đã quét.
+  const write = async (name: string, own = true) => {
     const path = join(dir, name);
-    const text = await writeManaged(path, render, id);
+    const text = await writeManaged(path, render, id, own ? unchanged : undefined);
     return { file: name, text, mtime: (await stat(path)).mtimeMs };
   };
   if (!prevFile || prevFile === file) return write(file);
@@ -243,7 +244,7 @@ async function writeRenamed(dir: string, file: string, prevFile: string | undefi
   const from = join(dir, prevFile);
   const old = await readOrNull(from);
   // Note cũ không còn (người học đã xóa) hay không phải của app: ghi tên mới như một note mới, không đụng file cũ.
-  if (old === null || !isManaged(old)) return write(file);
+  if (old === null || !isManaged(old)) return write(file, false);
   const to = join(dir, file);
   const [a, b] = await Promise.all([stat(from), stat(to).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e))]);
   // Không kiểm được tên mới, hay tên mới đã là một file khác: giữ tên cũ lần này.
@@ -677,7 +678,8 @@ export class ObsidianSync implements Exporter {
       if (!want.has(c.id) || st.pendingDeletes.includes(c.id)) continue;
       const file = fileOf(c);
       try {
-        const w = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, meta, ex, fileOf), c.id);
+        const known = st.claims[c.id]?.hash;
+        const w = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, meta, ex, fileOf), c.id, known ? (ex) => hash(ex) === known : undefined);
         st.claims[c.id] = {
           file: w.file, hash: hash(w.text), mtime: w.mtime,
           pre: premisesOf(g.edges, c.id), post: conclusionsOf(g.edges, c.id), steps: stepKeys(g.edges, c.id),
@@ -686,6 +688,8 @@ export class ObsidianSync implements Exporter {
       } catch (e) {
         errors.push((e as Error).message);
         dirty.add(c.id);
+        // Note vừa được sửa: quên mốc mtime để lần quét sau chắc chắn đọc lại nó (kể cả khi trình sửa giữ nguyên mtime).
+        if (e instanceof NoteChanged && st.claims[c.id]) st.claims[c.id] = { ...st.claims[c.id], mtime: 0 };
       }
     }
     const exists = new Set(g.claims.map((c) => c.id));
