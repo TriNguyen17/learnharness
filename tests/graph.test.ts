@@ -327,3 +327,24 @@ test("while new lessons are left to write, a result with only summary claims (no
   const noPlan = makeSession({ id: "s2", phase: "teach", plan: null, events: [ev.ex("ex", "a")] });
   expect(extractor.check(ctx(noPlan), out(null) as never).length).toBeGreaterThan(0);
 });
+
+test("one extraction counts each step's check once per claim: a new claim of another step marked same as an old claim keeps both, two keys with one text count once", () => {
+  const src = (nodeId: string) => ({ sessionId: "s1", nodeId, eventId: null, note: null });
+  // X là mệnh đề cũ của bước b; lần này câu kiểm tra b sai, câu kiểm tra c đúng, và mệnh đề mới của c được đánh dấu trùng X.
+  const g: GraphData = { version: 1, claims: [claim("X", "Mệnh đề X", null, { sources: [src("b")] })], edges: [] };
+  const sameX: Extraction = {
+    sessionId: "s1", same: [{ key: "k1", id: "X" }], inferences: [],
+    claims: [{ key: "k1", text: "Mệnh đề X nói cách khác", kind: "concept", nodeId: "c", eventId: null, evidence: { correct: 1, total: 1 } }],
+    nodeEvidence: [{ nodeId: "b", correct: 0, total: 1 }, { nodeId: "c", correct: 1, total: 1 }],
+  };
+  expect(mergeExtraction(g, sameX, null, "now", () => "new").graph.claims.find((c) => c.id === "X")!.evidence).toMatchObject({ correct: 1, total: 2 });
+  // Hai key khác nhau, cùng câu, cùng bước: một câu kiểm tra chỉ tính một lần, một nguồn.
+  const twice: Extraction = {
+    sessionId: "s1", same: [], inferences: [],
+    claims: ["k1", "k2"].map((key) => ({ key, text: "Mệnh đề Y", kind: "concept" as const, nodeId: "n2", eventId: null, evidence: { correct: 1, total: 1 } })),
+  };
+  const y = mergeExtraction({ version: 1, claims: [], edges: [] }, twice, null, "now", () => "Y").graph.claims;
+  expect(y).toHaveLength(1);
+  expect(y[0].evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(y[0].sources).toHaveLength(1);
+});

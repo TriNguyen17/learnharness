@@ -35,13 +35,20 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   const sameAs = new Map(x.same.filter((s) => byId.has(s.id)).map((s) => [s.key, s.id]));
   const keyToId = new Map<string, string>();
   const touched = new Set<string>();
-  // Mệnh đề đã có trước lần gộp này mà chưa được chính lần này chạm tới: chỉ những mệnh đề này nhận thêm nodeEvidence.
+  // Kết quả câu kiểm tra của một bước chỉ cộng một lần cho mỗi mệnh đề: đánh dấu theo cặp (mệnh đề, bước) đã cộng ở lần gộp
+  // này. Mệnh đề cũ nhận nodeEvidence của bước nó thuộc về trừ khi lần này đã cộng kết quả của chính bước đó cho nó.
   const before = new Set(g.claims.map((c) => c.id));
-  const hitNow = new Set<string>();
+  const applied = new Set<string>();
+  const mark = (id: string, nodeId: string | null) => `${id}|${nodeId ?? ""}`;
   let added = 0;
   for (const n of x.claims) {
     const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId, note: n.note ?? null };
     const hit = byId.get(sameAs.get(n.key) ?? "") ?? byText.get(claimKey(n.text));
+    // Cùng mệnh đề, cùng bước, đã gộp ở chính lần này (AI trả hai key cùng một câu): chỉ nối key, không thêm nguồn hay bằng chứng.
+    if (hit && applied.has(mark(hit.id, n.nodeId))) {
+      keyToId.set(n.key, hit.id);
+      continue;
+    }
     if (hit) {
       hit.sources.push(src);
       hit.evidence.correct += n.evidence.correct;
@@ -53,7 +60,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
         hit.evidence.recent = [...(hit.evidence.recent ?? []), n.evidence.correct / n.evidence.total >= SOLID_RATIO].slice(-RECENT_KEEP);
       }
       hit.updatedAt = now;
-      hitNow.add(hit.id);
+      applied.add(mark(hit.id, n.nodeId));
       keyToId.set(n.key, hit.id);
       touched.add(hit.id);
       continue;
@@ -63,13 +70,14 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     byId.set(c.id, c);
     byText.set(claimKey(c.text), c);
     keyToId.set(n.key, c.id);
+    applied.add(mark(c.id, n.nodeId));
     touched.add(c.id);
     added++;
   }
   for (const ne of x.nodeEvidence ?? []) {
     if (!ne.total || !x.sessionId) continue;
     for (const c of claims) {
-      if (!before.has(c.id) || hitNow.has(c.id)) continue;
+      if (!before.has(c.id) || applied.has(mark(c.id, ne.nodeId))) continue;
       if (!c.sources.some((src) => src.sessionId === x.sessionId && src.nodeId === ne.nodeId)) continue;
       c.evidence.correct += ne.correct;
       c.evidence.total += ne.total;
