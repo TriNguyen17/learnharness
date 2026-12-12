@@ -555,3 +555,21 @@ test("deleting a subject that is cut off midway can be run again and clears the 
   expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
   expect((await (await t.json("GET", "/api/subjects")).json()).subjects).toEqual([]);
 });
+
+test("a card review is graded once: a repeated or second-tab grade from the same state is refused, and a graph hiccup does not make the learner grade again", async () => {
+  const t = await setup();
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null })).json();
+  const ok = await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 });
+  expect(ok.status).toBe(200);
+  expect((await ok.json()).srs.reps).toBe(1);
+  // Bấm lại (hay tab khác) từ cùng trạng thái reps 0: không chấm thêm.
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBe(409);
+  const after = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id);
+  expect(after.srs.reps).toBe(1);
+  // Ghi đồ thị lỗi sau khi thẻ đã lưu: vẫn trả thành công, không để người học chấm lại.
+  const linked = await (await t.json("POST", "/api/cards", { front: "f2", back: "b2", kind: "basic", claimId: null })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
+  const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 });
+  expect(r.status).toBe(200);
+});

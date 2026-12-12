@@ -25,7 +25,7 @@ import { engineModels } from "./engines/models";
 import { MAIN_ROLES, checkSessionModel } from "./session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
-import { CardInput, CardNotFound, CardStore } from "./store/cards";
+import { CardInput, CardNotFound, CardStore, ReviewConflict } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
@@ -364,10 +364,17 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true });
   });
   app.post("/api/cards/:id/review", async (c) => {
-    const { rating } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }));
-    const card = await cards.review(c.req.param("id"), rating);
-    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa.
-    if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3);
+    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0).optional() }));
+    let card;
+    try {
+      card = await cards.review(c.req.param("id"), rating, new Date(), reps);
+    } catch (e) {
+      if (e instanceof ReviewConflict) throw new ConflictError(e.message);
+      throw e;
+    }
+    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa. Thẻ đã được chấm và lưu rồi: ghi đồ thị lỗi
+    // thì chỉ ghi log, không trả lỗi (trả lỗi thì người học sẽ chấm lại, thẻ bị tính hai lần).
+    if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3).catch((e) => console.error(`Ghi kết quả ôn thẻ vào đồ thị lỗi (thẻ ${card.id}):`, e));
     // Kèm khoảng ôn dự kiến mới: thẻ "Quên" quay lại cuối hàng trong buổi ôn với lịch đã cập nhật.
     return c.json({ ...card, preview: previewIntervals(card.srs, new Date()) });
   });

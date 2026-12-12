@@ -42,7 +42,18 @@ export function ReviewPage() {
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.reviewCard(card.id, r);
+      const updated = await api.reviewCard(card.id, r, card.srs.reps).catch((e: Error & { status?: number }) => {
+        // Thẻ đã được chấm (lần bấm trước tưởng lỗi, hay tab khác): coi như xong thẻ này, sang thẻ kế.
+        if (e.status === 409) return null;
+        throw e;
+      });
+      if (!updated) {
+        setShown(false);
+        setAttempt("");
+        setQueue((q) => (q ? q.slice(1) : q));
+        libraryChanged();
+        return;
+      }
       setDone((n) => n + 1);
       setShown(false);
       setAttempt("");

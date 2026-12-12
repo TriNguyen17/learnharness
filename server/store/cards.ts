@@ -36,6 +36,13 @@ export class CardNotFound extends Error {
   constructor() { super("Không tìm thấy thẻ."); }
 }
 
+/** Thẻ đã được chấm sau lúc người học xem nó (bấm lại, hay chấm ở tab khác). */
+export class ReviewConflict extends Error {
+  constructor() {
+    super("Thẻ này vừa được chấm rồi (lần bấm trước, hay ở tab khác); không chấm thêm lần nữa.");
+  }
+}
+
 /** Thẻ ôn do người học tự viết, lưu ở <dir>/cards.json; ghi tuần tự. */
 export class CardStore {
   private readonly path: string;
@@ -85,10 +92,15 @@ export class CardStore {
     });
   }
 
-  review(id: string, rating: Rating, now = new Date()): Promise<Card> {
+  /**
+   * Chấm một lần ôn. expectReps: số lần ôn của thẻ lúc người học xem nó; thẻ đã được chấm từ đó (bấm lại sau lỗi mạng, hay
+   * tab khác) thì ném ReviewConflict, không chấm thêm lần nữa.
+   */
+  review(id: string, rating: Rating, now = new Date(), expectReps?: number): Promise<Card> {
     return this.change((cards) => {
       const c = cards.find((x) => x.id === id);
       if (!c) throw new CardNotFound();
+      if (expectReps !== undefined && c.srs.reps !== expectReps) throw new ReviewConflict();
       c.srs = rateSrs(c.srs, rating, now);
       c.updatedAt = now.toISOString();
       return c;
