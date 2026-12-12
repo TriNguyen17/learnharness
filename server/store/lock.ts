@@ -76,6 +76,7 @@ const NODE_VALUE_OPTS = new Set([
   "--report-directory", "--report-filename", "--report-signal", "--run", "--secure-heap", "--secure-heap-min",
   "--snapshot-blob", "--title", "--tls-cipher-list", "--tls-keylog", "--trace-event-categories", "--trace-event-file-pattern",
   "--trace-require-module", "--unhandled-rejections", "--use-largepages", "--v8-pool-size", "--watch-kill-signal", "--watch-path",
+  "--inspect-port", "--debug-port", "--experimental-config-file",
 ]);
 
 /**

@@ -283,7 +283,7 @@ test("two new servers racing from two processes: the younger one winning the loc
 }, 60_000);
 
 test("an older server started with node options that take their value as the next argument (--env-file .env) is still seen", async () => {
-  for (const opts of [["--env-file", "/dev/null"], ["--env-file-if-exists", "/dev/null"], ["--disable-warning", "ExperimentalWarning"]]) {
+  for (const opts of [["--env-file", "/dev/null"], ["--env-file-if-exists", "/dev/null"], ["--disable-warning", "ExperimentalWarning"], ["--inspect-port", "0"]]) {
     const dir = await fresh();
     const old = await fakeOldServer({ LH_DATA_DIR: dir }, process.cwd(), opts);
     try {
