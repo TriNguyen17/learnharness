@@ -306,6 +306,35 @@ test("both the old name and the temp copy of a cut-off rename are app notes: the
   expect(all.some((x) => x.includes("Bản tôi khôi phục."))).toBe(true);
 });
 
+test("renaming a session never moves a note that now belongs to another item (lh_id checked before moving)", async () => {
+  const t = await renameSetup();
+  const other = "---\nlh_managed: true\nlh_id: buoi-khac\n---\n# Buổi khác\n\n## Ghi chú của tôi\nCủa buổi khác.\n";
+  await writeFile(join(t.sdir, t.file), other);
+  await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  expect(await readFile(join(t.sdir, t.file), "utf8")).toBe(other);
+});
+
+test("a move whose copy succeeded but whose temp file could not be removed leaves one note, not two", async () => {
+  const t = await renameSetup();
+  fault((fn, args) => { if (fn === "unlink" && String(args[0]).endsWith(".doi-ten.tmp")) throw errno("EBUSY"); });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  } finally {
+    fault();
+  }
+  const notes = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  expect(notes).toEqual([t.newFile]);
+  expect(await readFile(join(t.sdir, t.newFile), "utf8")).toContain("Ghi chú riêng của tôi.");
+});
+
+test("an app note without lh_id at the target name is not overwritten", async () => {
+  const t = await renameSetup();
+  const bare = "---\nlh_managed: true\n---\n# Note không có id\n";
+  await writeFile(join(t.sdir, t.file), bare);
+  await t.sync.exportSession(t.s).catch(() => {});
+  expect(await readFile(join(t.sdir, t.file), "utf8")).toBe(bare);
+});
+
 test("a file that appears at the new name in the middle of a rename is not replaced", async () => {
   const t = await renameSetup();
   const target = join(t.sdir, t.newFile);

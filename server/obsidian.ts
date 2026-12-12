@@ -225,6 +225,11 @@ export const isManaged = (text: string): boolean => {
 };
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
+/** lh_id trong frontmatter của note (mục mà note thuộc về); null nếu không có. */
+export function noteOwner(text: string): string | null {
+  return splitFrontmatter(text).fm?.match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1] ?? null;
+}
+
 /** Note đã khác bản app quét được: không ghi, chờ lần đồng bộ sau đọc chỉnh sửa vào. */
 export class NoteChanged extends Error {}
 
@@ -233,10 +238,11 @@ export async function writeManaged(path: string, render: (existing: string | nul
   if (existing !== null && !isManaged(existing)) {
     throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
   }
-  // Note của app nhưng thuộc mục khác (lh_id khác): không ghi đè, kẻo mất nội dung và ghi chú của mục đó.
-  const owner = existing === null ? null : splitFrontmatter(existing).fm?.match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1] ?? null;
-  if (id && owner && owner !== id) {
-    throw new Error(`Không ghi đè ${path}: đó là note của mục khác (lh_id ${owner}).`);
+  // Note của app nhưng thuộc mục khác (lh_id khác), hay không có lh_id (app luôn ghi lh_id nên đó không phải note của mục
+  // này): không ghi đè, kẻo mất nội dung và ghi chú của nó.
+  const owner = existing === null ? null : noteOwner(existing);
+  if (id && existing !== null && owner !== id) {
+    throw new Error(owner ? `Không ghi đè ${path}: đó là note của mục khác (lh_id ${owner}).` : `Không ghi đè ${path}: note không có lh_id nên không biết là của mục nào.`);
   }
   // Note đã khác bản app vừa quét (người học lưu một chỉnh sửa giữa lúc quét và lúc ghi): không dựng lại từ đồ thị cũ đè lên,
   // để lần đồng bộ sau đọc chỉnh sửa đó vào.

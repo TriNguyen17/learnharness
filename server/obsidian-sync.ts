@@ -10,7 +10,7 @@ import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
-  DIR, KNOWLEDGE, NOTES, NoteChanged, PROFILE_FILE, SESSIONS,
+  DIR, KNOWLEDGE, NOTES, NoteChanged, PROFILE_FILE, SESSIONS, noteOwner,
   claimFileName, isManaged, noteFileName, notesStart, readOrNull, renderClaimNote, renderProfileNote, renderSessionNote, splitFrontmatter, writeManaged,
 } from "./obsidian";
 import type { Exporter } from "./orchestrator";
@@ -259,8 +259,9 @@ async function writeRenamed(dir: string, file: string, prevFile: string | undefi
   if (!(await finishRename(dir, prevFile))) return write(prevFile);
   const from = join(dir, prevFile);
   const old = await readOrNull(from);
-  // Note cũ không còn (người học đã xóa) hay không phải của app: ghi tên mới như một note mới, không đụng file cũ.
-  if (old === null || !isManaged(old)) return write(file, false);
+  // Note cũ không còn (người học đã xóa), không phải của app, hay giờ là note của mục khác: ghi tên mới như một note mới, không
+  // dời hay đụng file cũ.
+  if (old === null || !isManaged(old) || (id && noteOwner(old) !== id)) return write(file, false);
   const to = join(dir, file);
   const [a, b] = await Promise.all([stat(from), stat(to).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e))]);
   // Không kiểm được tên mới, hay tên mới đã là một file khác: giữ tên cũ lần này.
@@ -269,15 +270,27 @@ async function writeRenamed(dir: string, file: string, prevFile: string | undefi
   return write((await moveNote(dir, prevFile, file)) ? file : prevFile);
 }
 
-/** Dời file sang tên mới mà không bao giờ thay thế một file đã có ở đó (sao chép kèm cờ "không ghi đè", rồi xóa bản cũ). */
-async function moveNoClobber(from: string, to: string): Promise<boolean> {
+/**
+ * Dời file sang tên mới mà không bao giờ thay thế một file đã có ở đó (sao chép kèm cờ "không ghi đè", rồi xóa bản cũ).
+ * Đã chép xong mà không xóa được bản cũ (ổ bận): leftover true (bản cũ là file tạm ẩn) thì vẫn là đã dời, bản cũ chỉ được
+ * báo, không đưa về, kẻo thành hai note; false (bản cũ là note thật) thì bỏ bản chép và báo lỗi, note ở nguyên chỗ cũ.
+ */
+async function moveNoClobber(from: string, to: string, leftover = true): Promise<boolean> {
   try {
     await copyFile(from, to, constants.COPYFILE_EXCL);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw e;
   }
-  await unlink(from);
+  try {
+    await unlink(from);
+  } catch (e) {
+    if (!leftover) {
+      await unlink(to).catch(() => {});
+      throw e;
+    }
+    console.warn(`Obsidian: đã dời note sang "${to}" nhưng chưa xóa được bản cũ "${from}": ${(e as Error).message}`);
+  }
   return true;
 }
 
@@ -292,7 +305,7 @@ const renameTmp = (dir: string, prevFile: string) => join(dir, `.${prevFile}.doi
 async function moveNote(dir: string, prevFile: string, file: string): Promise<boolean> {
   const tmp = renameTmp(dir, prevFile);
   // Bước một cũng không thay thế: một bản tạm còn sót ở đó (của lần dời dở) có thể là bản duy nhất giữ ghi chú của người học.
-  if (!(await moveNoClobber(join(dir, prevFile), tmp))) return false;
+  if (!(await moveNoClobber(join(dir, prevFile), tmp, false))) return false;
   let moved: boolean;
   try {
     moved = await moveNoClobber(tmp, join(dir, file));
