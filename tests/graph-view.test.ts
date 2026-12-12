@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Claim } from "../shared/graph";
-import { chainGroups } from "../web/src/components/ChainList";
+import { chainGroups, pickRow } from "../web/src/components/ChainList";
 import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterGlows, scopeGraph, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
 
 const claim = (id: string, sessionId: string | null, note: string | null = null): Claim => ({
@@ -91,4 +91,29 @@ test("scopeGraph keeps every premise of a step whose conclusion is in the subjec
   expect(r.edges).toEqual([{ from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" }]);
   const row = chainGroups(r.claims, r.edges, new Map()).flatMap((g) => g.rows).find((x) => x.conclusion.id === "C")!;
   expect(row.premises.map((p) => p.id)).toEqual(["A", "B"]);
+});
+
+test("searching the chain list keeps whole steps: a step shows with all its premises when any of its claims matches", () => {
+  const mk = (id: string, subjectId: string): Claim => ({ id, text: `Mệnh đề ${id}`, kind: "concept", subjectId, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" });
+  const claims = [mk("A", "dai-so"), mk("B", "giai-tich"), mk("C", "giai-tich"), mk("D", "giai-tich")];
+  const edges = [{ from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" }];
+  const rows = (m: Set<string> | null) => chainGroups(claims, edges, new Map(), m).flatMap((g) => g.rows);
+  const onlyB = rows(new Set(["B"]));
+  expect(onlyB).toHaveLength(1);
+  expect(onlyB[0].premises.map((p) => p.id)).toEqual(["A", "B"]);
+  expect(onlyB[0].conclusion.id).toBe("C");
+  expect(rows(new Set(["D"])).map((r) => r.conclusion.id)).toEqual(["D"]);
+  expect(rows(null)).toHaveLength(2);
+});
+
+test("picking a whole step that would go past the 10-claim limit is refused instead of cutting the step later", () => {
+  const eight = new Set(["1", "2", "3", "4", "5", "6", "7", "8"]);
+  const r = pickRow(eight, ["A", "B", "C"]);
+  expect(r.refused).toBe(true);
+  expect([...r.next]).toEqual([...eight]);
+  const ok = pickRow(new Set(["1"]), ["A", "B", "C"]);
+  expect(ok.refused).toBe(false);
+  expect([...ok.next]).toEqual(["1", "A", "B", "C"]);
+  // Bỏ chọn cả bước thì luôn được.
+  expect([...pickRow(new Set(["A", "B", "C"]), ["A", "B", "C"]).next]).toEqual([]);
 });

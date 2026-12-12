@@ -118,7 +118,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
           </div>
         ) : tab === "chains" ? (
           <div className="absolute inset-0 pt-12 pb-44">
-            <ChainList claims={matches ? claims.filter((c) => matches.has(c.id)) : claims} edges={edges} outside={outside} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
+            <ChainList claims={claims} matches={matches} edges={edges} outside={outside} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
           </div>
         ) : g && (
           <NebulaGraph claims={claims} edges={edges} outside={outside} mode={mode} colorBy={colorBy} physics={physics} matches={matches} selectedId={selected?.id ?? null}

@@ -4,13 +4,36 @@ import { inferencesOf, type Claim, type Edge } from "../../../shared/graph";
 import { clusterLabel, clustersOf } from "../graphView";
 import { cn } from "../lib/cn";
 import { InlineMarkdown } from "./Markdown";
+import { MAX_PICK } from "@/promptBar";
 
 /** Một dòng của danh sách: bước suy luận (các tiền đề ⟹ kết luận) hoặc mệnh đề chưa nối với gì. */
 type Row = { id: string; premises: Claim[]; conclusion: Claim };
 type Group = { key: string; label: string; isNote: boolean; rows: Row[] };
 
 /** Gom bước suy luận theo buổi học/ghi chú của kết luận; một bước có thể nằm ở nhiều buổi. */
-export function chainGroups(claims: Claim[], edges: Edge[], sessionTitles: Map<string, string>): Group[] {
+const ids = (r: Row) => [...r.premises.map((p) => p.id), r.conclusion.id];
+
+/**
+ * Tick một dòng (cả bước) để đem luyện. Bước đã chọn hết thì bỏ chọn. Thêm mà vượt giới hạn mỗi lần luyện thì từ chối cả
+ * bước, thay vì để thanh nhập cắt bớt sau này (có thể cắt mất chính kết luận của bước vừa chọn).
+ */
+export function pickRow(picked: Set<string>, xs: string[], max = MAX_PICK): { next: Set<string>; refused: boolean } {
+  const next = new Set(picked);
+  if (xs.every((x) => picked.has(x))) {
+    for (const x of xs) next.delete(x);
+    return { next, refused: false };
+  }
+  const adding = xs.filter((x) => !picked.has(x));
+  if (picked.size + adding.length > max) return { next: picked, refused: true };
+  for (const x of adding) next.add(x);
+  return { next, refused: false };
+}
+
+/**
+ * Nhóm các dòng chuỗi suy luận theo buổi. matches (ô tìm): chỉ giữ dòng có ít nhất một mệnh đề khớp, nhưng giữ trọn dòng đó
+ * (đủ tiền đề và kết luận), không lọc mệnh đề trước khi dựng bước, để một bước không bị cắt rời.
+ */
+export function chainGroups(claims: Claim[], edges: Edge[], sessionTitles: Map<string, string>, matches: Set<string> | null = null): Group[] {
   const byId = new Map(claims.map((c) => [c.id, c]));
   const rows: Row[] = [];
   const used = new Set<string>();
@@ -25,6 +48,7 @@ export function chainGroups(claims: Claim[], edges: Edge[], sessionTitles: Map<s
   for (const c of claims) if (!used.has(c.id)) rows.push({ id: `one:${c.id}`, premises: [], conclusion: c });
   const groups = new Map<string, Group>();
   for (const r of rows) {
+    if (matches && !ids(r).some((id) => matches.has(id))) continue;
     const keys = clustersOf(r.conclusion);
     for (const k of keys.length ? keys : ["_"]) {
       const g = groups.get(k) ?? { key: k, label: k === "_" ? "Không rõ nguồn" : clusterLabel(k, sessionTitles), isNote: k.startsWith("n:"), rows: [] };
@@ -35,7 +59,6 @@ export function chainGroups(claims: Claim[], edges: Edge[], sessionTitles: Map<s
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, "vi"));
 }
 
-const ids = (r: Row) => [...r.premises.map((p) => p.id), r.conclusion.id];
 const short = (t: string, n = 48) => {
   const s = t.replace(/\$/g, "");
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
@@ -48,13 +71,16 @@ function Tick({ state, onChange, label }: { state: "on" | "off" | "some"; onChan
 }
 
 /** Danh sách "chuỗi suy luận" theo buổi học: mỗi dòng A ∧ B ⟹ C, mở ra thấy câu đầy đủ; tick để chọn mệnh đề đem luyện. */
-export function ChainList({ claims, edges, outside, sessionTitles, picked, setPicked, onOpen }: {
+export function ChainList({ claims, edges, outside, matches = null, sessionTitles, picked, setPicked, onOpen }: {
   claims: Claim[]; edges: Edge[]; sessionTitles: Map<string, string>;
   /** Tiền đề thuộc môn khác (đang lọc theo môn): ghi "ngoài môn" cạnh câu. */
   outside?: Set<string>;
+  /** Mệnh đề khớp ô tìm (null: không tìm): chỉ hiện các bước có mệnh đề khớp, giữ trọn bước. */
+  matches?: Set<string> | null;
   picked: Set<string>; setPicked: (s: Set<string>) => void; onOpen: (id: string) => void;
 }) {
-  const groups = useMemo(() => chainGroups(claims, edges, sessionTitles), [claims, edges, sessionTitles]);
+  const groups = useMemo(() => chainGroups(claims, edges, sessionTitles, matches), [claims, edges, sessionTitles, matches]);
+  const [limitHit, setLimitHit] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [openRow, setOpenRow] = useState<Set<string>>(new Set());
   const flip = (s: Set<string>, k: string) => {
@@ -67,14 +93,14 @@ export function ChainList({ claims, edges, outside, sessionTitles, picked, setPi
     return n === 0 ? "off" : n === xs.length ? "on" : "some";
   };
   const toggle = (xs: string[]) => {
-    const n = new Set(picked);
-    if (stateOf(xs) === "on") for (const x of xs) n.delete(x);
-    else for (const x of xs) n.add(x);
-    setPicked(n);
+    const r = pickRow(picked, xs);
+    setLimitHit(r.refused);
+    if (!r.refused) setPicked(r.next);
   };
   if (!groups.length) return <p className="p-8 text-sm text-muted">Chưa có chuỗi suy luận nào.</p>;
   return (
     <div className="h-full overflow-y-auto px-6 py-4 font-mono text-[12.5px]">
+      {limitHit && <p role="status" className="mb-2 font-sans text-[12px] text-star">Mỗi lần luyện tối đa {MAX_PICK} mệnh đề: bỏ bớt lựa chọn trước khi chọn cả bước này.</p>}
       {groups.map((g) => {
         const all = [...new Set(g.rows.flatMap(ids))];
         const isOpen = open.has(g.key);
