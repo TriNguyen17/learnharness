@@ -391,7 +391,7 @@ test("removing one link of a multi-premise step in a note drops the whole step; 
   // Trong note C, sửa dòng "[[A]] ∧ [[B]]" thành "[[B]]": người học viết rõ B là tiền đề của C, thành bước một tiền đề.
   const noteC = renderClaimNote(C, g, new Map(), null);
   const pC = parseClaimNote(noteC.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(B)}]]`));
-  const r2 = applyClaimNote(g, pC, "now", { pre: [A.id, B.id], post: [] });
+  const r2 = applyClaimNote(g, pC, "now", { pre: [A.id, B.id], post: [], steps: [inferenceKey([A.id, B.id], C.id)] });
   expect(r2.graph.edges).toEqual([{ from: B.id, to: C.id }]);
 });
 
@@ -471,13 +471,13 @@ test("each line under Tiền đề is one step: shrinking A ∧ B ∧ D to B ∧
   // A ∧ B ∧ D ⟹ C, người học bỏ A khỏi dòng: còn đúng một bước B ∧ D.
   const g3: GraphData = { version: 1, claims: [A, B, C, D], edges: [A, B, D].map((x) => ({ from: x.id, to: C.id, inf: "i3" })) };
   const n3 = renderClaimNote(C, g3, new Map(), null);
-  const shrunk = applyClaimNote(g3, parseClaimNote(n3.replace(`[[${name(A)}]] ∧ `, "")), "now", { pre: [A.id, B.id, D.id], post: [] });
+  const shrunk = applyClaimNote(g3, parseClaimNote(n3.replace(`[[${name(A)}]] ∧ `, "")), "now", { pre: [A.id, B.id, D.id], post: [], steps: [inferenceKey([A.id, B.id, D.id], C.id)] });
   expect(steps(shrunk.graph.edges)).toEqual([[B.id, D.id].sort().join("+")]);
   // Hai bước một tiền đề A ⟹ C, B ⟹ C; người học gộp hai dòng thành "[[A]] ∧ [[B]]": thành một bước.
   const g2: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id }, { from: B.id, to: C.id }] };
   const n2 = renderClaimNote(C, g2, new Map(), null);
   expect(n2).toContain(`- [[${name(A)}]]\n- [[${name(B)}]]`);
-  const merged = applyClaimNote(g2, parseClaimNote(n2.replace(`- [[${name(A)}]]\n- [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(B)}]]`)), "now", { pre: [A.id, B.id], post: [] });
+  const merged = applyClaimNote(g2, parseClaimNote(n2.replace(`- [[${name(A)}]]\n- [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(B)}]]`)), "now", { pre: [A.id, B.id], post: [], steps: [inferenceKey([A.id], C.id), inferenceKey([B.id], C.id)] });
   expect(steps(merged.graph.edges)).toEqual([[A.id, B.id].sort().join("+")]);
   // Tách lại thành hai dòng: hai bước một tiền đề.
   const n1 = renderClaimNote(C, merged.graph, new Map(), null);
@@ -491,4 +491,55 @@ test("a step line with a link that cannot be resolved is left alone instead of s
   const note = renderClaimNote(C, g, new Map(), null).replace(`[[${name(B)}]]`, "[[Note không có thật]]");
   const r = applyClaimNote(g, parseClaimNote(note), "now", { pre: [A.id, B.id], post: [] });
   expect(r.graph.edges).toEqual(g.edges);
+});
+
+test("a premise line that cannot be applied (it would make a cycle, or names the conclusion itself) keeps the step it replaced", () => {
+  const D = claim("dddddd444", "Giới hạn tồn tại");
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const g: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }, { from: C.id, to: D.id }] };
+  const note = renderClaimNote(C, g, new Map(), null);
+  const last = { pre: [A.id, B.id], post: [D.id], steps: [inferenceKey([A.id, B.id], C.id)] };
+  // A ∧ B ∧ D ⟹ C tạo vòng (C ⟹ D): bỏ dòng đó, nhưng A ∧ B ⟹ C phải còn.
+  const cyc = applyClaimNote(g, parseClaimNote(note.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(B)}]] ∧ [[${name(D)}]]`)), "now", last);
+  expect(cyc.errors.join("\n")).toContain("vòng");
+  expect(inferencesOf(cyc.graph.edges).map((x) => inferenceKey(x.premises, x.conclusion))).toContain(inferenceKey([A.id, B.id], C.id));
+  // A ∧ C trong note của C: dòng không hợp lệ, báo lỗi, không lặng lẽ thành A ⟹ C, giữ A ∧ B ⟹ C.
+  const self = applyClaimNote(g, parseClaimNote(note.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(C)}]]`)), "now", last);
+  expect(self.errors.length).toBeGreaterThan(0);
+  const keys = inferencesOf(self.graph.edges).map((x) => inferenceKey(x.premises, x.conclusion));
+  expect(keys).toContain(inferenceKey([A.id, B.id], C.id));
+  expect(keys).not.toContain(inferenceKey([A.id], C.id));
+});
+
+test("an old sync state (no step list) never removes a step the app added after the note was written", () => {
+  const g0: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }] };
+  const note = renderClaimNote(C, g0, new Map(), "x\n## Ghi chú của tôi\n").replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nghi chú mới\n");
+  // Sau lần ghi note, đồ thị có thêm bước A ⟹ C; người học chỉ thêm ghi chú riêng.
+  const g: GraphData = { ...g0, edges: [...g0.edges, { from: A.id, to: C.id }] };
+  const r = applyClaimNote(g, parseClaimNote(note), "now", { pre: [A.id, B.id], post: [] });
+  expect(inferencesOf(r.graph.edges).map((x) => inferenceKey(x.premises, x.conclusion))).toContain(inferenceKey([A.id], C.id));
+});
+
+test("undoing a note edit is applied even when writing the note back failed after the edit was imported", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const t = await setup({ version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }], notes: {} });
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const path = await t.pathOf(C.id);
+  const original = await readFile(path, "utf8");
+  const keys = async () => inferencesOf((await t.graph.load()).edges).map((x) => inferenceKey(x.premises, x.conclusion));
+  // Người học sửa "A ∧ B" thành "B"; đồ thị nhận, nhưng ghi lại note (và note hàng xóm) lỗi vì thư mục không ghi được.
+  await edit(path, (x) => x.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(B)}]]`));
+  await chmod(t.kdir, 0o555);
+  try {
+    await t.sync.pull();
+  } finally {
+    await chmod(t.kdir, 0o755);
+  }
+  expect(await keys()).toEqual([inferenceKey([B.id], C.id)]);
+  // Người học hoàn tác về "A ∧ B": đồ thị phải theo.
+  await writeFile(path, original);
+  const later = new Date(Date.now() + 120_000);
+  await utimes(path, later, later);
+  await t.sync.pull();
+  expect(await keys()).toEqual([inferenceKey([A.id, B.id], C.id)]);
 });
