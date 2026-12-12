@@ -44,10 +44,11 @@ export function formatProfile(p: LearnerProfile | null, c: Calibration): string 
 
 const LETTERS = "ABCDEF";
 
-export function formatQuestion(q: Question): string {
+/** revealAnswer: false cho câu người học chưa trả lời, để AI không thấy (và không lỡ lộ) đáp án câu đang chờ. */
+export function formatQuestion(q: Question, revealAnswer = true): string {
   const lines = [`Câu hỏi: ${q.prompt}`];
   if (q.kind === "choice" && q.options) {
-    q.options.forEach((o, i) => lines.push(`  ${LETTERS[i]}. ${o}${q.correctIndex === i ? " (đáp án đúng)" : ""}`));
+    q.options.forEach((o, i) => lines.push(`  ${LETTERS[i]}. ${o}${revealAnswer && q.correctIndex === i ? " (đáp án đúng)" : ""}`));
   }
   return lines.join("\n");
 }

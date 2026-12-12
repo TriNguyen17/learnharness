@@ -286,3 +286,18 @@ test("stopping a reply leaves the pending question answerable with a note, the m
   expect(s.unreadMessages).toHaveLength(1);
   expect(s.events.at(-1)).toMatchObject({ type: "feedback", text: "Đã dừng trả lời tin nhắn. Gia sư sẽ đọc tin nhắn đó ở lượt sau." });
 });
+
+test("a reply turn sees the pending question without its answer, so it cannot give it away", async () => {
+  const t = await setup();
+  const q = choiceQ({ id: "chk", prompt: "Câu kiểm tra đang chờ", options: ["Phương án X", "Phương án Y", "Phương án Z"], correctIndex: 1 });
+  await t.sessions.save(makeSession({
+    phase: "teach", currentNodeId: "a", pending: { role: "check", nodeId: "a", questions: [q] },
+    events: [{ id: "qe", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: q }],
+  }));
+  let prompt = "";
+  t.queues.teacher.push((r: EngineRequest) => { prompt = r.prompt; return reply; });
+  await step(t, "s1", { type: "message", text: "gợi ý giúp mình câu này" });
+  expect(prompt).toContain("Câu kiểm tra đang chờ");
+  expect(prompt).toContain("Phương án Y");
+  expect(prompt).not.toContain("(đáp án đúng)");
+});

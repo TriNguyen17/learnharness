@@ -128,7 +128,7 @@ function currentNodeLog(s: Session): string {
         lines.push(`## ${label} (trước, rút gọn)\n${e.question.prompt.slice(0, 200)} → ${verdict}`);
       } else {
         const secs = a ? (Date.parse(a.at) - Date.parse(e.at)) / 1000 : null;
-        lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct, Number.isFinite(secs) ? secs : null) : `${formatQuestion(e.question)}\n(chưa trả lời)`}`);
+        lines.push(`## ${label}\n${a ? formatAnswer(e.question, a.answer, a.correct, Number.isFinite(secs) ? secs : null) : `${formatQuestion(e.question, false)}\n(chưa trả lời)`}`);
       }
     } else if (e.type === "explanation") {
       lines.push(old ? `## Bài giảng trước (tóm tắt)\n${e.stepSummary}` : `## Bài giảng${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
