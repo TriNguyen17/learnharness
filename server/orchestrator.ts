@@ -76,6 +76,8 @@ export type OrchestratorDeps = {
   loadSettings: () => Promise<Settings>;
   loadProfile: () => Promise<LearnerProfile | null>;
   saveProfile: (p: LearnerProfile) => Promise<void>;
+  /** Đọc-sửa-ghi hồ sơ trong khóa (đọc bản mới nhất); thiếu thì dùng loadProfile + saveProfile. */
+  updateProfile?: (fn: (p: LearnerProfile | null) => LearnerProfile) => Promise<LearnerProfile>;
   engineFor: (ref: ModelRef) => Engine;
   /** Danh sách model cho từng engine; test có thể truyền danh sách cố định. */
   models?: Record<EngineId, string[]>;
@@ -874,8 +876,17 @@ export class Orchestrator {
         }
       }
       if (result.profile) {
-        const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: profile?.experiments ?? [], adaptedAt: profile?.adaptedAt ?? null, ...result.profile };
-        await this.d.saveProfile(p);
+        // Ghép vào hồ sơ mới nhất (đọc lại trong khóa): người học có thể vừa chấp nhận một điều chỉnh hay thử nghiệm trong
+        // lúc AI tổng hợp; dùng bản đọc từ đầu lượt thì ghi đè mất thay đổi đó.
+        const make = (latest: LearnerProfile | null): LearnerProfile => ({
+          version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null, ...result.profile!,
+        });
+        let p: LearnerProfile;
+        if (this.d.updateProfile) p = await this.d.updateProfile(make);
+        else {
+          p = make(await this.d.loadProfile());
+          await this.d.saveProfile(p);
+        }
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
       if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);

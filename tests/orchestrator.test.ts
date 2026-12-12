@@ -7,7 +7,7 @@ import { FakeEngine } from "../server/engines/fake";
 import { EngineError, type EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { ConflictError, InputError, Orchestrator, draftSink, type Exporter, type OrchestratorDeps } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { GraphStore } from "../server/store/graph";
 import { loadSettings, saveSettings } from "../server/store/settings";
@@ -40,7 +40,7 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string; autoRe
   let id = 0;
   const sessions = new SessionStore(dir);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
     autoResearch: opts.autoResearch, models: opts.models, checkLinks: async (urls) => urls.map(() => "ok" as const),
   });
@@ -837,4 +837,24 @@ test("after writing everything to the graph while wrapping up, finishing the ses
   expect(s.turn.status).toBe("idle");
   expect(s.graphedAt).not.toBeNull();
   expect(t.engine.calls.filter((c) => c.role === "extractor")).toHaveLength(1);
+});
+
+test("finishing the profile interview keeps changes saved to the profile while the AI was summarising", async () => {
+  const t = await setup();
+  const { updateProfile: updateStored } = await import("../server/store/profile");
+  await saveProfile(t.dir, { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null });
+  const done = { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c"] } } };
+  const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
+  t.queues.profiler.push(pAsk, pAsk, async () => {
+    // Trong lúc AI đang tổng hợp, người học chấp nhận một đề xuất điều chỉnh (ghi adaptedAt vào hồ sơ).
+    await updateStored(t.dir, (old) => ({ ...old!, adaptedAt: "2026-12-12T09:00:00.000Z" }));
+    return done;
+  });
+  const s0 = await t.orch.createProfileSession();
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "stop_interview" });
+  expect(s.phase).toBe("done");
+  expect(await loadProfile(t.dir)).toMatchObject({ summary: "Bạn thích ví dụ", adaptedAt: "2026-12-12T09:00:00.000Z" });
 });

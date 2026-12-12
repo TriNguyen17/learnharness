@@ -9,7 +9,7 @@ import { Orchestrator } from "./orchestrator";
 import { execRunner, getStatus } from "./status";
 import { dataDir } from "./store/files";
 import { lockDataDir } from "./store/lock";
-import { loadProfile, saveProfile } from "./store/profile";
+import { loadProfile, saveProfile, updateProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { CardStore } from "./store/cards";
 import { GraphStore } from "./store/graph";
@@ -49,6 +49,7 @@ const orch = new Orchestrator({
   loadSettings: () => loadSettings(dir),
   loadProfile: () => loadProfile(dir),
   saveProfile: (p) => saveProfile(dir, p),
+  updateProfile: (fn) => updateProfile(dir, fn),
   engineFor,
   hub,
   exporter: sync,
