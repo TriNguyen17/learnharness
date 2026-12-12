@@ -332,7 +332,7 @@ test("while new lessons are left to write, a result with only summary claims (no
   expect(extractor.check(ctx(s), out("b") as never)).toEqual([]);
   // Buổi không có lộ trình và chưa có tổng kết: không có chỗ cho mệnh đề không thuộc bước nào.
   const noPlan = makeSession({ id: "s2", phase: "teach", plan: null, events: [ev.ex("ex", "a")] });
-  expect(extractor.check(ctx(noPlan), out(null) as never).length).toBeGreaterThan(0);
+  expect(extractor.check(ctx(noPlan), out(null) as never).join()).toContain("nodeId: null");
 });
 
 test("one extraction counts each step's check once per claim: a new claim of another step marked same as an old claim keeps both, two keys with one text count once", () => {

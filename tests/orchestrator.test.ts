@@ -843,7 +843,7 @@ test("finishing the profile interview keeps changes saved to the profile while t
   const t = await setup();
   const { updateProfile: updateStored } = await import("../server/store/profile");
   await saveProfile(t.dir, { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: ["bỏ đi"], experiments: [], adaptedAt: null });
-  const done = { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c"] } } };
+  const done = { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c", "bỏ đi"] } } };
   const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
   t.queues.profiler.push(pAsk, pAsk, async () => {
     // Trong lúc AI đang tổng hợp, người học chấp nhận một đề xuất điều chỉnh: thêm một điều chỉnh, gỡ một điều chỉnh cũ.

@@ -682,3 +682,15 @@ test("a subject whose library files could not be removed stays listed as being d
   expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
   expect((await t.orch.subjects.load()).deleting).toEqual([]);
 });
+
+test("a subject delete left half done is finished when the server starts", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  // Server tắt ngay sau khi gỡ môn, trước khi dọn mệnh đề.
+  await t.orch.subjects.remove(sub.id);
+  createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  await new Promise((r) => setTimeout(r, 200));
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+  expect((await t.orch.subjects.load()).deleting).toEqual([]);
+});

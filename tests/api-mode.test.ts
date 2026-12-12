@@ -46,3 +46,13 @@ test("the page takes its mode from the first answer it got, even if its first st
   expect(serverModeChanged()).toBe(true);
   await expect(api.shutdown()).rejects.toMatchObject({ status: 412 });
 });
+
+test("after the server refuses a write with 412 (mode changed), the page sends no more writes", async () => {
+  let calls = 0;
+  vi.stubGlobal("fetch", async () => { calls++; return new Response(JSON.stringify({ error: "đổi chế độ" }), { status: 412, headers: { "content-type": "application/json" } }); });
+  const { api, serverModeChanged } = await import("../web/src/api");
+  await expect(api.shutdown()).rejects.toMatchObject({ status: 412 });
+  expect(serverModeChanged()).toBe(true);
+  await expect(api.shutdown()).rejects.toMatchObject({ status: 412 });
+  expect(calls).toBe(1);
+});
