@@ -544,6 +544,8 @@ test("deleting a subject that is cut off midway can be run again and clears the 
   const t = await setup();
   const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
   await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id })).json();
+  expect(card.subjectId).toBe(sub.id);
   const real = t.orch.graph.change.bind(t.orch.graph);
   let fail = true;
   t.orch.graph.change = (async (fn: Parameters<typeof real>[0]) => {
@@ -553,6 +555,7 @@ test("deleting a subject that is cut off midway can be run again and clears the 
   expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(500);
   expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
   expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+  expect((await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id).subjectId).toBeNull();
   expect((await (await t.json("GET", "/api/subjects")).json()).subjects).toEqual([]);
 });
 
