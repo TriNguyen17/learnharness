@@ -411,7 +411,8 @@ export class ObsidianSync implements Exporter {
   /** Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa), kể cả giờ quét cuối. */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
-    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault };
+    // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc dọn đồ thị và thẻ còn dở (không thuộc vault nào).
+    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
     return { ...st, vaultPath: vault };
   }
 
@@ -528,6 +529,12 @@ export class ObsidianSync implements Exporter {
       if (!vault) return this.statusOf(emptyState(), false);
       const st = await this.loadFor(vault);
       const errors: string[] = [];
+      // Khôi phục mệnh đề mà lần xóa trước chưa gỡ được khỏi đồ thị: hủy ý định xóa đó trước khi làm nốt các lần xóa dở.
+      if (action === "restore" && st.deleting.some((id) => ids.includes(id))) {
+        const inGraph = new Set((await this.d.graph.load()).claims.map((c) => c.id));
+        st.deleting = st.deleting.filter((id) => !(ids.includes(id) && inGraph.has(id)));
+        await this.save(st);
+      }
       // Kéo chỉnh sửa mới trong vault về trước khi ghi bất kỳ note nào, để không ghi đè lên chúng.
       const pulled = await this.pullClaims(vault, st, errors);
       const sessions = once(this.d.sessions);

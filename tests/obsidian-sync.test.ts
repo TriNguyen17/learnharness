@@ -577,3 +577,44 @@ test("a sync with nothing to write does not load the session list", async () => 
   await sync.pull();
   expect(loads).toBeGreaterThan(0);
 });
+
+test("choosing Restore after a delete failed to write the graph cancels the delete instead of finishing it", async () => {
+  const t = await setup();
+  let fail = true;
+  const flaky = Object.create(t.graph) as typeof t.graph;
+  flaky.change = (async (fn: Parameters<typeof t.graph.change>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json"), { code: "EBUSY" }); }
+    return t.graph.change(fn);
+  }) as typeof t.graph.change;
+  const sync = new ObsidianSync({ dir: t.dir, graph: flaky, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await sync.pull();
+  fail = true;
+  await sync.resolveDeletes([A.id], "delete").catch(() => {});
+  // A vẫn trong đồ thị và vẫn hiện trong danh sách chờ; người học đổi ý.
+  expect((await t.graph.load()).claims.map((c) => c.id)).toContain(A.id);
+  await sync.resolveDeletes([A.id], "restore");
+  expect((await t.graph.load()).claims.map((c) => c.id)).toContain(A.id);
+  expect(await t.fileOf(A.id)).toBeDefined();
+  await sync.pull();
+  expect((await t.graph.load()).claims.map((c) => c.id)).toContain(A.id);
+});
+
+test("changing the vault keeps an unfinished delete's card unlinking", async () => {
+  const t = await setup();
+  const card = await t.cards.create({ front: "f", back: "b", kind: "basic", claimId: A.id }, null);
+  let fail = true;
+  const flaky = Object.create(t.cards) as typeof t.cards;
+  flaky.unlinkClaims = (async (ids: string[]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EIO: cards.json"), { code: "EIO" }); }
+    return t.cards.unlinkClaims(ids);
+  }) as typeof t.cards.unlinkClaims;
+  let vault = t.vault;
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: flaky, vaultPath: async () => vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await sync.pull();
+  await sync.resolveDeletes([A.id], "delete").catch(() => {});
+  vault = await mkdtemp(join(tmpdir(), "lh-vault2-"));
+  await sync.pull();
+  expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
+});
