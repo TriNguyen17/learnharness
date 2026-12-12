@@ -11,26 +11,41 @@ import { useEffect, useState } from "react";
 import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
+import { type ClaimTexts, targetLabel } from "../../claimTexts";
 
 type Methods = Map<string, MethodCard>;
 
-/** Các mệnh đề một bài luyện nhắm tới; bấm để mở trên đồ thị. Chữ mệnh đề lấy từ đồ thị (tải một lần cho mỗi bộ id). */
-function ExerciseTargets({ ids }: { ids: string[] }) {
-  const [texts, setTexts] = useState<Map<string, string>>(new Map());
-  const key = ids.join(",");
+/**
+ * Chữ của mọi mệnh đề các bài luyện trong buổi nhắm tới: tải đồ thị một lần cho cả bản ghi, tải lại chỉ khi có mệnh đề mới
+ * (buổi luyện dài trước đây tải lại cả đồ thị cho từng bài).
+ */
+function useClaimTexts(s: Session): ClaimTexts {
+  const [t, setT] = useState<ClaimTexts>({ status: "loading" });
+  const key = [...new Set(s.events.flatMap((e) => (e.type === "exercise" ? e.claimIds : [])))].sort().join(",");
   useEffect(() => {
     if (!key) return;
     let live = true;
-    api.graph().then((g) => { if (live) setTexts(new Map(g.claims.filter((c) => ids.includes(c.id)).map((c) => [c.id, c.text]))); }).catch(() => {});
+    const ids = new Set(key.split(","));
+    // Có mệnh đề chưa có chữ: về "đang tải" để nó không hiện là đã xóa trong lúc chờ.
+    setT((old) => (old.status === "ready" && [...ids].every((id) => old.texts.has(id)) ? old : { status: "loading" }));
+    api.graph().then(
+      (g) => { if (live) setT({ status: "ready", texts: new Map(g.claims.filter((c) => ids.has(c.id)).map((c) => [c.id, c.text])) }); },
+      () => { if (live) setT((old) => (old.status === "ready" ? old : { status: "error" })); },
+    );
     return () => { live = false; };
   }, [key]);
+  return t;
+}
+
+/** Các mệnh đề một bài luyện nhắm tới; bấm để mở trên đồ thị. */
+function ExerciseTargets({ ids, texts }: { ids: string[]; texts: ClaimTexts }) {
   if (!ids.length) return null;
   return (
     <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
       <span className="text-[11px] text-faint">Bài này luyện:</span>
       {ids.map((id) => (
         <a key={id} href={`#/graph?c=${id}`} className="max-w-[40ch] truncate rounded-full border border-line px-2 py-0.5 text-[11.5px] text-muted hover:border-star/50 hover:text-text">
-          <InlineMarkdown>{texts.get(id) ?? "mệnh đề đã xóa"}</InlineMarkdown>
+          <InlineMarkdown>{targetLabel(texts, id)}</InlineMarkdown>
         </a>
       ))}
     </div>
@@ -234,6 +249,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
   const title = (id: string) => s.plan?.nodes.find((n) => n.id === id)?.title ?? id;
+  const claimTexts = useClaimTexts(s);
 
   // Minh họa hiện ngay dưới đoạn được minh họa, không theo thứ tự thời gian.
   const pics = new Map<string, Extract<Session["events"][number], { type: "illustration" }>[]>();
@@ -335,7 +351,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
             <p className="label-mono mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} />
-            <ExerciseTargets ids={e.claimIds} />
+            <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
           </article>
         );
       case "attempt":
