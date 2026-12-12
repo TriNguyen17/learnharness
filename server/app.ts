@@ -22,7 +22,7 @@ import { loadProfile, updateProfile } from "./store/profile";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
 import { engineModels } from "./engines/models";
-import { MAIN_ROLES, checkSessionModel } from "./session-model";
+import { MAIN_ROLES, checkSessionModel } from "../shared/session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
 import { CardInput, CardNotFound, CardStore, ReviewConflict } from "./store/cards";

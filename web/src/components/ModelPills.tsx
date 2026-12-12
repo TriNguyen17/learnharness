@@ -6,6 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { cn } from "@/lib/cn";
 import { nextModelChoice } from "@/sessionView";
 import { modelLabel, modelName } from "@/modelNames";
+import { overrideRef } from "../../../shared/session-model";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -24,8 +25,10 @@ export function ModelPills({ role, value, onChange, disabled }: { role: RoleName
   if (!info) return null;
   const base = info.settings.roles[role];
   const models = info.models[base.engine] ?? [];
-  const model = value?.model ?? base.model ?? models[0] ?? "mặc định";
-  const effort = value?.effort ?? base.effort ?? "medium";
+  // Đúng model server sẽ dùng: model đã chọn cho buổi mà không thuộc engine vai đang dùng thì server bỏ qua, pill cũng vậy.
+  const ref = overrideRef(base, value, info.models);
+  const model = ref.model ?? models[0] ?? "mặc định";
+  const effort = ref.effort ?? "medium";
   const set = (change: { model?: string | null; effort?: Effort | null }) => onChange(nextModelChoice(value, change));
   return (
     <div className="flex items-center gap-1">

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { checkSessionModel, effectiveRef } from "../server/session-model";
+import { checkSessionModel, effectiveRef } from "../shared/session-model";
 
 test("effectiveRef applies the session effort to main roles only, and the model only when the role's engine has it", () => {
   const models = { claude: ["opus", "sonnet"], gemini: ["gemini-2.5-pro"] };
@@ -37,4 +37,14 @@ test("an override with no effort keeps each role's own effort; one with no model
   const base = { engine: "claude", model: "opus", effort: "high" } as const;
   expect(effectiveRef(base, "teacher", { kind: "learn", modelOverride: { model: "sonnet", effort: null } }, models)).toEqual({ engine: "claude", model: "sonnet", effort: "high" });
   expect(effectiveRef(base, "teacher", { kind: "learn", modelOverride: { model: null, effort: "low" } }, models)).toEqual({ engine: "claude", model: "opus", effort: "low" });
+});
+
+test("the model pill shows what the server will use: a session model from another engine does not show for a role that uses Gemini", async () => {
+  const { overrideRef } = await import("../shared/session-model");
+  const models = { claude: ["opus", "sonnet"], gemini: ["gemini-2.5-pro"] };
+  const gemini = { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } as const;
+  // Buổi chọn sonnet khi vai đang dùng Claude; Cài đặt đổi vai sang Gemini: server dùng gemini-2.5-pro, pill cũng vậy.
+  expect(overrideRef(gemini, { model: "sonnet", effort: "low" }, models)).toEqual({ engine: "gemini", model: "gemini-2.5-pro", effort: "low" });
+  expect(overrideRef({ engine: "claude", model: "opus", effort: "high" }, { model: "sonnet", effort: null }, models)).toEqual({ engine: "claude", model: "sonnet", effort: "high" });
+  expect(overrideRef(gemini, null, models)).toEqual(gemini);
 });

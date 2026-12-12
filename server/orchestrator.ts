@@ -18,7 +18,7 @@ import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import { engineModels } from "./engines/models";
-import { effectiveRef } from "./session-model";
+import { effectiveRef } from "../shared/session-model";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";

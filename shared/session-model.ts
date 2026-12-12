@@ -1,4 +1,4 @@
-import type { EngineId, ModelRef, RoleName, Session, SessionModel } from "../shared/schemas";
+import type { EngineId, ModelRef, RoleName, Session, SessionModel } from "./schemas";
 
 export const MAIN_ROLES: Record<Session["kind"], RoleName[]> = {
   learn: ["prober", "planner", "teacher"],
@@ -8,9 +8,13 @@ export const MAIN_ROLES: Record<Session["kind"], RoleName[]> = {
 
 /** Chỉ đổi vai chính; model không thuộc engine của vai thì giữ model trong Cài đặt. */
 export function effectiveRef(base: ModelRef, role: RoleName, s: Pick<Session, "kind" | "modelOverride">, models: Record<EngineId, string[]>): ModelRef {
-  const m = s.modelOverride;
-  if (!m || !MAIN_ROLES[s.kind].includes(role)) return base;
-  return { ...base, model: m.model !== null && models[base.engine].includes(m.model) ? m.model : base.model, effort: m.effort ?? base.effort };
+  return MAIN_ROLES[s.kind].includes(role) ? overrideRef(base, s.modelOverride, models) : base;
+}
+
+/** Model của một vai chính khi buổi chọn m. Pill chọn model trên giao diện dùng chung hàm này để hiện đúng model server dùng. */
+export function overrideRef(base: ModelRef, m: SessionModel | null, models: Record<EngineId, string[]>): ModelRef {
+  if (!m) return base;
+  return { ...base, model: m.model !== null && (models[base.engine] ?? []).includes(m.model) ? m.model : base.model, effort: m.effort ?? base.effort };
 }
 
 export function checkSessionModel(m: SessionModel | null, engine: EngineId, models: Record<EngineId, string[]>): string | null {
