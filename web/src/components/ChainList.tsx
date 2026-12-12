@@ -70,6 +70,11 @@ function Tick({ state, onChange, label }: { state: "on" | "off" | "some"; onChan
   return <input ref={ref} type="checkbox" aria-label={label} checked={state === "on"} onChange={onChange} onClick={(e) => e.stopPropagation()} className="size-3.5 shrink-0 cursor-pointer accent-[#d2a85b]" />;
 }
 
+/** Enter/Space mở hàng chỉ khi chính hàng đang được focus: Space trên ô chọn bên trong là để tick ô, không mở hàng. */
+export function opensRow(e: { key: string; target: unknown; currentTarget: unknown }): boolean {
+  return e.target === e.currentTarget && (e.key === "Enter" || e.key === " ");
+}
+
 /** Danh sách "chuỗi suy luận" theo buổi học: mỗi dòng A ∧ B ⟹ C, mở ra thấy câu đầy đủ; tick để chọn mệnh đề đem luyện. */
 export function ChainList({ claims, edges, outside, matches = null, sessionTitles, picked, setPicked, onOpen }: {
   claims: Claim[]; edges: Edge[]; sessionTitles: Map<string, string>;
@@ -106,7 +111,7 @@ export function ChainList({ claims, edges, outside, matches = null, sessionTitle
         const isOpen = open.has(g.key);
         return (
           <div key={g.key} className="border-b border-line/60 py-1">
-            <div role="button" tabIndex={0} onClick={() => setOpen(flip(open, g.key))} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(flip(open, g.key)); } }}
+            <div role="button" tabIndex={0} onClick={() => setOpen(flip(open, g.key))} onKeyDown={(e) => { if (opensRow(e)) { e.preventDefault(); setOpen(flip(open, g.key)); } }}
               className="flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 text-text hover:bg-raised">
               <Tick state={stateOf(all)} onChange={() => toggle(all)} label={`Chọn mọi mệnh đề của ${g.label}`} />
               {isOpen ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
@@ -121,7 +126,7 @@ export function ChainList({ claims, edges, outside, matches = null, sessionTitle
                   const rowOpen = openRow.has(rk);
                   return (
                     <li key={rk}>
-                      <div role="button" tabIndex={0} onClick={() => setOpenRow(flip(openRow, rk))} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpenRow(flip(openRow, rk)); } }}
+                      <div role="button" tabIndex={0} onClick={() => setOpenRow(flip(openRow, rk))} onKeyDown={(e) => { if (opensRow(e)) { e.preventDefault(); setOpenRow(flip(openRow, rk)); } }}
                         className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-raised">
                         <Tick state={stateOf(ids(r))} onChange={() => toggle(ids(r))} label="Chọn bước suy luận này" />
                         {rowOpen ? <ChevronDown className="size-3 shrink-0 text-faint" /> : <ChevronRight className="size-3 shrink-0 text-faint" />}

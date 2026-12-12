@@ -117,3 +117,12 @@ test("picking a whole step that would go past the 10-claim limit is refused inst
   // Bỏ chọn cả bước thì luôn được.
   expect([...pickRow(new Set(["A", "B", "C"]), ["A", "B", "C"]).next]).toEqual([]);
 });
+
+test("Enter or Space opens a chain row only when the row itself has focus, so Space on its checkbox ticks the box", async () => {
+  const { opensRow } = await import("../web/src/components/ChainList");
+  const row = {}, box = {};
+  expect(opensRow({ key: " ", target: row, currentTarget: row })).toBe(true);
+  expect(opensRow({ key: "Enter", target: row, currentTarget: row })).toBe(true);
+  expect(opensRow({ key: " ", target: box, currentTarget: row })).toBe(false);
+  expect(opensRow({ key: "a", target: row, currentTarget: row })).toBe(false);
+});
