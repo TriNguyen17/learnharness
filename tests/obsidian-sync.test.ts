@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { claimLine, type Claim, type GraphData } from "../shared/graph";
+import { claimLine, inferenceKey, inferencesOf, type Claim, type GraphData } from "../shared/graph";
 import { formatSubjectMemory } from "../server/agents/context";
 import { claimFileName, renderClaimNote } from "../server/obsidian";
 import { ObsidianSync, applyClaimNote, parseClaimNote } from "../server/obsidian-sync";
@@ -44,7 +44,7 @@ async function setup(g: GraphData = { version: 1, claims: [A, B, C], edges: [{ f
 test("parseClaimNote reads back what renderClaimNote writes", () => {
   const g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: B.id }, { from: B.id, to: C.id }] };
   const p = parseClaimNote(renderClaimNote({ ...B, evidence: { correct: 2, total: 3 } }, g, new Map(), "x\n## Ghi chú của tôi\nnhớ hình vẽ\n"));
-  expect(p).toEqual({ id: B.id, text: B.text, premises: [claimFileName(A).replace(/\.md$/, "")], premiseLines: [], conclusions: [claimFileName(C).replace(/\.md$/, "")], note: "nhớ hình vẽ" });
+  expect(p).toEqual({ id: B.id, text: B.text, premises: [claimFileName(A).replace(/\.md$/, "")], premiseLines: [], premiseSteps: [[claimFileName(A).replace(/\.md$/, "")]], conclusions: [claimFileName(C).replace(/\.md$/, "")], note: "nhớ hình vẽ" });
   // Áp lại đúng note vừa render thì không đổi gì.
   const r = applyClaimNote(g, { ...p, note: "" }, "now");
   expect(r.touched).toEqual([]);
@@ -451,4 +451,33 @@ test("retrying a delete whose card unlinking failed still unlinks the cards", as
   await sync.resolveDeletes([A.id], "delete").catch(() => {});
   await sync.resolveDeletes([A.id], "delete");
   expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
+});
+
+test("each line under Tiền đề is one step: shrinking A ∧ B ∧ D to B ∧ D keeps one two-premise step, merging two lines makes one step, splitting makes two", () => {
+  const D = claim("dddddd444", "Giới hạn tồn tại");
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const steps = (edges: GraphData["edges"]) => inferencesOf(edges.filter((e) => e.to === C.id)).map((x) => x.premises.slice().sort().join("+")).sort();
+  // A ∧ B ∧ D ⟹ C, người học bỏ A khỏi dòng: còn đúng một bước B ∧ D.
+  const g3: GraphData = { version: 1, claims: [A, B, C, D], edges: [A, B, D].map((x) => ({ from: x.id, to: C.id, inf: "i3" })) };
+  const n3 = renderClaimNote(C, g3, new Map(), null);
+  const shrunk = applyClaimNote(g3, parseClaimNote(n3.replace(`[[${name(A)}]] ∧ `, "")), "now", { pre: [A.id, B.id, D.id], post: [] });
+  expect(steps(shrunk.graph.edges)).toEqual([[B.id, D.id].sort().join("+")]);
+  // Hai bước một tiền đề A ⟹ C, B ⟹ C; người học gộp hai dòng thành "[[A]] ∧ [[B]]": thành một bước.
+  const g2: GraphData = { version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id }, { from: B.id, to: C.id }] };
+  const n2 = renderClaimNote(C, g2, new Map(), null);
+  expect(n2).toContain(`- [[${name(A)}]]\n- [[${name(B)}]]`);
+  const merged = applyClaimNote(g2, parseClaimNote(n2.replace(`- [[${name(A)}]]\n- [[${name(B)}]]`, `- [[${name(A)}]] ∧ [[${name(B)}]]`)), "now", { pre: [A.id, B.id], post: [] });
+  expect(steps(merged.graph.edges)).toEqual([[A.id, B.id].sort().join("+")]);
+  // Tách lại thành hai dòng: hai bước một tiền đề.
+  const n1 = renderClaimNote(C, merged.graph, new Map(), null);
+  const split = applyClaimNote(merged.graph, parseClaimNote(n1.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(A)}]]\n- [[${name(B)}]]`)), "now", { pre: [A.id, B.id], post: [], steps: [inferenceKey([A.id, B.id], C.id)] });
+  expect(steps(split.graph.edges)).toEqual([A.id, B.id].sort());
+});
+
+test("a step line with a link that cannot be resolved is left alone instead of shrinking the step", () => {
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  const g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }] };
+  const note = renderClaimNote(C, g, new Map(), null).replace(`[[${name(B)}]]`, "[[Note không có thật]]");
+  const r = applyClaimNote(g, parseClaimNote(note), "now", { pre: [A.id, B.id], post: [] });
+  expect(r.graph.edges).toEqual(g.edges);
 });
