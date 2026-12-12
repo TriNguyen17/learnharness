@@ -41,8 +41,9 @@ async function setup(engine = new FakeEngine((req: EngineRequest) => (req.role =
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const json = (method: string, path: string, body?: unknown) =>
     app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  await new GraphStore(dir).change(() => ({ graph: { version: 1, edges: [], claims: [{ id: "c1", text: "Đạo hàm là độ dốc", kind: "concept", subjectId: "m1", sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
-  return { dir, json, engine };
+  const sub = await orch.subjects.create({ name: "Giải tích", field: "Toán" });
+  await new GraphStore(dir).change(() => ({ graph: { version: 1, edges: [], claims: [{ id: "c1", text: "Đạo hàm là độ dốc", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  return { dir, json, engine, sub };
 }
 
 test("cards API: create from a claim (subject comes from the claim), edit, review updates schedule and claim evidence, delete", async () => {
@@ -51,7 +52,7 @@ test("cards API: create from a claim (subject comes from the claim), edit, revie
   const r = await t.json("POST", "/api/cards", { front: "Đạo hàm là gì?", back: "Độ dốc tức thời", kind: "basic", claimId: "c1" });
   expect(r.status).toBe(201);
   const card = await r.json();
-  expect(card).toMatchObject({ subjectId: "m1", claimId: "c1", kind: "basic" });
+  expect(card).toMatchObject({ subjectId: t.sub.id, claimId: "c1", kind: "basic" });
   expect((await t.json("PUT", `/api/cards/${card.id}`, { front: "Đạo hàm tại một điểm là gì?", back: "Độ dốc tiếp tuyến", kind: "basic" })).status).toBe(200);
   const rev = await (await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).json();
   expect(rev.srs.reps).toBe(1);

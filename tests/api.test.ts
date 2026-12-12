@@ -609,3 +609,20 @@ test("a tab that saw a demo server cannot write to a real server started on the 
   expect((await post(real, "0")).status).toBe(201);
   expect((await post(real, null)).status).toBe(201);
 });
+
+test("while a subject is being deleted nothing new can be filed under it", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  const real = t.orch.subjects.remove.bind(t.orch.subjects);
+  t.orch.subjects.remove = (async (id: string) => {
+    // Đúng lúc môn sắp được gỡ (mệnh đề, thẻ có thể đã dọn xong), người học tạo một thẻ trong môn đó.
+    await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id });
+    return real(id);
+  }) as typeof real;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  const cards = await (await t.json("GET", "/api/cards")).json();
+  expect(cards).toHaveLength(1);
+  expect(cards[0].subjectId).toBeNull();
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+});

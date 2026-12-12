@@ -349,7 +349,9 @@ export function createApp(d: AppDeps): Hono {
   const cardsFor = async (i: CardInput) => {
     const g = await graphStore.load();
     const claim = i.claimId ? g.claims.find((c) => c.id === i.claimId) : undefined;
-    return { claim, subjectId: i.subjectId ?? claim?.subjectId ?? null };
+    const subjectId = i.subjectId ?? claim?.subjectId ?? null;
+    // Môn đã xóa (hay đang xóa): thẻ thành "chưa xếp môn", không trỏ tới môn không còn.
+    return { claim, subjectId: subjectId && (await subjects.exists(subjectId)) ? subjectId : null };
   };
   app.get("/api/cards", async (c) => c.json(await cards.all()));
   /** Thẻ đến hạn, sớm nhất trước, kèm lần ôn tới cho từng mức chấm và tiền đề của mệnh đề (cho thẻ phát minh lại). */
@@ -475,21 +477,22 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await subjects.addMaterial(id, m), 201);
   });
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
+  /** Dọn mệnh đề và thẻ của một môn đã gỡ: chúng vẫn giữ, thành "chưa xếp môn"; dọn xong thì môn ra khỏi danh sách "đang xóa". */
+  const clearSubjectRefs = async (id: string) => {
+    await graphStore.change((g) => (g.claims.some((x) => x.subjectId === id)
+      ? { graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }
+      : { graph: g, out: null }));
+    await cards.clearSubject(id);
+    await subjects.finishRemove(id);
+  };
+  // Lần xóa môn trước bị cắt ngang (lỗi ghi, tắt server): dọn nốt khi server chạy.
+  void subjects.load().then((f) => Promise.all(f.deleting.map(clearSubjectRefs))).catch((e) => console.error("Dọn môn đã xóa dở lỗi:", e));
   app.delete("/api/subjects/:id", async (c) => {
     const id = c.req.param("id");
-    // Dọn tham chiếu trước, xóa môn sau: bị cắt ngang giữa chừng thì môn vẫn còn và bấm xóa lại là dọn tiếp. Mệnh đề và thẻ
-    // của môn vẫn giữ, thành "chưa xếp môn". Môn đã mất từ một lần xóa dở trước đó thì coi như đã xóa xong.
-    const claims = await graphStore.change((g) => ({
-      graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) },
-      out: g.claims.filter((x) => x.subjectId === id).length,
-    }));
-    const cardsCleared = await cards.clearSubject(id);
-    try {
-      await subjects.remove(id);
-    } catch (e) {
-      // Môn không còn: nếu lần này vừa dọn được tham chiếu sót lại thì là hoàn tất một lần xóa dở; không thì 404 như thường.
-      if (!(e instanceof SubjectNotFound) || claims + cardsCleared === 0) throw e;
-    }
+    // Gỡ môn trước (từ đây không gì mới gán được vào môn), rồi dọn mệnh đề và thẻ. Bị cắt ngang giữa chừng thì bấm xóa lại,
+    // hay lần khởi động sau, dọn tiếp.
+    await subjects.remove(id);
+    await clearSubjectRefs(id);
     return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {
