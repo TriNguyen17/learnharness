@@ -32,6 +32,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...fs,
     mkdir: wrap("mkdir", fs.mkdir), readFile: wrap("readFile", fs.readFile), readdir: wrap("readdir", fs.readdir), stat: wrap("stat", fs.stat),
     unlink: wrap("unlink", fs.unlink), writeFile: wrap("writeFile", fs.writeFile), rename: wrap("rename", fs.rename, 2), rm: wrap("rm", fs.rm),
+    utimes: wrap("utimes", fs.utimes), copyFile: wrap("copyFile", fs.copyFile, 2), link: wrap("link", fs.link, 2),
   };
   return { ...mocked, default: mocked };
 });
@@ -156,4 +157,54 @@ test("a claim note that fails to read once (busy drive) is not rewritten in that
   expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
   await sync.pull();
   expect((await graph.load()).claims[0].text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+});
+
+async function claimSetup(vaultName: string) {
+  const dir = await mkdtemp(join(tmpdir(), "lh-scan-"));
+  const vault = join(await mkdtemp(join(tmpdir(), "lh-scan-")), vaultName);
+  const graph = new GraphStore(dir);
+  const A = { id: "aaaaaa111", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [] }, out: null }));
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map(), now: () => "2026-12-12T00:00:00.000Z" });
+  await sync.exportClaims([A.id]);
+  const kdir = join(vault, "LearnHarness", "Kiến thức");
+  const [file] = await readdir(kdir);
+  return { sync, graph, A, kdir, file };
+}
+const bump = async (path: string) => { const { utimes } = await import("node:fs/promises"); const t = new Date(Date.now() + 60_000); await utimes(path, t, t); };
+
+test("if the notes folder cannot be listed once, nothing is written that round, and the edit is pulled on the next one", async () => {
+  const t = await claimSetup("vault-scan");
+  const path = join(t.kdir, t.file);
+  await writeFile(path, (await readFile(path, "utf8")).replace(t.A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  await bump(path);
+  let n = 0;
+  fault((fn, args) => { if (fn === "readdir" && String(args[0]) === t.kdir && n++ === 0) throw errno("EIO"); });
+  try {
+    await t.sync.exportClaims([t.A.id]);
+  } finally {
+    fault();
+  }
+  expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
+  await t.sync.pull();
+  expect((await t.graph.load()).claims[0].text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+});
+
+test("on a vault where letter case does not matter, a note renamed by case and edited is not overwritten when it fails to read once", async () => {
+  const t = await claimSetup("vault-ci");
+  const lower = t.file.replace("Đạo hàm", "đạo hàm");
+  const { rename: mv } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  // Trên ổ giả lập, mọi tên đều được đưa về chữ thường: đổi tên chỉ khác hoa/thường là cùng một file.
+  const path = join(t.kdir, lower);
+  await writeFile(path, (await readFile(path, "utf8")).replace(t.A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  await bump(path);
+  void mv;
+  let n = 0;
+  fault((fn, args) => { if (fn === "readFile" && String(args[0]).toLowerCase().endsWith(lower.toLowerCase()) && n++ === 0) throw errno("EBUSY"); });
+  try {
+    await t.sync.exportClaims([t.A.id]);
+  } finally {
+    fault();
+  }
+  expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
 });

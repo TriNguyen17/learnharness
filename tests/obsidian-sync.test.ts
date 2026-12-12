@@ -383,3 +383,72 @@ test("removing one link of a multi-premise step in a note drops the whole step; 
   const r2 = applyClaimNote(g, pC, "now", { pre: [A.id, B.id], post: [] });
   expect(r2.graph.edges).toEqual([{ from: B.id, to: C.id }]);
 });
+
+test("a note restored from the trash leaves the delete list even when another file fails to read; confirming then deletes nothing", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const t = await setup();
+  const pathA = await t.pathOf(A.id);
+  const saved = await readFile(pathA, "utf8");
+  await rm(pathA);
+  expect((await t.sync.pull()).pendingDeletes.map((p) => p.id)).toEqual([A.id]);
+  await writeFile(pathA, saved);
+  const stray = join(t.kdir, "Note lạ.md");
+  await writeFile(stray, "---\nlh_managed: true\n---\nx\n");
+  await chmod(stray, 0o000);
+  try {
+    expect((await t.sync.pull()).pendingDeletes).toEqual([]);
+    await t.sync.resolveDeletes([A.id], "delete");
+    expect((await t.graph.load()).claims.map((c) => c.id)).toContain(A.id);
+  } finally {
+    await chmod(stray, 0o644);
+  }
+});
+
+test("a note that could not be rewritten is rewritten on a later sync, even though the learner never touched it", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const t = await setup({ version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }], notes: {} });
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  const pathC = await t.pathOf(C.id);
+  await chmod(pathC, 0o000);
+  try {
+    await t.sync.resolveDeletes([A.id], "delete");
+  } finally {
+    await chmod(pathC, 0o644);
+  }
+  expect(await readFile(pathC, "utf8")).toContain("## Tiền đề");
+  await t.sync.pull();
+  expect(await readFile(pathC, "utf8")).not.toContain("## Tiền đề");
+});
+
+test("an edit pulled while writing the graph fails is read again on the next sync, not marked as read", async () => {
+  const t = await setup();
+  let fail = true;
+  const flaky = Object.create(t.graph) as typeof t.graph;
+  flaky.change = (async (fn: Parameters<typeof t.graph.change>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json đang bị khóa"), { code: "EBUSY" }); }
+    return t.graph.change(fn);
+  }) as typeof t.graph.change;
+  const sync = new ObsidianSync({ dir: t.dir, graph: flaky, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await edit(await t.pathOf(A.id), (x) => x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  expect((await sync.pull()).errors.length).toBeGreaterThan(0);
+  await sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+});
+
+test("retrying a delete whose card unlinking failed still unlinks the cards", async () => {
+  const t = await setup();
+  const card = await t.cards.create({ front: "f", back: "b", kind: "basic", claimId: A.id }, null);
+  let fail = true;
+  const flaky = Object.create(t.cards) as typeof t.cards;
+  flaky.unlinkClaims = (async (ids: string[]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: cards.json"), { code: "EBUSY" }); }
+    return t.cards.unlinkClaims(ids);
+  }) as typeof t.cards.unlinkClaims;
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: flaky, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await sync.pull();
+  await sync.resolveDeletes([A.id], "delete").catch(() => {});
+  await sync.resolveDeletes([A.id], "delete");
+  expect((await t.cards.all()).find((x) => x.id === card.id)!.claimId).toBeNull();
+});

@@ -30,10 +30,17 @@ const StateFile = z.strictObject({
   sessionNotes: z.record(z.string(), z.string()).default({}),
   /** Mệnh đề có note bị xóa trong Obsidian, chờ người học chọn xóa hẳn hay khôi phục. */
   pendingDeletes: z.array(z.string()).default([]),
+  /** Mệnh đề có note cần ghi lại mà chưa ghi được (lượt quét chưa trọn, note đọc lỗi, ghi lỗi): ghi ở lượt sau. */
+  dirty: z.array(z.string()).default([]),
   lastSync: z.string().nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
 type State = z.infer<typeof StateFile>;
+/**
+ * Kết quả kéo chỉnh sửa note mệnh đề: touched (mệnh đề cần ghi lại, đã gồm cả hai đầu của cạnh đổi), unreadable (note đọc
+ * lỗi, không được ghi ở lượt này), complete (đã đọc trọn thư mục; false thì lượt này không ghi note nào).
+ */
+type Pulled = { touched: string[]; unreadable: Set<string>; complete: boolean };
 const emptyState = (): State => StateFile.parse({ version: 1 });
 
 export const MAX_CLAIM_TEXT = 500;
@@ -256,6 +263,11 @@ async function finishRename(dir: string, prevFile: string): Promise<void> {
  */
 async function scanNotes(dir: string, listing: string[], entries: Record<string, { file: string; mtime: number }>) {
   const byFile = new Map(Object.entries(entries).map(([id, e]) => [e.file, id]));
+  // Tên chỉ khác hoa/thường hay dạng Unicode (người học đổi tên trên ổ không phân biệt hoa thường): khớp khi chỉ có một note.
+  const fold = (n: string) => n.normalize("NFC").toLowerCase();
+  const byFold = new Map<string, string[]>();
+  for (const [id, e] of Object.entries(entries)) byFold.set(fold(e.file), [...(byFold.get(fold(e.file)) ?? []), id]);
+  const idOf = (file: string) => byFile.get(file) ?? (byFold.get(fold(file))?.length === 1 ? byFold.get(fold(file))![0] : undefined);
   const same: string[] = [];
   const changed: { file: string; mtime: number; raw: string }[] = [];
   const unreadable: { file: string; id: string | undefined; error: string }[] = [];
@@ -263,7 +275,7 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   for (let i = 0; i < files.length; i += 16) {
     await Promise.all(files.slice(i, i + 16).map(async (file) => {
       const path = join(dir, file);
-      const known = byFile.get(file);
+      const known = idOf(file);
       // File vừa biến mất (ENOENT) thì coi như không có; lỗi khác thì giữ lại để báo, không coi là đã xóa.
       const mtime = await stat(path).then((x) => x.mtimeMs, (e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e));
       if (mtime === null) return;
@@ -367,7 +379,7 @@ export class ObsidianSync implements Exporter {
       const st = await this.loadFor(vault);
       const errors: string[] = [];
       const pulled = await this.pullClaims(vault, st, errors);
-      await this.writeClaims(vault, st, [...ids, ...pulled.touched], await this.d.sessions(), errors, { skip: pulled.unreadable });
+      await this.writeRound(vault, st, await this.d.sessions(), errors, pulled, ids);
       if (errors.length) st.errors = errors;
       await this.save(st);
     });
@@ -381,8 +393,8 @@ export class ObsidianSync implements Exporter {
       const st = await this.loadFor(vault);
       const errors: string[] = [];
       try {
-        const { touched, unreadable } = await this.pullClaims(vault, st, errors);
-        if (touched.length) await this.writeClaims(vault, st, touched, await this.d.sessions(), errors, { skip: unreadable });
+        const pulled = await this.pullClaims(vault, st, errors);
+        await this.writeRound(vault, st, await this.d.sessions(), errors, pulled);
         await this.pullSessions(vault, st, errors);
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
@@ -421,8 +433,20 @@ export class ObsidianSync implements Exporter {
       // Kéo chỉnh sửa mới trong vault về trước khi ghi bất kỳ note nào, để không ghi đè lên chúng.
       const pulled = await this.pullClaims(vault, st, errors);
       const sessions = await this.d.sessions();
-      if (pulled.touched.length) await this.writeClaims(vault, st, pulled.touched, sessions, errors, { skip: pulled.unreadable });
+      if (!pulled.complete) {
+        // Chưa đọc trọn thư mục: không biết chắc note nào còn, note nào mất, nên chưa xóa hay khôi phục gì.
+        errors.push("Chưa đọc trọn thư mục note trong vault; chưa xóa hay khôi phục, hãy thử lại sau.");
+        await this.writeRound(vault, st, sessions, errors, pulled);
+        st.errors = errors;
+        await this.save(st);
+        return this.statusOf(st, true);
+      }
+      await this.writeRound(vault, st, sessions, errors, pulled);
       const chosen = ids.filter((id) => st.pendingDeletes.includes(id));
+      // Mệnh đề đã bị xóa khỏi đồ thị ở lần trước nhưng bước gỡ thẻ bị cắt ngang: gỡ nốt (gỡ lại cũng vô hại).
+      const inGraph = new Set((await this.d.graph.load()).claims.map((c) => c.id));
+      const leftover = ids.filter((id) => !inGraph.has(id));
+      if (action === "delete" && leftover.length) await this.d.cards.unlinkClaims(leftover);
       if (chosen.length && action === "delete") {
         const gone = new Set(chosen);
         // Bỏ trọn bước suy luận mất tiền đề, không để lại một bước thiếu tiền đề (suy luận sai).
@@ -434,7 +458,7 @@ export class ObsidianSync implements Exporter {
         for (const id of chosen) delete st.claims[id];
         st.pendingDeletes = st.pendingDeletes.filter((id) => !gone.has(id));
         // Chỉ ghi lại đúng các note có liên kết đổi; không lan sang hàng xóm của chúng.
-        if (neighbors.length) await this.writeClaims(vault, st, neighbors, sessions, errors, { skip: pulled.unreadable, neighbors: false });
+        if (neighbors.length) await this.writeClaims(vault, st, [], sessions, errors, { skip: pulled.unreadable, exact: neighbors });
       } else if (chosen.length) {
         // Bỏ khỏi danh sách chờ trước khi ghi, để chính các note này được ghi lại; hàng xóm còn chờ xóa thì vẫn không ghi.
         st.pendingDeletes = st.pendingDeletes.filter((id) => !chosen.includes(id));
@@ -450,7 +474,7 @@ export class ObsidianSync implements Exporter {
    * Đọc note mệnh đề có mtime đổi; trả các mệnh đề cần ghi lại (touched) và các mệnh đề có note đọc lỗi ở lượt này
    * (unreadable): lượt này không được ghi đè note đó, vì có thể chứa chỉnh sửa chưa kéo về được. Cập nhật st tại chỗ.
    */
-  private async pullClaims(vault: string, st: State, errors: string[]): Promise<{ touched: string[]; unreadable: Set<string> }> {
+  private async pullClaims(vault: string, st: State, errors: string[]): Promise<Pulled> {
     const none = new Set<string>();
     const dir = join(vault, DIR, KNOWLEDGE);
     let listing: string[];
@@ -458,8 +482,9 @@ export class ObsidianSync implements Exporter {
       listing = await readdir(dir);
     } catch (e) {
       // Thiếu cả thư mục (vault chưa mở, ổ chưa gắn…) thì không coi là người học xóa hết note.
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT" || Object.keys(st.claims).length) errors.push(`Không đọc được thư mục ${dir}: ${(e as Error).message}`);
-      return { touched: [], unreadable: none };
+      const fresh = (e as NodeJS.ErrnoException).code === "ENOENT" && !Object.keys(st.claims).length;
+      if (!fresh) errors.push(`Không đọc được thư mục ${dir}: ${(e as Error).message}`);
+      return { touched: [], unreadable: none, complete: fresh };
     }
     const { same, changed, unreadable } = await scanNotes(dir, listing, st.claims);
     const seen = new Set(same);
@@ -478,6 +503,8 @@ export class ObsidianSync implements Exporter {
     }
     const edited: { parsed: ParsedClaimNote; mtime: number; last: { pre: string[]; post: string[] } }[] = [];
     const firstSeen: ParsedClaimNote[] = [];
+    // Mốc "đã đọc" của từng note chỉ được ghi vào st sau khi đồ thị đã nhận chỉnh sửa; ghi đồ thị lỗi thì lần sau đọc lại.
+    const updates: Record<string, State["claims"][string]> = {};
     for (const { file, mtime, raw } of changed) {
       const parsed = parseClaimNote(raw);
       if (!parsed.id) continue;
@@ -486,8 +513,9 @@ export class ObsidianSync implements Exporter {
       const h = hash(raw);
       if (!prev) firstSeen.push(parsed);
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post } });
-      st.claims[parsed.id] = { file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [] };
+      updates[parsed.id] = { file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [] };
     }
+    const files = Object.fromEntries([...Object.entries(st.claims), ...Object.entries(updates)].map(([id, e]) => [id, e.file]));
 
     // Note sửa sau cùng thắng khi hai note nói khác nhau về cùng một cạnh.
     edited.sort((a, b) => a.mtime - b.mtime);
@@ -497,7 +525,7 @@ export class ObsidianSync implements Exporter {
       let graph = g;
       const out = new Set<string>();
       for (const { parsed, last } of edited) {
-        const r = applyClaimNote(graph, parsed, now, last, Object.fromEntries(Object.entries(st.claims).map(([id, e]) => [id, e.file])));
+        const r = applyClaimNote(graph, parsed, now, last, files);
         graph = r.graph;
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
@@ -509,6 +537,7 @@ export class ObsidianSync implements Exporter {
       return { graph, out: [...out] };
     });
 
+    Object.assign(st.claims, updates);
     const g = await this.d.graph.load();
     // Note có từ trước khi bật đồng bộ: ghi nhận các cạnh hiện có, để lần sau người học xóa link thì xóa được cạnh.
     for (const p of firstSeen) {
@@ -516,29 +545,34 @@ export class ObsidianSync implements Exporter {
       if (e) st.claims[p.id!] = { ...e, pre: premisesOf(g.edges, p.id!), post: conclusionsOf(g.edges, p.id!) };
     }
     const exists = new Set(g.claims.map((c) => c.id));
+    // Note đã xuất hiện lại (người học khôi phục từ thùng rác) thì thôi chờ xóa, trước mọi nhánh dừng sớm bên dưới.
+    st.pendingDeletes = st.pendingDeletes.filter((id) => exists.has(id) && !seen.has(id));
     const known = Object.keys(st.claims).filter((id) => exists.has(id));
     if (known.length >= 3 && !known.some((id) => seen.has(id))) {
       // Không thấy note nào app từng ghi: nhiều khả năng thư mục bị chuyển chỗ hoặc thay cả, không phải người học xóa từng note.
       errors.push(`Không thấy note nào app đã ghi trong ${dir}; bỏ qua việc phát hiện note bị xóa ở lần quét này.`);
-      return { touched, unreadable: skip };
+      return { touched, unreadable: skip, complete: true };
     }
     if (unknownUnreadable) {
-      errors.push("Có note không đọc được mà chưa biết thuộc mệnh đề nào; bỏ qua việc phát hiện note bị xóa ở lần quét này.");
-      return { touched, unreadable: skip };
+      // Không biết file đọc lỗi là note nào: có thể chính là một note sắp được ghi. Lượt này không ghi và không xóa gì.
+      errors.push("Có note không đọc được mà chưa biết thuộc mệnh đề nào; lượt này không ghi note và không phát hiện note bị xóa.");
+      return { touched, unreadable: skip, complete: false };
     }
     for (const id of Object.keys(st.claims)) {
       if (seen.has(id)) continue;
       if (!exists.has(id)) delete st.claims[id];
       else if (!st.pendingDeletes.includes(id)) st.pendingDeletes.push(id);
     }
-    // Người học khôi phục file (ví dụ từ thùng rác) thì thôi chờ xóa.
-    st.pendingDeletes = st.pendingDeletes.filter((id) => exists.has(id) && !seen.has(id));
-    return { touched, unreadable: skip };
+    return { touched, unreadable: skip, complete: true };
   }
 
   private async pullSessions(vault: string, st: State, errors: string[]): Promise<void> {
     const dir = join(vault, DIR, SESSIONS);
-    const { changed, unreadable } = await scanNotes(dir, await readdir(dir).catch(() => []), st.sessions);
+    const listing = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT" || Object.keys(st.sessions).length) errors.push(`Không đọc được thư mục ${dir}: ${e.message}`);
+      return [] as string[];
+    });
+    const { changed, unreadable } = await scanNotes(dir, listing, st.sessions);
     for (const u of unreadable) errors.push(`Không đọc được note "${u.file}": ${u.error}. Giữ nguyên, sẽ thử lại ở lần quét sau.`);
     for (const { file, mtime, raw } of changed) {
       const id = frontmatterId(raw);
@@ -555,17 +589,32 @@ export class ObsidianSync implements Exporter {
    * Mệnh đề đang chờ xác nhận xóa không bao giờ được ghi lại: người học đã xóa note đó và chưa quyết định.
    */
   /**
-   * opts.skip: mệnh đề không được ghi ở lượt này (note đọc lỗi, có thể chứa chỉnh sửa chưa kéo về). opts.neighbors: false thì
-   * chỉ ghi đúng `ids`, không ghi thêm hàng xóm.
+   * Ghi note sau khi đã kéo chỉnh sửa (pulled): `ids` kèm hàng xóm (thay đổi từ app), cùng pulled.touched và các note còn nợ
+   * (st.dirty) đúng như vậy, không kèm hàng xóm. Lượt quét chưa trọn thì không ghi gì, chỉ ghi nợ cho lượt sau.
    */
-  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[], opts: { skip?: Set<string>; neighbors?: boolean } = {}): Promise<void> {
-    if (!ids.length) return;
+  private async writeRound(vault: string, st: State, sessions: SessionMeta, errors: string[], pulled: Pulled, ids: string[] = []): Promise<void> {
+    if (!pulled.complete) {
+      st.dirty = [...new Set([...st.dirty, ...ids, ...pulled.touched])];
+      if (st.dirty.length) errors.push("Chưa đọc trọn thư mục note trong vault; hoãn ghi note tới lần đồng bộ sau.");
+      return;
+    }
+    await this.writeClaims(vault, st, ids, sessions, errors, { skip: pulled.unreadable, exact: [...pulled.touched, ...st.dirty] });
+  }
+
+  /**
+   * opts.exact: ghi đúng các mệnh đề này, không kèm hàng xóm. opts.skip: không được ghi ở lượt này (note đọc lỗi, có thể chứa
+   * chỉnh sửa chưa kéo về); chúng vào danh sách nợ (st.dirty), cũng như note ghi lỗi.
+   */
+  private async writeClaims(vault: string, st: State, ids: string[], sessions: SessionMeta, errors: string[], opts: { skip?: Set<string>; exact?: string[] } = {}): Promise<void> {
+    const exact = opts.exact ?? [];
+    if (!ids.length && !exact.length) return;
     const dir = join(vault, DIR, KNOWLEDGE);
     await mkdir(dir, { recursive: true });
     const g = await this.d.graph.load();
-    const want = new Set(ids);
-    if (opts.neighbors !== false) for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
-    for (const id of opts.skip ?? []) want.delete(id);
+    const want = new Set([...ids, ...exact]);
+    for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
+    const dirty = new Set(st.dirty);
+    for (const id of opts.skip ?? []) if (want.delete(id)) dirty.add(id);
     // Tên file cố định sau lần ghi đầu: câu mệnh đề đổi thì note vẫn giữ tên (câu mới vào aliases), link trong ghi chú
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
@@ -578,9 +627,13 @@ export class ObsidianSync implements Exporter {
           file: w.file, hash: hash(w.text), mtime: w.mtime,
           pre: premisesOf(g.edges, c.id), post: conclusionsOf(g.edges, c.id),
         };
+        dirty.delete(c.id);
       } catch (e) {
         errors.push((e as Error).message);
+        dirty.add(c.id);
       }
     }
+    const exists = new Set(g.claims.map((c) => c.id));
+    st.dirty = [...dirty].filter((id) => exists.has(id));
   }
 }
