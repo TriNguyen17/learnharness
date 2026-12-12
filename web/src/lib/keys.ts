@@ -14,3 +14,12 @@ export function isControl(el: KeyTarget): boolean {
   const role = el.getAttribute?.("role");
   return !!role && ["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option"].includes(role);
 }
+
+/** Nhóm lựa chọn tự dựng (role="radio"): phím mũi tên đi tới/lui (vòng quanh), Home/End về đầu/cuối, như radio gốc. */
+export function radioStep(key: string, index: number, count: number): number | null {
+  if (key === "ArrowDown" || key === "ArrowRight") return (index + 1) % count;
+  if (key === "ArrowUp" || key === "ArrowLeft") return (index - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}

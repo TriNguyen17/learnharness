@@ -1,7 +1,8 @@
 import { Loader2, Send } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Answer, Question, QuestionRole } from "../../../../shared/schemas";
 import { cn } from "../../lib/cn";
+import { radioStep } from "../../lib/keys";
 import { parseChoice } from "../../voice";
 import { InlineMarkdown } from "../Markdown";
 import { Button } from "../ui/button";
@@ -37,13 +38,14 @@ function ConfidenceSlider({ value, onChange }: { value: number | null; onChange:
 
 /** Ô nhập có nhãn mono và nút mic. onEnter: Enter gửi (Shift+Enter xuống dòng), kèm dòng gợi ý phím như video. */
 function Field({ label, value, onChange, rows = 2, placeholder, onEnter }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; onEnter?: () => void }) {
+  const id = useId();
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="label-mono">{label}</span>
+        <label htmlFor={id} className="label-mono">{label}</label>
         <MicButton onText={(t) => onChange(appendText(value, t))} />
       </div>
-      <Textarea rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm"
+      <Textarea id={id} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm"
         onKeyDown={onEnter ? (e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter(); } } : undefined} />
       {onEnter && <p className="mt-1 font-mono text-[10px] text-faint">↵ gửi · ⇧↵ xuống dòng</p>}
     </div>
@@ -54,10 +56,23 @@ function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: Questio
   const isProfile = role === "profile";
   const [heard, setHeard] = useState<string | null>(null);
   const opts = q.options ?? [];
+  const id = useId();
+  // Lựa chọn tự dựng hoạt động như radio gốc: chỉ ô đang chọn (hoặc ô đầu) nhận Tab, phím mũi tên đi qua các ô và chọn luôn.
+  const radios = useRef<(HTMLButtonElement | null)[]>([]);
+  const count = opts.length + (isProfile ? 0 : 1);
+  const current = d.dontKnow && !isProfile ? opts.length : d.choiceIndex ?? 0;
+  const choose = (i: number) => set(i < opts.length ? { choiceIndex: i, dontKnow: false } : { dontKnow: true, choiceIndex: null, confidence: null });
+  const onRadioKey = (e: React.KeyboardEvent, i: number) => {
+    const next = radioStep(e.key, i, count);
+    if (next === null) return;
+    e.preventDefault();
+    choose(next);
+    radios.current[next]?.focus();
+  };
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
-        <p className="flex-1 text-[17px] leading-relaxed font-medium"><InlineMarkdown>{q.prompt}</InlineMarkdown></p>
+        <p id={`${id}-q`} className="flex-1 text-[17px] leading-relaxed font-medium"><InlineMarkdown>{q.prompt}</InlineMarkdown></p>
         {q.kind === "choice" && (
           <MicButton
             label="Trả lời bằng giọng (nói A, B, hai, ba… hoặc không biết)"
@@ -72,11 +87,12 @@ function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: Questio
       </div>
       {heard && <p className="-mt-2 text-xs text-star">Nghe được "{heard}" nhưng chưa rõ bạn chọn câu nào. Thử nói lại, ví dụ "đáp án B".</p>}
       {q.kind === "choice" ? (
-        <div role="radiogroup" className="grid gap-2">
+        <div role="radiogroup" aria-labelledby={`${id}-q`} className="grid gap-2">
           {opts.map((o, i) => {
             const sel = d.choiceIndex === i && !d.dontKnow;
             return (
-              <button key={i} type="button" role="radio" aria-checked={sel} onClick={() => set({ choiceIndex: i, dontKnow: false })}
+              <button key={i} ref={(el) => { radios.current[i] = el; }} type="button" role="radio" aria-checked={sel} tabIndex={i === current ? 0 : -1}
+                onClick={() => choose(i)} onKeyDown={(e) => onRadioKey(e, i)}
                 className={cn("flex items-center gap-3 rounded-md border px-3.5 py-2.5 text-left transition-colors cursor-pointer", sel ? "border-bright/40 bg-raised" : "border-line bg-void/40 hover:border-line-strong")}>
                 <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-[10.5px]", sel ? "border-bright bg-bright text-void" : "border-line-strong text-faint")}>{LETTER[i]}</span>
                 <span className="text-[15px]"><InlineMarkdown>{o}</InlineMarkdown></span>
@@ -84,7 +100,8 @@ function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: Questio
             );
           })}
           {!isProfile && (
-            <button type="button" role="radio" aria-checked={d.dontKnow} onClick={() => set({ dontKnow: true, choiceIndex: null, confidence: null })}
+            <button ref={(el) => { radios.current[opts.length] = el; }} type="button" role="radio" aria-checked={d.dontKnow} tabIndex={current === opts.length ? 0 : -1}
+              onClick={() => choose(opts.length)} onKeyDown={(e) => onRadioKey(e, opts.length)}
               className={cn("rounded-md border px-3.5 py-2 text-left font-mono text-[12px] transition-colors cursor-pointer", d.dontKnow ? "border-bright/40 bg-raised text-text" : "border-line text-faint hover:text-muted")}>
               Không biết
             </button>
@@ -93,10 +110,10 @@ function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: Questio
       ) : (
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs text-muted">Câu trả lời của bạn</span>
+            <label htmlFor={`${id}-a`} className="text-xs text-muted">Câu trả lời của bạn</label>
             <MicButton onText={(t) => set({ text: appendText(d.text, t), dontKnow: false })} />
           </div>
-          <Textarea rows={4} value={d.text} onChange={(e) => set({ text: e.target.value, dontKnow: false })} className="font-serif text-base" />
+          <Textarea id={`${id}-a`} rows={4} value={d.text} onChange={(e) => set({ text: e.target.value, dontKnow: false })} className="font-serif text-base" />
           {!isProfile && (
             <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm text-muted">
               <input type="checkbox" checked={d.dontKnow} onChange={(e) => set(e.target.checked ? { dontKnow: true, confidence: null } : { dontKnow: false })} className="accent-[#8b9be8]" />

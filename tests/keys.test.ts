@@ -14,3 +14,14 @@ test("page shortcuts leave Enter and Space to a focused button or link (the revi
   expect(isTyping(el("DIV", null, true))).toBe(true);
   expect(isTyping(el("BUTTON"))).toBe(false);
 });
+
+test("arrow keys move through answer choices like native radios, wrapping at the ends", async () => {
+  const { radioStep } = await import("../web/src/lib/keys");
+  expect(radioStep("ArrowDown", 0, 4)).toBe(1);
+  expect(radioStep("ArrowRight", 3, 4)).toBe(0);
+  expect(radioStep("ArrowUp", 0, 4)).toBe(3);
+  expect(radioStep("ArrowLeft", 2, 4)).toBe(1);
+  expect(radioStep("Home", 2, 4)).toBe(0);
+  expect(radioStep("End", 0, 4)).toBe(3);
+  expect(radioStep("a", 0, 4)).toBeNull();
+});
