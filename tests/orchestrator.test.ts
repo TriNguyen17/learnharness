@@ -842,12 +842,12 @@ test("after writing everything to the graph while wrapping up, finishing the ses
 test("finishing the profile interview keeps changes saved to the profile while the AI was summarising", async () => {
   const t = await setup();
   const { updateProfile: updateStored } = await import("../server/store/profile");
-  await saveProfile(t.dir, { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null });
+  await saveProfile(t.dir, { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: ["bỏ đi"], experiments: [], adaptedAt: null });
   const done = { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c"] } } };
   const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
   t.queues.profiler.push(pAsk, pAsk, async () => {
-    // Trong lúc AI đang tổng hợp, người học chấp nhận một đề xuất điều chỉnh (ghi adaptedAt vào hồ sơ).
-    await updateStored(t.dir, (old) => ({ ...old!, adaptedAt: "2026-12-12T09:00:00.000Z" }));
+    // Trong lúc AI đang tổng hợp, người học chấp nhận một đề xuất điều chỉnh: thêm một điều chỉnh, gỡ một điều chỉnh cũ.
+    await updateStored(t.dir, (old) => ({ ...old!, adaptedAt: "2026-12-12T09:00:00.000Z", teachingAdjustments: ["thêm ví dụ số"] }));
     return done;
   });
   const s0 = await t.orch.createProfileSession();
@@ -856,7 +856,9 @@ test("finishing the profile interview keeps changes saved to the profile while t
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
   s = await step(t, s.id, { type: "stop_interview" });
   expect(s.phase).toBe("done");
-  expect(await loadProfile(t.dir)).toMatchObject({ summary: "Bạn thích ví dụ", adaptedAt: "2026-12-12T09:00:00.000Z" });
+  const p = await loadProfile(t.dir);
+  expect(p).toMatchObject({ summary: "Bạn thích ví dụ", adaptedAt: "2026-12-12T09:00:00.000Z" });
+  expect(p!.teachingAdjustments).toEqual(["a", "b", "c", "thêm ví dụ số"]);
 });
 
 test("if saving the session fails after a tutor turn, Thử lại runs that same turn again, not the next one on top of it", async () => {

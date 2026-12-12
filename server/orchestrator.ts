@@ -946,9 +946,19 @@ export class Orchestrator {
       if (result.profile) {
         // Ghép vào hồ sơ mới nhất (đọc lại trong khóa): người học có thể vừa chấp nhận một điều chỉnh hay thử nghiệm trong
         // lúc AI tổng hợp; dùng bản đọc từ đầu lượt thì ghi đè mất thay đổi đó.
-        const make = (latest: LearnerProfile | null): LearnerProfile => ({
-          version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null, ...result.profile!,
-        });
+        // Điều chỉnh cách dạy: AI viết lại danh sách từ hồ sơ đầu lượt; điều chỉnh người học thêm hay gỡ trong lúc đó (so hồ sơ
+        // đầu lượt với bản mới nhất) được giữ nguyên.
+        const make = (latest: LearnerProfile | null): LearnerProfile => {
+          const base = profile?.teachingAdjustments ?? [];
+          const cur = latest?.teachingAdjustments ?? [];
+          const removed = base.filter((x) => !cur.includes(x));
+          const mine = result.profile!.teachingAdjustments.filter((x) => !removed.includes(x));
+          const teachingAdjustments = [...mine, ...cur.filter((x) => !base.includes(x) && !mine.includes(x))];
+          return {
+            version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null,
+            ...result.profile!, teachingAdjustments,
+          };
+        };
         let p: LearnerProfile;
         if (this.d.updateProfile) p = await this.d.updateProfile(make);
         else {
