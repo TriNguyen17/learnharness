@@ -67,6 +67,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
     const a = promptAction(mode, text, picked);
     if (a.kind === "empty") return ns.setError("Hãy nhập điều bạn muốn học.");
     if (a.kind === "too_long") return ns.setError(`Trọng tâm dài tối đa ${a.max} ký tự (đang ${text.trim().length}).`);
+    if (a.kind === "too_many") return ns.setError(`Mỗi lần luyện tối đa ${a.max} mệnh đề (đang chọn ${picked.length}): bỏ bớt lựa chọn.`);
     setBusy(true);
     try {
       let s: Session | null;
@@ -101,7 +102,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
           <ul className="flex flex-wrap gap-1.5" aria-live="polite">
             {picked.length > 0 && (
               <li className="flex items-center gap-1.5 rounded-md border border-nebula/40 bg-surface/90 py-0.5 pr-1 pl-2 font-mono text-[11px] text-nebula backdrop-blur-md">
-                {picked.length} mệnh đề{picked.length > 10 ? " (lấy 10)" : ""}
+                {picked.length} mệnh đề
                 <button type="button" aria-label="Bỏ chọn mệnh đề" onClick={onClearPicked} className="cursor-pointer rounded p-0.5 hover:text-bright"><X className="size-3" /></button>
               </li>
             )}

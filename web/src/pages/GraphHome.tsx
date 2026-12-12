@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { inferencesOf, type Claim, type GraphData } from "../../../shared/graph";
 import { fold } from "../../../shared/subjects";
 import { api } from "@/api";
-import { ChainList } from "@/components/ChainList";
+import { ChainList, pickRow } from "@/components/ChainList";
 import { ErrorNote } from "@/components/ErrorNote";
 import { ImportNotes } from "@/components/ImportNotes";
 import { PendingDeletes } from "@/components/ObsidianSync";
@@ -100,11 +100,13 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   const selected = claimId ? g?.claims.find((c) => c.id === claimId) ?? null : null;
 
   const pick = (id: string | null) => go(id ? `/graph?c=${id}` : "/graph");
-  const togglePicked = (id: string) => setPicked((old) => {
-    const n = new Set(old);
-    if (n.has(id)) n.delete(id); else n.add(id);
-    return n;
-  });
+  // Chung một giới hạn với danh sách chuỗi: đủ MAX_PICK thì từ chối chọn thêm (báo ở góc), không cắt lúc gửi.
+  const [pickFull, setPickFull] = useState(false);
+  const togglePicked = (id: string) => {
+    const r = pickRow(picked, [id]);
+    setPickFull(r.refused);
+    if (!r.refused) setPicked(r.next);
+  };
 
   return (
     <div className="relative h-screen overflow-hidden">
@@ -169,7 +171,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
         <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 font-mono text-[10.5px] text-faint">
           <span className="text-muted">{claims.length - outside.size} mệnh đề · {steps.length} bước</span>
           <span>A ∧ B ⟹ C</span>
-          <span>Ctrl+bấm để chọn nhiều</span>
+          {pickFull && picked.size >= MAX_PICK ? <span role="status" className="text-star">Đã chọn đủ {MAX_PICK} mệnh đề: bỏ bớt trước khi chọn thêm</span> : <span>Ctrl+bấm để chọn nhiều</span>}
         </div>
       )}
 

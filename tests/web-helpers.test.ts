@@ -22,9 +22,9 @@ test("promptAction turns the bar text into the right request", () => {
   expect(promptAction("practice", "", ["c1"])).toEqual({ kind: "practice_picked", claimIds: ["c1"], focus: null });
   expect(promptAction("practice", "Tính tích phân 1/z", [])).toEqual({ kind: "practice_own", ownProblem: "Tính tích phân 1/z" });
   expect(promptAction("practice", "", [])).toEqual({ kind: "practice_weak" });
-  const many = promptAction("practice", "x", Array.from({ length: 12 }, (_, i) => `c${i}`));
-  expect(many.kind).toBe("practice_picked");
-  expect(many.kind === "practice_picked" && many.claimIds.length).toBe(10);
+  // Quá giới hạn thì từ chối, không cắt âm thầm (cắt có thể bỏ mất kết luận của một bước đã chọn).
+  expect(promptAction("practice", "x", Array.from({ length: 12 }, (_, i) => `c${i}`))).toEqual({ kind: "too_many", max: 10 });
+  expect(promptAction("practice", "", Array.from({ length: 10 }, (_, i) => `c${i}`)).kind).toBe("practice_picked");
 });
 
 test("formatTokens shortens like the video footer", () => {
