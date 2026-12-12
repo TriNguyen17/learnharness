@@ -69,7 +69,8 @@ export function demoResponder(req: EngineRequest): unknown {
       }
       {
         // Chỉ trả mệnh đề của các bước trong mục "Các bước đã học" (phần đang ghi), như extractor thật phải làm.
-        const section = (title: string) => req.prompt.split(/^# /m).find((x) => x.startsWith(title)) ?? "";
+        // Mục do extractor dựng nằm sau mục tiêu của người học (có thể chứa dòng "# …" trùng tên): lấy mục cuối cùng khớp.
+        const section = (title: string) => req.prompt.split(/^# /m).findLast((x) => x.startsWith(title)) ?? "";
         const steps = new Set([...section("Các bước đã học").matchAll(/^- (n\d+): /gm)].map((m) => m[1]));
         // Mệnh đề đã ghi từ lần trước (mục "Mệnh đề đã có trong đồ thị"): nối bước suy luận tới đúng id của chúng.
         const written = new Map([...section("Mệnh đề đã có").matchAll(/^- \[([^\]]+)\] (.+?)(?: \([^()]*\))?(?: — .*)?$/gm)].map((m) => [m[2].trim(), m[1]]));

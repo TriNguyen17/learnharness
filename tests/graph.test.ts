@@ -311,6 +311,10 @@ test("the demo extractor reads steps only from its steps section and links new c
   const out = demoResponder(req(prompt) as never) as { claims: { key: string; nodeId: string }[]; inferences: { premises: string[]; conclusion: string }[] };
   expect(out.claims.map((c) => c.nodeId)).toEqual(["n2"]);
   expect(out.inferences).toEqual([{ premises: ["x1"], conclusion: "k2" }]);
+  // Mục tiêu người học viết có một dòng tiêu đề trùng tên mục: vẫn đọc đúng mục do extractor dựng (nằm sau mục tiêu).
+  const goal = "# Buổi học\nMục tiêu: ôn\n# Các bước đã học\n- n9: ghi chú riêng của tôi";
+  const g2 = demoResponder(req([goal, ...prompt.split("\n\n").slice(1)].join("\n\n")) as never) as { claims: { nodeId: string }[] };
+  expect(g2.claims.map((c) => c.nodeId)).toEqual(["n2"]);
 });
 
 test("mergeExtraction keeps the graph's record of applied writes (importing a note used to drop it, so a retried session write counted twice)", () => {
