@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +106,8 @@ test("another app note already at the new name does not swallow this note's own 
 test("if the second rename step fails, the note goes back to its old name instead of vanishing from the vault", async () => {
   const t = await renameSetup();
   let n = 0;
-  fault((fn, args) => { if (fn === "rename" && String(args[1]).endsWith(t.newFile) && n++ === 0) throw errno("EBUSY"); });
+  // Bước hai (dời từ tên tạm sang tên mới) lỗi, dù làm bằng rename hay sao chép.
+  fault((fn, args) => { if ((fn === "rename" || fn === "copyFile") && String(args[1]).endsWith(t.newFile) && n++ === 0) throw errno("EBUSY"); });
   try {
     await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
   } finally {
@@ -207,4 +209,70 @@ test("on a vault where letter case does not matter, a note renamed by case and e
     fault();
   }
   expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
+});
+
+test("finishing a cut-off rename never replaces a file the learner put back at the old name, even if checking it fails", async () => {
+  const t = await renameSetup();
+  const { rename: mv } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const tmp = join(t.sdir, `.${t.file}.doi-ten.tmp`);
+  await mv(join(t.sdir, t.file), tmp);
+  await writeFile(join(t.sdir, t.file), "File tôi khôi phục.\n");
+  let n = 0;
+  fault((fn, args) => { if (fn === "stat" && String(args[0]) === join(t.sdir, t.file) && n++ === 0) throw errno("EIO"); });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  } finally {
+    fault();
+  }
+  expect(await readFile(join(t.sdir, t.file), "utf8")).toBe("File tôi khôi phục.\n");
+  expect(await readFile(tmp, "utf8")).toContain("Ghi chú riêng của tôi.");
+});
+
+test("a file that appears at the new name in the middle of a rename is not replaced", async () => {
+  const t = await renameSetup();
+  const target = join(t.sdir, t.newFile);
+  fault((fn, args) => {
+    // Đúng lúc note vừa được dời sang tên tạm, người học tạo một file ở tên mới.
+    if (fn === "rename" && String(args[1]).endsWith(".doi-ten.tmp")) writeFileSync(target, "File mới của tôi.\n");
+  });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  } finally {
+    fault();
+  }
+  expect(await readFile(target, "utf8")).toBe("File mới của tôi.\n");
+  const texts = await Promise.all((await readdir(t.sdir)).map((f) => readFile(join(t.sdir, f), "utf8")));
+  expect(texts.some((x) => x.includes("Ghi chú riêng của tôi."))).toBe(true);
+});
+
+test("an app note that belongs to another item (different lh_id) is never overwritten", async () => {
+  const t = await renameSetup();
+  const { unlink: rmFile } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  await rmFile(join(t.sdir, t.file));
+  const other = "---\nlh_managed: true\nlh_id: buoi-khac\n---\n# Buổi khác\n\n## Ghi chú của tôi\nCủa buổi khác.\n";
+  await writeFile(join(t.sdir, t.newFile), other);
+  await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  expect(await readFile(join(t.sdir, t.newFile), "utf8")).toBe(other);
+});
+
+test("a claim note links its session by the note's real file name, also when the session note kept its old name", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-link-"));
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-link-"));
+  const graph = new GraphStore(dir);
+  const s = makeSession({ kind: "learn", title: "toán cao cấp" });
+  const A = { id: "aaaaaa111", text: "Đạo hàm là giới hạn", kind: "concept" as const, subjectId: null, sources: [{ sessionId: s.id, nodeId: "a", eventId: null, note: null }], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [] }, out: null }));
+  const meta = new Map([[s.id, { title: s.title, createdAt: s.createdAt }]]);
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => meta, now: () => "2026-12-12T00:00:00.000Z" });
+  await sync.exportSession(s);
+  const sdir = join(vault, "LearnHarness", "Buổi học");
+  const [oldFile] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  // Tên mới đã có file khác: note buổi học giữ tên cũ.
+  await writeFile(join(sdir, oldFile.replace("toán", "Toán")), "File khác.\n");
+  meta.set(s.id, { title: "Toán cao cấp", createdAt: s.createdAt });
+  await sync.exportSession({ ...s, title: "Toán cao cấp" });
+  await sync.exportClaims([A.id]);
+  const kdir = join(vault, "LearnHarness", "Kiến thức");
+  const [claimFile] = await readdir(kdir);
+  expect(await readFile(join(kdir, claimFile), "utf8")).toContain(`[[${oldFile.replace(/\.md$/, "")}]]`);
 });

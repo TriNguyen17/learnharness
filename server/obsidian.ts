@@ -159,7 +159,7 @@ const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
  * link trong ghi chú riêng của người học), nên link phải theo tên file thật chứ không tính lại từ câu mệnh đề.
  */
 export function renderClaimNote(
-  c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string }>, existing: string | null,
+  c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string; file?: string }>, existing: string | null,
   fileOf: (c: Claim) => string = claimFileName,
 ): string {
   const byId = new Map(g.claims.map((x) => [x.id, x]));
@@ -170,7 +170,8 @@ export function renderClaimNote(
   const post = conclusionsOf(g.edges, c.id).map((id) => byId.get(id)).filter((x): x is Claim => !!x);
   const srcs = [...new Set(c.sources.map((s) => s.sessionId).filter((x): x is string => !!x))].map((id) => {
     const s = sessions.get(id);
-    return s ? link(noteFileName(s.title, s.createdAt, id)) : null;
+    // Tên thật của note buổi học (có thể giữ tên cũ khi tên mới vướng file khác); chưa xuất lần nào thì suy từ tiêu đề.
+    return s ? link(s.file ?? noteFileName(s.title, s.createdAt, id)) : null;
   }).filter(Boolean);
   // Ghi chú của chính người học trong vault: link tới note gốc (bỏ đuôi .md).
   for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
@@ -224,10 +225,15 @@ export const isManaged = (text: string): boolean => {
 };
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
-export async function writeManaged(path: string, render: (existing: string | null) => string): Promise<string> {
+export async function writeManaged(path: string, render: (existing: string | null) => string, id?: string): Promise<string> {
   const existing = await readOrNull(path);
   if (existing !== null && !isManaged(existing)) {
     throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
+  }
+  // Note của app nhưng thuộc mục khác (lh_id khác): không ghi đè, kẻo mất nội dung và ghi chú của mục đó.
+  const owner = existing === null ? null : splitFrontmatter(existing).fm?.match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1] ?? null;
+  if (id && owner && owner !== id) {
+    throw new Error(`Không ghi đè ${path}: đó là note của mục khác (lh_id ${owner}).`);
   }
   const text = render(existing);
   await writeTextAtomic(path, text);
