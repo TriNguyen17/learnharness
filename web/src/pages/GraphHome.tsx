@@ -65,6 +65,8 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   const [q, setQ] = useState("");
   const [hovered, setHovered] = useState<Claim | null>(null);
   const [mouse, setMouse] = useState({ x: 0, y: 0 });
+  // Tọa độ con trỏ luôn được nhớ (không vẽ lại), để thẻ nổi của lần rê đầu tiên hiện đúng chỗ thay vì ở tọa độ cũ.
+  const pointer = useRef({ x: 0, y: 0 });
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
 
@@ -113,7 +115,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   return (
     <div className="relative h-screen overflow-hidden">
       <div ref={box} className="absolute inset-0"
-        onMouseMove={(e) => { if (!hovered) return; const r = e.currentTarget.getBoundingClientRect(); setMouse({ x: e.clientX - r.left, y: e.clientY - r.top }); }}>
+        onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); pointer.current = { x: e.clientX - r.left, y: e.clientY - r.top }; if (hovered) setMouse(pointer.current); }}>
         {loadState(g, error) === "error" ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="text-[15px] font-medium text-bright">Không tải được đồ thị</p>
@@ -133,7 +135,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
           </div>
         ) : (
           <NebulaGraph claims={claims} edges={edges} outside={outside} mode={mode} colorBy={colorBy} physics={physics} matches={matches} selectedId={selected?.id ?? null}
-            picked={picked} subjects={subjectById} labelOf={labelOf} onPick={pick} onTogglePick={togglePicked} onHover={setHovered} width={size.w} height={size.h} />
+            picked={picked} subjects={subjectById} labelOf={labelOf} onPick={pick} onTogglePick={togglePicked} onHover={(c) => { setMouse(pointer.current); setHovered(c); }} width={size.w} height={size.h} />
         )}
       </div>
 
@@ -174,7 +176,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
       <ImportNotes open={importing !== null} files={importing ?? []} subjects={subjects} onClose={() => setImporting(null)} onDone={() => { void loadGraph(); }} />
       <OwnProblemDialog open={ownOpen} onClose={() => setOwnOpen(false)} claimIds={[...picked].slice(0, MAX_PICK)} />
 
-      {tab === "map" && hovered && <HoverCard claim={hovered} x={mouse.x} y={mouse.y} places={clustersOf(hovered).map(labelOf)} />}
+      {tab === "map" && hovered && <HoverCard claim={hovered} x={mouse.x} y={mouse.y} places={clustersOf(hovered).map(labelOf)} boxW={size.w} boxH={size.h} />}
 
       {tab === "map" && g && claims.length > 0 && (
         <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 font-mono text-[10.5px] text-faint">

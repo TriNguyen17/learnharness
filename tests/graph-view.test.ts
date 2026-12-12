@@ -126,3 +126,13 @@ test("Enter or Space opens a chain row only when the row itself has focus, so Sp
   expect(opensRow({ key: " ", target: box, currentTarget: row })).toBe(false);
   expect(opensRow({ key: "a", target: row, currentTarget: row })).toBe(false);
 });
+
+test("the hover card sits beside the pointer and flips to the other side instead of running off the frame", async () => {
+  const { placeCard } = await import("../web/src/components/graph/HoverCard");
+  // Khung 1000×600, thẻ 288×120.
+  expect(placeCard(100, 100, 288, 120, 1000, 600)).toEqual({ left: 114, top: 114 });
+  expect(placeCard(900, 100, 288, 120, 1000, 600)).toEqual({ left: 900 - 14 - 288, top: 114 });
+  expect(placeCard(100, 550, 288, 120, 1000, 600)).toEqual({ left: 114, top: 550 - 14 - 120 });
+  // Không phía nào vừa: đẩy vào trong khung (cao 150: 22 + 120 chạm lề dưới 8); rộng hơn khung thì dính mép trái.
+  expect(placeCard(150, 80, 288, 120, 300, 150)).toEqual({ left: 8, top: 22 });
+});
