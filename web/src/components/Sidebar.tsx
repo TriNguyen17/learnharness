@@ -3,7 +3,7 @@ import { Layers3, LayoutDashboard, Library, Plus, Power, Search, Settings2, User
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Status } from "../../../server/status";
 import type { SessionSummary } from "../../../shared/summary";
-import { api } from "@/api";
+import { api, serverModeChanged } from "@/api";
 import { openSearch } from "@/components/CommandPalette";
 import { Logo } from "@/components/Logo";
 import { requestShutdown } from "@/components/Shutdown";
@@ -43,6 +43,13 @@ export function Sidebar({ route }: { route: Route }) {
   const [now, setNow] = useState(Date.now());
   const due = reviews.filter((i) => Date.parse(i.dueAt) <= now).length;
 
+  // Server đổi chế độ (demo hay thật) so với dữ liệu trang đang hiện: trang không ghi nữa, nhắc tải lại.
+  const [modeChanged, setModeChanged] = useState(serverModeChanged);
+  useEffect(() => {
+    const on = () => setModeChanged(true);
+    window.addEventListener("lh:mode-changed", on);
+    return () => window.removeEventListener("lh:mode-changed", on);
+  }, []);
   // Đọc lại trạng thái server định kỳ và khi quay lại cửa sổ: server có thể đã được bật lại ở chế độ khác (demo hay thật).
   useEffect(() => {
     const load = () => api.status().then(setStatus).catch(() => {});
@@ -138,10 +145,17 @@ export function Sidebar({ route }: { route: Route }) {
         <NavItem href="#/settings" icon={<Settings2 />} label="Cài đặt" active={route.name === "settings"} />
       </div>
       <div className="flex items-center gap-2 border-t border-line py-2.5 pr-2.5 pl-4">
-        <p className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10.5px] text-faint" title={ok && status?.claude.version ? `Claude Code v${status.claude.version} · ${location.host}` : location.host}>
-          <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : status.demo ? "bg-star" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
-          <span className="truncate">{serverStatusLine(status)}</span>
-        </p>
+        {modeChanged ? (
+          <button type="button" role="alert" onClick={() => location.reload()} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-mono text-[10.5px] text-bad">
+            <span className="size-1.5 shrink-0 rounded-full bg-bad" />
+            <span className="truncate">Server đã đổi chế độ · tải lại trang</span>
+          </button>
+        ) : (
+          <p className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10.5px] text-faint" title={ok && status?.claude.version ? `Claude Code v${status.claude.version} · ${location.host}` : location.host}>
+            <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : status.demo ? "bg-star" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
+            <span className="truncate">{serverStatusLine(status)}</span>
+          </p>
+        )}
         <button type="button" onClick={requestShutdown} title="Tắt hẳn LearnHarness (không chạy nền)" aria-label="Tắt hẳn LearnHarness"
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line text-muted transition-colors hover:border-bad/50 hover:bg-bad/10 hover:text-bad">
           <Power className="size-3.5" />

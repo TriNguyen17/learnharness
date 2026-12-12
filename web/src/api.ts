@@ -25,11 +25,25 @@ export class ApiError extends Error {
   }
 }
 
-/** Chế độ server (DEMO hay thật) theo lần đọc trạng thái gần nhất; gửi kèm mọi lệnh ghi để server từ chối nếu đã đổi chế độ. */
-let seenDemo: boolean | null = null;
+/**
+ * Chế độ server (DEMO hay thật) của trang: lần đọc trạng thái đầu tiên, ứng với dữ liệu trang đã tải; lần đọc sau không ghi
+ * đè. Gửi kèm mọi lệnh ghi để server từ chối nếu đã đổi chế độ (412). Một lần đọc sau (ở bất kỳ đâu) thấy chế độ khác, hay
+ * server trả 412: trang không ghi gì nữa cho tới khi tải lại.
+ */
+let pageDemo: boolean | null = null;
+let modeChanged = false;
+const MODE_CHANGED = "Server vừa được bật lại ở chế độ khác (DEMO hay dữ liệu thật) với trang đang hiện. Tải lại trang rồi làm lại.";
+function markModeChanged(): void {
+  if (modeChanged) return;
+  modeChanged = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("lh:mode-changed"));
+}
+/** Server đã đổi chế độ so với trang (cần tải lại trang). */
+export const serverModeChanged = (): boolean => modeChanged;
 
 async function call<T>(method: string, path: string, body?: unknown, extra: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<T> {
-  if (method !== "GET" && seenDemo !== null) extra = { ...extra, headers: { ...extra.headers, "x-lh-demo": seenDemo ? "1" : "0" } };
+  if (method !== "GET" && modeChanged) throw new ApiError(MODE_CHANGED, 412);
+  if (method !== "GET" && pageDemo !== null) extra = { ...extra, headers: { ...extra.headers, "x-lh-demo": pageDemo ? "1" : "0" } };
   const init: RequestInit = { method, signal: extra.signal };
   // File (Blob) gửi nguyên làm thân request: trình duyệt đọc dần từ đĩa, không nạp cả file vào bộ nhớ.
   if (body instanceof FormData || body instanceof Blob) {
@@ -50,6 +64,7 @@ async function call<T>(method: string, path: string, body?: unknown, extra: { he
   }
   if (r.status === 204) return undefined as T;
   const data = await r.json().catch(() => null);
+  if (r.status === 412) markModeChanged();
   if (!r.ok) throw new ApiError(data?.error ?? `Lỗi ${r.status}`, r.status);
   return data as T;
 }
@@ -63,7 +78,11 @@ export type MediaStatus = {
 export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
-  status: () => call<Status>("GET", "/status").then((s) => { seenDemo = !!s.demo; return s; }),
+  status: () => call<Status>("GET", "/status").then((s) => {
+    if (pageDemo === null) pageDemo = !!s.demo;
+    else if (pageDemo !== !!s.demo) markModeChanged();
+    return s;
+  }),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (s: Settings) => call<Settings>("PUT", "/settings", s),
   models: () => call<Record<EngineId, string[]>>("GET", "/models"),
