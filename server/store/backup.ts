@@ -40,3 +40,18 @@ export async function backupDaily(dir: string, keep = 7, now = new Date()): Prom
   for (const old of days.slice(0, Math.max(0, days.length - keep))) await rm(join(root, old), { recursive: true, force: true });
   return exists ? null : day;
 }
+
+/**
+ * Chạy sao lưu theo hẹn giờ trong lúc app mở (sao lưu mỗi ngày tự bỏ qua nếu hôm nay đã có bản). Lần trước chưa xong thì bỏ
+ * qua lần này, không chạy chồng. Trả hàm dừng hẹn giờ.
+ */
+export function scheduleBackups(run: () => Promise<unknown>, everyMs = 60 * 60_000): () => void {
+  let busy = false;
+  const t = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    run().catch((e) => console.error("Sao lưu lỗi:", e)).finally(() => { busy = false; });
+  }, everyMs);
+  t.unref?.();
+  return () => clearInterval(t);
+}

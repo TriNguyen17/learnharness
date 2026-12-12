@@ -6,7 +6,7 @@ import { createEngineResolver } from "./engines/registry";
 import { SessionHub } from "./hub";
 import { ObsidianSync } from "./obsidian-sync";
 import { Orchestrator } from "./orchestrator";
-import { execRunner, getStatus } from "./status";
+import { cachedStatus, execRunner, getStatus } from "./status";
 import { dataDir } from "./store/files";
 import { lockDataDir } from "./store/lock";
 import { loadProfile, saveProfile, updateProfile } from "./store/profile";
@@ -14,7 +14,7 @@ import { SessionStore } from "./store/sessions";
 import { CardStore } from "./store/cards";
 import { GraphStore } from "./store/graph";
 import { KeyStore } from "./store/keys";
-import { backupDaily } from "./store/backup";
+import { backupDaily, scheduleBackups } from "./store/backup";
 import { loadSettings } from "./store/settings";
 import { MediaJobs } from "./media/jobs";
 import { readMedia } from "./media/pipeline";
@@ -27,6 +27,8 @@ const releaseLock = await lockDataDir(dir).catch((e: unknown) => {
   process.exit(1);
 });
 process.on("exit", releaseLock);
+// Thanh bên hỏi trạng thái mỗi 30 giây: nhớ kết quả kiểm Claude Code 5 phút thay vì chạy lại chương trình mỗi lần.
+const claudeStatus = cachedStatus(() => getStatus(execRunner));
 // Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
 setPromptOverrideDir(dir);
 const port = Number(process.env.LH_PORT ?? 4321);
@@ -86,14 +88,17 @@ process.on("SIGTERM", () => void shutdown("Nhận SIGTERM, đang tắt."));
 process.on("SIGINT", () => void shutdown("Nhận SIGINT, đang tắt."));
 
 // Sao lưu dữ liệu nhỏ mỗi ngày một lần (giữ 7 ngày); lỗi sao lưu không chặn app chạy.
-await backupDaily(dir).then((d) => { if (d) console.log(`Đã sao lưu dữ liệu vào backups/${d}.`); }, (e) => console.error("Sao lưu lỗi:", e));
+const backup = () => backupDaily(dir).then((d) => { if (d) console.log(`Đã sao lưu dữ liệu vào backups/${d}.`); }, (e) => console.error("Sao lưu lỗi:", e));
+await backup();
+// App mở nhiều ngày liền vẫn có bản sao lưu mỗi ngày: kiểm lại mỗi giờ.
+scheduleBackups(backup);
 
 const recovered = await orch.recover();
 if (recovered) console.log(`Đã đánh dấu ${recovered} lượt bị gián đoạn.`);
 
 const staticDir = process.env.NODE_ENV === "production" ? join(import.meta.dirname, "..", "dist", "web") : null;
 const app = createApp({
-  orch, dir, hub, staticDir, sync, cards, keys, media, status: async () => ({ ...(await getStatus(execRunner)), demo: process.env.LH_ENGINE === "fake", demoDataSeparate: process.env.LH_ENGINE === "fake" && !process.env.LH_DATA_DIR }),
+  orch, dir, hub, staticDir, sync, cards, keys, media, status: async () => ({ ...(await claudeStatus()), demo: process.env.LH_ENGINE === "fake", demoDataSeparate: process.env.LH_ENGINE === "fake" && !process.env.LH_DATA_DIR }),
   onShutdown: () => void shutdown("Đã nhận lệnh tắt từ giao diện."),
 });
 
