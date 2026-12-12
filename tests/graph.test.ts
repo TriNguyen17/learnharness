@@ -269,7 +269,9 @@ test("a claim with no step (nodeId null) is only accepted when the part being wr
     events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.q("pb", "b", "pb1", "predict")] });
   const out = { claims: [{ key: "k1", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: null }], same: [], inferences: [] };
   expect(extractor.check(ctx(mid), out as never).join()).toContain("nodeId");
-  expect(extractor.check(ctx(learned()), out as never)).toEqual([]);
+  // Có tổng kết: mệnh đề không thuộc bước nào được nhận, đi kèm mệnh đề của bước đã học.
+  const both = { ...out, claims: [...out.claims, { key: "k2", text: "Độ dốc là tỉ số thay đổi", kind: "concept", nodeId: "a" }] };
+  expect(extractor.check(ctx(learned()), both as never)).toEqual([]);
 });
 
 test("an old step's claims also get the check result when the step was taught again and new claims were written for it", () => {
@@ -312,4 +314,16 @@ test("mergeExtraction keeps the graph's record of applied writes (importing a no
   const g: GraphData = { version: 1, claims: [], edges: [], notes: {}, ops: ["s1:e1-e9"] };
   const ex: Extraction = { sessionId: null, claims: [{ key: "k1", text: "Mệnh đề mới", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } }], same: [], inferences: [] };
   expect(mergeExtraction(g, ex, null, "2026-12-10T00:00:00.000Z", () => "c1").graph.ops).toEqual(["s1:e1-e9"]);
+});
+
+test("while new lessons are left to write, a result with only summary claims (no claim of a written step) is refused", () => {
+  // Đã ghi bước a giữa buổi; học b, c rồi kết thúc: phần ghi lần này có bài giảng b, c.
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.ex("ec", "c"), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });
+  const out = (nodeId: string | null) => ({ claims: [{ key: "k1", text: "Mệnh đề", kind: "concept", nodeId }], same: [], inferences: [] });
+  expect(extractor.check(ctx(s), out(null) as never).join()).toContain("bước");
+  expect(extractor.check(ctx(s), out("b") as never)).toEqual([]);
+  // Buổi không có lộ trình và chưa có tổng kết: không có chỗ cho mệnh đề không thuộc bước nào.
+  const noPlan = makeSession({ id: "s2", phase: "teach", plan: null, events: [ev.ex("ex", "a")] });
+  expect(extractor.check(ctx(noPlan), out(null) as never).length).toBeGreaterThan(0);
 });

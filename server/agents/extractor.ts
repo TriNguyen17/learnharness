@@ -109,11 +109,14 @@ export const extractor: Role<ExtractTurn> = {
     const nodeIds = new Set(ctx.session.plan?.nodes.map((n) => n.id) ?? []);
     const allowed = stepsInWindow(ctx.session);
     const fresh = freshEvents(ctx.session).events;
-    // Kết quả rỗng chỉ hợp lệ khi phần đang ghi không còn bài giảng nào (đã ghi hết từ giữa buổi).
-    if (!out.claims.length && fresh.some((e) => e.type === "explanation")) errs.push("Cần ít nhất 1 mệnh đề: phần đang ghi còn bài giảng chưa rút.");
+    // Phần đang ghi còn bài giảng chưa rút: phải có ít nhất một mệnh đề của một bước trong phần này (chỉ mệnh đề tổng kết thì
+    // bài giảng mới coi như đã ghi mà không có gì trong đồ thị). Hết bài giảng mới (đã ghi hết từ giữa buổi) thì rỗng cũng được.
+    if (fresh.some((e) => e.type === "explanation") && !out.claims.some((c) => c.nodeId !== null && allowed.has(c.nodeId))) {
+      errs.push(`Cần ít nhất 1 mệnh đề của một bước trong phần đang ghi (${[...allowed].join(", ") || "không có"}): phần này còn bài giảng chưa rút.`);
+    }
     if (out.claims.length > MAX_CLAIMS) errs.push(`Tối đa ${MAX_CLAIMS} mệnh đề.`);
-    // Mệnh đề không thuộc bước nào chỉ đến từ phần tổng kết; giữa buổi chưa có tổng kết thì không có mệnh đề như vậy.
-    const fromSummary = !ctx.session.plan || fresh.some((e) => e.type === "finish");
+    // Mệnh đề không thuộc bước nào chỉ đến từ phần tổng kết; chưa có tổng kết thì không có mệnh đề như vậy.
+    const fromSummary = fresh.some((e) => e.type === "finish");
     for (const c of out.claims) {
       if (c.nodeId === null) {
         if (!fromSummary) errs.push(`Mệnh đề "${c.text.slice(0, 60)}" có nodeId: null nhưng phần đang ghi chưa có tổng kết; mỗi mệnh đề phải thuộc một bước đã học (${[...allowed].join(", ") || "không có"}), hoặc bỏ mệnh đề đó.`);
