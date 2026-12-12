@@ -26,11 +26,9 @@ function useClaimTexts(s: Session): ClaimTexts {
     if (!key) return;
     let live = true;
     const ids = new Set(key.split(","));
-    // Có mệnh đề chưa có chữ: về "đang tải" để nó không hiện là đã xóa trong lúc chờ.
-    setT((old) => (old.status === "ready" && [...ids].every((id) => old.texts.has(id)) ? old : { status: "loading" }));
     api.graph().then(
-      (g) => { if (live) setT({ status: "ready", texts: new Map(g.claims.filter((c) => ids.has(c.id)).map((c) => [c.id, c.text])) }); },
-      () => { if (live) setT((old) => (old.status === "ready" ? old : { status: "error" })); },
+      (g) => { if (live) setT({ status: "ready", texts: new Map(g.claims.filter((c) => ids.has(c.id)).map((c) => [c.id, c.text])), looked: ids }); },
+      () => { if (live) setT((old) => (old.status === "ready" ? { ...old, failed: true } : { status: "error" })); },
     );
     return () => { live = false; };
   }, [key]);
