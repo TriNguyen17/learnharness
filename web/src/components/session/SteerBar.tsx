@@ -9,7 +9,9 @@ import { MicButton } from "./Voice";
 
 /** Phần còn lại trong ô sau khi gửi xong tin `sent`: bỏ đúng phần đã gửi, giữ chữ thêm vào trong lúc gửi (đọc bằng micro). */
 export function afterSend(current: string, sent: string): string {
-  return current.startsWith(sent) ? current.slice(sent.length).trimStart() : current;
+  // So theo tin đã bỏ khoảng trắng cuối: micro nối chữ sau khi bỏ khoảng trắng cuối của ô.
+  const s = sent.trimEnd();
+  return current.startsWith(s) ? current.slice(s.length).trimStart() : current;
 }
 
 /**
@@ -25,8 +27,12 @@ export function SteerBar({ s }: { s: Session }) {
   const [queued, setQueued] = useState(false);
   // Mọi thay đổi bản nháp (gõ phím hay đọc bằng micro) đều hủy lượt gửi đang chờ: Enter lại mới gửi bản mới.
   const edit = (next: (old: string) => string) => { setText(next); setError(null); setQueued(false); };
-  const latest = useRef(text);
-  latest.current = text;
+  // Còn hiển thị không: rời trang trong lúc gửi thì xóa hẳn bản nháp đã lưu, kẻo lần sau mở lại thấy tin đã gửi.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const send = async () => {
     const raw = text;
     const t = raw.trim();
@@ -36,9 +42,9 @@ export function SteerBar({ s }: { s: Session }) {
     setError(null);
     try {
       await api.message(s.id, t);
-      // Chỉ bỏ đúng tin vừa gửi; ô không đổi gì thì xóa hẳn bản nháp đã lưu (kể cả khi đã rời trang trong lúc gửi).
-      if (latest.current === raw) clearText();
-      else setText((cur) => afterSend(cur, raw));
+      // Chỉ bỏ đúng tin vừa gửi, tính trên nội dung mới nhất của ô (micro có thể vừa nối thêm chữ mà ô chưa vẽ lại).
+      if (mounted.current) setText((cur) => afterSend(cur, raw));
+      else clearText();
     } catch (e) {
       // Gửi lỗi (mất mạng, AI vừa bắt đầu lượt mới…) thì giữ nguyên chữ để gửi lại.
       setError((e as Error).message);
