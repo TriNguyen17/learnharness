@@ -724,3 +724,26 @@ test("two session notes with the same id (a copy, a sync conflict file) do not m
   expect(new Set(texts).size).toBe(1);
   expect(texts[0]).toContain(orig.replace(/\.md$/, ""));
 });
+
+test("a note first seen after a vault move records only the steps it shows: a step only in the graph survives a later edit", async () => {
+  const both: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "s1" }, { from: B.id, to: C.id, inf: "s1" }], notes: {} };
+  const t = await setup(both);
+  // Đồng bộ tắt: một bước mới A ⇒ C vào đồ thị mà note của C không được ghi lại.
+  await t.graph.change((g) => ({ graph: { ...g, edges: [...g.edges, { from: A.id, to: C.id }] }, out: null }));
+  // Chuyển vault: chép nguyên thư mục sang chỗ mới rồi bật đồng bộ ở đó; mọi note là lần đầu thấy.
+  const moved = await mkdtemp(join(tmpdir(), "lh-vault-moi-"));
+  const { cp } = await import("node:fs/promises");
+  await cp(join(t.vault, "LearnHarness"), join(moved, "LearnHarness"), { recursive: true });
+  const sync = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => moved, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  expect((await sync.pull()).errors).toEqual([]);
+  const kdir = join(moved, "LearnHarness", "Kiến thức");
+  const noteC = join(kdir, (await readdir(kdir)).find((f) => f.includes(`(${C.id.slice(0, 6)})`))!);
+  expect(await readFile(noteC, "utf8")).not.toMatch(/^- \[\[[^\]]*\(aaaaaa\)\]\]$/m);
+  // Chỉ thêm chữ dưới "Ghi chú của tôi" của C.
+  await edit(noteC, (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nnhớ ví dụ\n"));
+  expect((await sync.pull()).errors).toEqual([]);
+  const g = await t.graph.load();
+  expect(inferencesOf(g.edges.filter((e) => e.to === C.id)).map((x) => inferenceKey(x.premises, C.id)).sort())
+    .toEqual([inferenceKey([A.id, B.id], C.id), inferenceKey([A.id], C.id)].sort());
+  expect(g.claims.find((c) => c.id === C.id)!.userNote).toBe("nhớ ví dụ");
+});

@@ -143,6 +143,23 @@ function claimResolver(g: GraphData, files: Record<string, string> = {}): (targe
 }
 
 /**
+ * Cấu trúc một note đang hiện (dòng tiền đề và link "Dẫn tới" nhận ra được), phân giải như applyClaimNote: dòng có link lạ
+ * hay link tới chính mệnh đề bị bỏ qua. Dùng làm mốc cho note lần đầu thấy, để lần sửa sau so với đúng những gì note hiện.
+ */
+function noteStructure(g: GraphData, p: ParsedClaimNote, files: Record<string, string>): { pre: string[]; post: string[]; steps: string[] } {
+  const id = p.id!;
+  const resolve = claimResolver(g, files);
+  const lines = (p.premiseSteps ?? p.premises.map((x) => [x])).map((targets) => targets.map(resolve))
+    .filter((ids): ids is string[] => ids.every((x) => !!x) && !ids.includes(id))
+    .map((ids) => [...new Set(ids)]);
+  return {
+    pre: [...new Set(lines.flat())],
+    post: [...new Set(p.conclusions.map(resolve).filter((x): x is string => !!x && x !== id))],
+    steps: [...new Set(lines.map((ids) => inferenceKey(ids, id)))],
+  };
+}
+
+/**
  * Áp các chỗ người học sửa trong note của mệnh đề `p.id` vào đồ thị (hàm thuần).
  * Câu mệnh đề theo note. Với cạnh vào (Tiền đề) và cạnh ra (Dẫn tới), chỉ áp phần người học đổi so với lần app ghi note
  * (`last`): link bị bỏ thì xóa cạnh, link mới thì thêm cạnh. Cạnh app thêm sau lần ghi đó được giữ nguyên.
@@ -680,10 +697,11 @@ export class ObsidianSync implements Exporter {
       const e = st.claims[id];
       if (e) st.claims[id] = { ...e, ...s };
     }
-    // Note có từ trước khi bật đồng bộ: ghi nhận các cạnh hiện có, để lần sau người học xóa link thì xóa được cạnh.
+    // Note có từ trước khi bật đồng bộ (hay vault vừa chuyển chỗ): ghi nhận cấu trúc chính note đó hiện, để lần sau người học
+    // xóa link thì xóa được bước, còn bước đồ thị có mà note chưa hiện (thêm khi đồng bộ tắt) không bị coi là người học xóa.
     for (const p of firstSeen) {
       const e = p.id ? st.claims[p.id] : undefined;
-      if (e) st.claims[p.id!] = { ...e, pre: premisesOf(g.edges, p.id!), post: conclusionsOf(g.edges, p.id!), steps: stepKeys(g.edges, p.id!) };
+      if (e) st.claims[p.id!] = { ...e, ...noteStructure(g, p, files) };
     }
     const exists = new Set(g.claims.map((c) => c.id));
     // Note đã xuất hiện lại (người học khôi phục từ thùng rác) thì thôi chờ xóa, trước mọi nhánh dừng sớm bên dưới.
