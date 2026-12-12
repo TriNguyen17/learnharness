@@ -147,10 +147,20 @@ export function applyClaimNote(
   const pre = want(p.premises);
   const post = want(p.conclusions);
   const edges: Edge[] = [];
+  const isDropped = (e: Edge) => (e.to === id && last.pre.includes(e.from) && !pre.includes(e.from)) || (e.from === id && last.post.includes(e.to) && !post.includes(e.to));
+  // Bỏ một link của bước nhiều tiền đề là bỏ cả bước: phần còn lại ("B ⟹ C" từ "A ∧ B ⟹ C") là một suy luận khác, có thể sai.
+  const brokenSteps = new Set(g.edges.filter((e) => e.inf && isDropped(e)).map((e) => `${e.inf}>${e.to}`));
+  // Tiền đề (của note này) mất cạnh chỉ vì bước của nó bị bỏ, không phải vì link của nó bị xóa.
+  const orphaned = new Set<string>();
   for (const e of g.edges) {
-    const dropped = (e.to === id && last.pre.includes(e.from) && !pre.includes(e.from)) || (e.from === id && last.post.includes(e.to) && !post.includes(e.to));
-    if (dropped) touched.add(e.from).add(e.to);
-    else edges.push(e);
+    const direct = isDropped(e);
+    const viaStep = !direct && !!e.inf && brokenSteps.has(`${e.inf}>${e.to}`);
+    if (!direct && !viaStep) {
+      edges.push(e);
+      continue;
+    }
+    touched.add(e.from).add(e.to);
+    if (viaStep && e.to === id) orphaned.add(e.from);
   }
   const add = (from: string, to: string, inf?: string) => {
     if (edges.some((e) => e.from === from && e.to === to && e.inf === inf)) return;
@@ -179,7 +189,11 @@ export function applyClaimNote(
     const inf = `${id}:${now}:${i}`;
     for (const f of xs) add(f, id, inf);
   });
-  for (const f of pre) if (!last.pre.includes(f) && !grouped.has(f)) add(f, id);
+  // Tiền đề mới, hoặc tiền đề vẫn được ghi trong note mà bước cũ của nó vừa bị bỏ: thành bước một tiền đề, đúng như note ghi.
+  for (const f of pre) {
+    if (grouped.has(f) || (last.pre.includes(f) && !orphaned.has(f)) || edges.some((e) => e.from === f && e.to === id)) continue;
+    add(f, id);
+  }
   for (const t of post) if (!last.post.includes(t)) add(id, t);
   return { graph: { ...g, claims: g.claims.map((x) => (x.id === id ? next : x)), edges }, touched: [...touched], errors };
 }

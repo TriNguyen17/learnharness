@@ -366,3 +366,20 @@ test("confirming a delete pulls fresh edits first and rewrites only the notes wh
   expect(await readFile(await t.pathOf(D.id), "utf8")).toContain("Hàm khả vi tại một điểm thì liên tục tại đó");
   expect((await t.graph.load()).claims.find((c) => c.id === D.id)!.text).toBe("Hàm khả vi tại một điểm thì liên tục tại đó");
 });
+
+test("removing one link of a multi-premise step in a note drops the whole step; a premise still listed alone becomes its own step", () => {
+  const g: GraphData = { version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }] };
+  const name = (x: Claim) => claimFileName(x).replace(/\.md$/, "");
+  // Trong note A, bỏ link tới C ở "Dẫn tới": bước A ∧ B ⟹ C mất trọn, không còn B ⟹ C.
+  const noteA = renderClaimNote(A, g, new Map(), null);
+  const pA = parseClaimNote(noteA.replace(`- [[${name(C)}]]\n`, ""));
+  expect(pA.conclusions).toEqual([]);
+  const r1 = applyClaimNote(g, pA, "now", { pre: [], post: [C.id] });
+  expect(r1.graph.edges).toEqual([]);
+  expect(r1.touched.sort()).toEqual([A.id, B.id, C.id].sort());
+  // Trong note C, sửa dòng "[[A]] ∧ [[B]]" thành "[[B]]": người học viết rõ B là tiền đề của C, thành bước một tiền đề.
+  const noteC = renderClaimNote(C, g, new Map(), null);
+  const pC = parseClaimNote(noteC.replace(`- [[${name(A)}]] ∧ [[${name(B)}]]`, `- [[${name(B)}]]`));
+  const r2 = applyClaimNote(g, pC, "now", { pre: [A.id, B.id], post: [] });
+  expect(r2.graph.edges).toEqual([{ from: B.id, to: C.id }]);
+});
