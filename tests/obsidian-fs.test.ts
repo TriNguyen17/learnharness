@@ -229,6 +229,16 @@ test("a write put off because the folder could not be listed still updates the n
   expect(await readFile(join(t.kdir, t.file), "utf8")).toContain("Tích phân là diện tích có dấu");
 });
 
+test("on a case-sensitive vault, a note renamed only by letter case (same mtime) is followed, not written again under the old name", async () => {
+  const t = await claimSetup("vault-cs");
+  const { rename: mv } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const lower = t.file.replace("Đạo hàm", "đạo hàm");
+  // Đổi tên giữ nguyên mtime.
+  await mv(join(t.kdir, t.file), join(t.kdir, lower));
+  await t.sync.exportClaims([t.A.id]);
+  expect((await readdir(t.kdir)).filter((f) => f.endsWith(".md"))).toEqual([lower]);
+});
+
 test("if the notes folder cannot be listed once, nothing is written that round, and the edit is pulled on the next one", async () => {
   const t = await claimSetup("vault-scan");
   const path = join(t.kdir, t.file);

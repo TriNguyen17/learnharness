@@ -349,7 +349,9 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
       const mtime = await stat(path).then((x) => x.mtimeMs, (e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e));
       if (mtime === null) return;
       if (mtime instanceof Error) return void unreadable.push({ file, id: known, error: mtime.message });
-      if (known && entries[known].mtime === mtime) return void same.push(known);
+      // Không đổi chỉ khi đúng cả tên: khớp theo tên gấp chữ thường (người học đổi hoa/thường, rename giữ mtime) thì đọc lại
+      // để cập nhật tên thật, kẻo lần ghi sau tạo lại note ở tên cũ (ổ phân biệt hoa thường: hai note cùng id).
+      if (known && entries[known].mtime === mtime && entries[known].file === file) return void same.push(known);
       let raw: string | null;
       try {
         raw = await readOrNull(path);
