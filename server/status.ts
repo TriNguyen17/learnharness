@@ -43,7 +43,7 @@ export async function getStatus(run: Runner, bin = claudeBinary()): Promise<Stat
 
 /**
  * Trạng thái Claude có nhớ: kiểm phiên bản Claude Code là chạy hẳn một chương trình, nên chỉ kiểm lại sau ttlMs; các lời gọi
- * cùng lúc dùng chung một lần kiểm. Lần kiểm lỗi thì không nhớ, lần sau kiểm lại.
+ * cùng lúc dùng chung một lần kiểm. Lần kiểm lỗi (ném lỗi, hay báo Claude Code không chạy được) thì không nhớ, lần sau kiểm lại.
  */
 export function cachedStatus(fetch: () => Promise<Status>, ttlMs = 5 * 60_000, now: () => number = Date.now): () => Promise<Status> {
   let cached: { at: number; value: Promise<Status> } | null = null;
@@ -51,7 +51,8 @@ export function cachedStatus(fetch: () => Promise<Status>, ttlMs = 5 * 60_000, n
     if (!cached || now() - cached.at > ttlMs) {
       const value = fetch();
       cached = { at: now(), value };
-      value.catch(() => { if (cached?.value === value) cached = null; });
+      const forget = () => { if (cached?.value === value) cached = null; };
+      value.then((x) => { if (!x.claude.ok) forget(); }, forget);
     }
     return cached.value;
   };

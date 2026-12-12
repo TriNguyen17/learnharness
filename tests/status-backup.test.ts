@@ -25,6 +25,12 @@ test("a failed Claude check is not remembered: the next call checks again", asyn
   await expect(get()).rejects.toThrow();
   expect((await get()).claude.ok).toBe(true);
   expect(n).toBe(2);
+  // getStatus thật không ném lỗi mà trả ok: false (ví dụ EIO lần đầu): cũng không được nhớ.
+  let m = 0;
+  const real = cachedStatus(async () => (++m === 1 ? { claude: { ok: false, version: null, error: "EIO" } } : { claude: { ok: true, version: "x", error: null } }), 300_000, () => 0);
+  expect((await real()).claude.ok).toBe(false);
+  expect((await real()).claude.ok).toBe(true);
+  expect(m).toBe(2);
 });
 
 test("daily backups keep running while the app stays open, and never overlap", async () => {
