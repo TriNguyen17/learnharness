@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -26,6 +26,43 @@ test("the same folder reached by another path (trailing slash, symlink) is the s
   await expect(lockDataDir(`${dir}/`)).rejects.toBeInstanceOf(DataDirLocked);
   await expect(lockDataDir(link)).rejects.toBeInstanceOf(DataDirLocked);
   release();
+});
+
+test("a data folder that does not exist yet (first run, new LH_DATA_DIR) is created, then locked", async () => {
+  const dir = join(await fresh(), "moi", "chua-co");
+  const release = await lockDataDir(dir);
+  await expect(lockDataDir(dir)).rejects.toBeInstanceOf(DataDirLocked);
+  release();
+});
+
+test("the lock follows the data store itself, not the path: two mounts of one folder share it, two folders with one path name do not", async () => {
+  const dir = await fresh();
+  const release = await lockDataDir(dir);
+  // Một thư mục khác có cùng định danh kho (như cùng thư mục Windows gắn ở hai đường dẫn): cùng một khóa.
+  const other = await fresh();
+  await writeFile(join(other, ".lh-store-id"), await readFile(join(dir, ".lh-store-id"), "utf8"));
+  await expect(lockDataDir(other)).rejects.toBeInstanceOf(DataDirLocked);
+  release();
+  // Hai kho khác nhau không chặn nhau.
+  const a = await lockDataDir(await fresh());
+  const b = await lockDataDir(await fresh());
+  a();
+  b();
+});
+
+test("a lock folder left by a server of the previous version that is still running is respected", async () => {
+  const dir = await fresh();
+  // Bản trước: thư mục .server.lock chứa "<pid> <dấu khởi động>"; chủ là một server còn sống.
+  await mkdir(join(dir, ".server.lock"));
+  await writeFile(join(dir, ".server.lock", "owner"), "4242 x");
+  const err = await lockDataDir(dir, { isServer: (pid) => pid === 4242 }).catch((e) => e);
+  expect(err).toBeInstanceOf(DataDirLocked);
+  expect(err.pid).toBe(4242);
+  // Chủ không còn là server (đã chết, PID dùng lại): bỏ qua, lấy khóa như thường.
+  (await lockDataDir(dir, { isServer: () => false }))();
+  // PID cũ trùng PID của chính server mới (máy vừa khởi động lại): không tự chặn mình.
+  await writeFile(join(dir, ".server.lock", "owner"), `${process.pid} x`);
+  (await lockDataDir(dir, { isServer: () => true }))();
 });
 
 test("two servers starting at the same moment: exactly one gets the lock", async () => {

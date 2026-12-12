@@ -1,7 +1,9 @@
 // Khóa thư mục dữ liệu: mỗi thư mục chỉ một server LearnHarness được dùng tại một thời điểm.
-import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
+import { join } from "node:path";
 
 export class DataDirLocked extends Error {
   constructor(readonly pid: number | null, dir: string) {
@@ -9,14 +11,25 @@ export class DataDirLocked extends Error {
   }
 }
 
+/** File định danh kho dữ liệu: một mã ngẫu nhiên tạo một lần, nằm trong chính thư mục. */
+const STORE_ID = ".lh-store-id";
+
 /**
- * Tên khóa: một unix socket trong vùng tên trừu tượng của Linux (bắt đầu bằng byte 0, không phải file). Chỉ một tiến trình
- * nghe được một tên, và nhân tự nhả tên khi tiến trình chết theo bất kỳ cách nào (kill -9, crash, tắt WSL). Nên không có
- * khóa bỏ lại nào phải đoán là đã chết rồi thu hồi, và không có lúc nào hai server cùng giữ khóa. Tên suy từ đường dẫn
- * thật của thư mục (đã giải symlink) để mọi cách viết đường dẫn tới cùng thư mục là cùng một khóa.
+ * Định danh của kho: đọc từ file trong thư mục, chưa có thì tạo (tạo độc quyền: hai server cùng tạo thì một bên thắng, bên
+ * kia đọc lại). Gắn theo chính kho chứ không theo đường dẫn: cùng một thư mục Windows gắn ở hai đường dẫn (/mnt/c/LH, /c/LH)
+ * là một kho; hai thư mục khác nhau trùng tên đường dẫn ở hai distro WSL là hai kho.
  */
-async function lockName(dir: string): Promise<string> {
-  return `\0learnharness-data-${createHash("sha256").update(await realpath(dir)).digest("hex").slice(0, 32)}`;
+async function storeId(dir: string): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, STORE_ID);
+  try {
+    await writeFile(path, randomBytes(16).toString("hex"), { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  const id = (await readFile(path, "utf8")).trim();
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new Error(`File ${path} hỏng; xóa nó rồi chạy lại.`);
+  return id;
 }
 
 /** Hỏi server đang giữ khóa PID của nó (để báo lỗi rõ); không hỏi được thì null. */
@@ -33,12 +46,36 @@ function holderPid(name: string): Promise<number | null> {
   });
 }
 
+/** Tiến trình có phải một server LearnHarness đang chạy không (đọc dòng lệnh trong /proc). */
+function isServerProcess(pid: number): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("server/main.ts");
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Lấy khóa của thư mục dữ liệu, trả hàm nhả khóa. Đã có server khác giữ thì ném DataDirLocked. Khóa giữ tới khi gọi hàm nhả
- * hoặc tiến trình kết thúc; không làm tiến trình chạy tiếp chỉ vì nó.
+ * Server của bản trước giữ khóa bằng thư mục (hay file) .server.lock chứa PID. Bản đó không biết khóa mới, nên khi nó còn
+ * chạy thì bản mới phải nhường; còn lại (chủ đã chết, PID đã thuộc tiến trình khác) thì bỏ qua.
  */
-export async function lockDataDir(dir: string): Promise<() => void> {
-  const name = await lockName(dir);
+async function oldServerPid(dir: string, isServer: (pid: number) => boolean): Promise<number | null> {
+  const raw = await readFile(join(dir, ".server.lock", "owner"), "utf8").catch(() => readFile(join(dir, ".server.lock"), "utf8")).catch(() => null);
+  const pid = Number(raw?.trim().split(/\s+/)[0]);
+  // PID của chính tiến trình này (máy vừa khởi động lại, PID được dùng lại) không phải server cũ.
+  return Number.isInteger(pid) && pid > 0 && pid !== process.pid && isServer(pid) ? pid : null;
+}
+
+/**
+ * Lấy khóa của thư mục dữ liệu (tạo thư mục nếu chưa có), trả hàm nhả khóa. Đã có server khác giữ thì ném DataDirLocked.
+ *
+ * Khóa là một unix socket trong vùng tên trừu tượng của Linux (bắt đầu bằng byte 0, không phải file), tên suy từ định danh
+ * của kho. Chỉ một tiến trình nghe được một tên, và nhân tự nhả tên khi tiến trình chết theo bất kỳ cách nào (kill -9, crash,
+ * tắt WSL), nên không có khóa bỏ lại nào phải đoán là đã chết rồi thu hồi. Khóa giữ tới khi gọi hàm nhả hoặc tiến trình kết
+ * thúc; không làm tiến trình chạy tiếp chỉ vì nó.
+ */
+export async function lockDataDir(dir: string, opts: { isServer?: (pid: number) => boolean } = {}): Promise<() => void> {
+  const name = `\0learnharness-data-${await storeId(dir)}`;
   const server = createServer((c) => c.end(`${process.pid}\n`));
   await new Promise<void>((ok, fail) => {
     server.once("error", fail);
@@ -47,6 +84,11 @@ export async function lockDataDir(dir: string): Promise<() => void> {
     if (e.code === "EADDRINUSE") throw new DataDirLocked(await holderPid(name), dir);
     throw e;
   });
+  const old = await oldServerPid(dir, opts.isServer ?? isServerProcess);
+  if (old !== null) {
+    server.close();
+    throw new DataDirLocked(old, dir);
+  }
   server.unref();
   return () => { server.close(); };
 }
