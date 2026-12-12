@@ -42,7 +42,9 @@ await new Promise<void>((ok) => {
     }
     // Chỉ nói là LearnHarness khi nó trả lời đúng như LearnHarness; còn lại (404, hết giờ, trang khác) là chương trình khác.
     const ours = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1_500) })
-      .then(async (r) => r.ok && (await r.json() as { ok?: unknown })?.ok === true, () => false);
+      .then(async (r) => r.ok && (await r.json() as { ok?: unknown })?.ok === true)
+      // Không trả lời, hay trả lời không phải JSON (trang HTML, 204 không có nội dung): không phải LearnHarness.
+      .catch(() => false);
     console.error(ours
       ? `Đã có một LearnHarness đang chạy ở cổng ${port}. Tắt nó trước, hoặc chạy với LH_PORT và LH_DATA_DIR khác.`
       : `Cổng ${port} đang bị một chương trình khác dùng. Tắt chương trình đó, hoặc chạy với LH_PORT khác.`);

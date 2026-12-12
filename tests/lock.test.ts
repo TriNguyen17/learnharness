@@ -208,11 +208,15 @@ test("an old lock owner written without a start mark ('<pid> -') is still checke
   expect(err.pid).toBe(process.ppid);
 });
 
-test("a real server whose port is taken by another program exits before touching media-tmp", async () => {
+test.each([
+  ["404", (r: import("node:http").ServerResponse) => { r.statusCode = 404; r.end(); }],
+  ["an HTML page", (r: import("node:http").ServerResponse) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><p>khác</p>"); }],
+  ["204 with no body", (r: import("node:http").ServerResponse) => { r.statusCode = 204; r.end(); }],
+])("a real server whose port is taken by another program (answering %s) exits before touching media-tmp", async (_name, answer) => {
   const dir = await fresh();
   const { createServer } = await import("node:http");
-  // Chương trình khác chiếm cổng và trả 404 cho mọi đường dẫn.
-  const other = createServer((_q, r) => { r.statusCode = 404; r.end(); });
+  // Chương trình khác chiếm cổng.
+  const other = createServer((_q, r) => answer(r));
   await new Promise<void>((ok) => other.listen(0, "127.0.0.1", ok));
   const port = (other.address() as { port: number }).port;
   try {
