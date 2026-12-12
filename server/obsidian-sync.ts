@@ -483,6 +483,11 @@ export class ObsidianSync implements Exporter {
       const st = await this.loadFor(vault);
       const dir = join(vault, DIR, SESSIONS);
       await mkdir(dir, { recursive: true });
+      // Người học có thể vừa đổi tên note buổi mà lượt quét chưa thấy: quét trước, kẻo ghi lại một note mới ở tên cũ.
+      const errors: string[] = [];
+      const unsure = await this.pullSessions(vault, st, errors);
+      if (errors.length) st.errors = errors;
+      if (unsure.has(s.id)) return void (await this.save(st));
       const file = noteFileName(s.title, s.createdAt, s.id);
       const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
       const note = userNotesOf(w.text);
@@ -733,28 +738,51 @@ export class ObsidianSync implements Exporter {
     st.dirty = [...new Set([...st.dirty, ...from.filter((x) => st.claims[x])])];
   }
 
-  private async pullSessions(vault: string, st: State, errors: string[]): Promise<void> {
+  /**
+   * Đọc các note buổi học có thay đổi: phần ghi chú của người học, và tên thật của note (người học đổi tên trong Obsidian).
+   * Gom theo id buổi: note app biết còn nguyên, hay còn là note của buổi này, thì bản trùng id (bản sao, file xung đột của
+   * dịch vụ đồng bộ) bị bỏ qua. Note app biết không còn là note của buổi (đã đổi tên, tên cũ nay là file khác) thì theo note
+   * cùng id còn lại; nhiều bản thì chọn bản giữ nguyên nội dung đã biết. Không chọn được: giữ nguyên, báo lỗi, và trả id đó để
+   * lượt ghi note buổi bỏ qua (kẻo tạo thêm một note nữa).
+   */
+  private async pullSessions(vault: string, st: State, errors: string[]): Promise<Set<string>> {
     const dir = join(vault, DIR, SESSIONS);
     const listing = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT" || Object.keys(st.sessions).length) errors.push(`Không đọc được thư mục ${dir}: ${e.message}`);
       return [] as string[];
     });
-    const { changed, unreadable } = await scanNotes(dir, listing, st.sessions);
+    const { same, changed, unreadable } = await scanNotes(dir, listing, st.sessions);
     for (const u of unreadable) errors.push(`Không đọc được note "${u.file}": ${u.error}. Giữ nguyên, sẽ thử lại ở lần quét sau.`);
-    for (const { file, mtime, raw } of changed) {
-      const id = frontmatterId(raw);
-      if (!id) continue;
-      const before = st.sessions[id]?.file;
-      // Bản trùng id (người học tạo bản sao, file xung đột của dịch vụ đồng bộ) trong khi note app biết vẫn còn: bỏ qua bản trùng,
-      // giữ note cũ. Coi là đổi tên thì mỗi lượt quét lại đổi qua lại giữa hai tên và ghi lại mọi note mệnh đề của buổi.
-      if (before && before !== file && listing.includes(before)) continue;
-      const note = userNotesOf(raw);
+    const unreadableFiles = new Set(unreadable.map((u) => u.file));
+    const byId = new Map<string, typeof changed>();
+    for (const n of changed) {
+      const id = frontmatterId(n.raw);
+      if (id) byId.set(id, [...(byId.get(id) ?? []), n]);
+    }
+    const unsure = new Set<string>();
+    for (const [id, notes] of byId) {
+      const prev = st.sessions[id];
+      // Note app biết còn nguyên (bản kia là bản trùng), hay đọc lỗi (chưa biết còn là note của buổi không): chưa đổi gì.
+      if (prev && (same.includes(id) || unreadableFiles.has(prev.file))) continue;
+      const own = prev && notes.find((n) => n.file === prev.file);
+      const unchanged = prev ? notes.filter((n) => hash(n.raw) === prev.hash) : [];
+      const pick = own ?? (notes.length === 1 ? notes[0]
+        : !prev ? [...notes].sort((a, b) => a.file.length - b.file.length || (a.file < b.file ? -1 : 1))[0]
+        : unchanged.length === 1 ? unchanged[0] : null);
+      if (!pick) {
+        unsure.add(id);
+        errors.push(`Có ${notes.length} note cùng một buổi học (${notes.map((n) => `"${n.file}"`).join(", ")}) mà note "${prev!.file}" không còn: không biết bản nào là note thật. Giữ một bản, xóa các bản thừa.`);
+        continue;
+      }
+      const note = userNotesOf(pick.raw);
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
-      st.sessions[id] = { file, hash: hash(raw), mtime, pre: [], post: [] };
-      await this.sessionRenamed(st, id, before, file);
+      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
+      await this.sessionRenamed(st, id, prev?.file, pick.file);
     }
+    return unsure;
   }
+
 
   /**
    * Ghi note của các mệnh đề `ids` và hàng xóm của chúng. Tên file giữ nguyên từ lần ghi đầu, kể cả khi câu mệnh đề đổi.

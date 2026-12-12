@@ -747,3 +747,74 @@ test("a note first seen after a vault move records only the steps it shows: a st
     .toEqual([inferenceKey([A.id, B.id], C.id), inferenceKey([A.id], C.id)].sort());
   expect(g.claims.find((c) => c.id === C.id)!.userNote).toBe("nhớ ví dụ");
 });
+
+/** Một buổi học đã xuất note và đã quét một lượt; trả thư mục note buổi và tên note. */
+async function sessionSetup() {
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  const A2 = { ...A, sources: [{ sessionId: s.id, nodeId: null, eventId: null }] };
+  const t = await setup({ version: 1, claims: [A2, B, C], edges: [], notes: {} });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  await t.sync.exportSession(s);
+  await t.sync.pull();
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const [orig] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  const withNote = (x: string, note: string) => x.replace("## Ghi chú của tôi\n", `## Ghi chú của tôi\n${note}\n`);
+  return { ...t, s, sdir, orig, withNote };
+}
+
+test("a session note renamed while a sync-conflict copy with older notes exists: the renamed note is followed, whatever the read order", async () => {
+  for (const conflictName of ["0 xung dot.md", "zz xung dot.md"]) {
+    const t = await sessionSetup();
+    const old = await readFile(join(t.sdir, t.orig), "utf8");
+    await edit(join(t.sdir, t.orig), (x) => t.withNote(x, "ghi chú mới"));
+    await t.sync.pull();
+    // Bản xung đột mang ghi chú cũ; rồi người học đổi tên note thật.
+    await writeFile(join(t.sdir, conflictName), t.withNote(old, "ghi chú cũ"));
+    await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+    expect((await t.sync.pull()).errors).toEqual([]);
+    expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú mới");
+  }
+});
+
+test("a session note renamed, then a personal note made at the old name: the renamed note is still followed", async () => {
+  const t = await sessionSetup();
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+  await writeFile(join(t.sdir, t.orig), "note riêng của người học\n");
+  await edit(join(t.sdir, "Tên mới.md"), (x) => t.withNote(x, "ghi chú trong note đổi tên"));
+  for (let i = 0; i < 3; i++) await t.sync.pull();
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú trong note đổi tên");
+  await t.sync.exportSession(t.s);
+  expect(await readFile(join(t.sdir, t.orig), "utf8")).toBe("note riêng của người học\n");
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú trong note đổi tên");
+});
+
+test("a session note renamed in Obsidian and saved again by the app before the next scan: no second note, the notes are kept", async () => {
+  const t = await sessionSetup();
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+  await edit(join(t.sdir, "Tên mới.md"), (x) => t.withNote(x, "ghi chú trong note đổi tên"));
+  await t.sync.exportSession(t.s);
+  const mine = [];
+  for (const f of (await readdir(t.sdir)).filter((x) => x.endsWith(".md"))) if ((await readFile(join(t.sdir, f), "utf8")).includes(t.s.id)) mine.push(f);
+  expect(mine).toHaveLength(1);
+  expect(await readFile(join(t.sdir, mine[0]), "utf8")).toContain("ghi chú trong note đổi tên");
+  await t.sync.pull();
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("ghi chú trong note đổi tên");
+});
+
+test("a renamed session note that cannot be told from a conflict copy is reported, and the app does not write a third note", async () => {
+  const t = await sessionSetup();
+  const old = await readFile(join(t.sdir, t.orig), "utf8");
+  await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
+  // Cả hai bản đều khác nội dung đã biết: không biết bản nào là note thật.
+  await edit(join(t.sdir, "Tên mới.md"), (x) => t.withNote(x, "bản một"));
+  await writeFile(join(t.sdir, "xung dot.md"), t.withNote(old, "bản hai"));
+  const st = await t.sync.pull();
+  expect(st.errors.join("\n")).toContain("không biết bản nào là note thật");
+  await t.sync.exportSession(t.s);
+  expect((await readdir(t.sdir)).filter((f) => f.endsWith(".md")).sort()).toEqual(["Tên mới.md", "xung dot.md"].sort());
+  // Người học xóa bản thừa: lần quét sau theo bản còn lại.
+  await rm(join(t.sdir, "xung dot.md"));
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.sync.sessionNotes())[t.s.id]).toBe("bản một");
+});
