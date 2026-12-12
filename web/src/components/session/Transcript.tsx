@@ -12,6 +12,7 @@ import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
 import { type ClaimTexts, targetLabel } from "../../claimTexts";
+import { exerciseTried } from "../../sessionView";
 
 type Methods = Map<string, MethodCard>;
 
@@ -351,7 +352,9 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
             <p className="label-mono mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} />
-            <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
+            {exerciseTried(s.events, e.id)
+              ? <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
+              : e.claimIds.length > 0 && <p className="mt-4 border-t border-line pt-3 text-[11px] text-faint">Mệnh đề bài này luyện sẽ hiện sau khi bạn thử lần đầu.</p>}
           </article>
         );
       case "attempt":
