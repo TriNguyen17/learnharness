@@ -52,16 +52,28 @@ const ALLOWED: Partial<Record<Expect, (keyof typeof TEACH_ACTIONS)[]>> = {
  * Chỉ xét câu kiểm tra mới nhất của nút: câu mở cũ hơn không được chấm theo quyết định về câu sau. "Không biết" luôn là chưa đạt.
  */
 function gradeOpenCheck(s: Session, correct: boolean): Session {
-  const q = s.events.findLast((e) => e.type === "question" && e.role === "check" && e.nodeId === s.currentNodeId);
-  if (q?.type !== "question" || q.question.kind !== "open") return s;
-  const id = q.question.id;
-  const i = s.events.findLastIndex((e) => e.type === "answer" && e.answer.questionId === id && e.correct === null);
-  if (i < 0) return s;
-  const ev = s.events[i] as Extract<Session["events"][number], { type: "answer" }>;
+  const open = ungradedOpenCheck(s);
+  if (!open) return s;
   const events = s.events.slice();
-  events[i] = { ...ev, correct: ev.answer.dontKnow ? false : correct };
+  events[open.index] = { ...open.answer, correct: open.answer.answer.dontKnow ? false : correct };
   return { ...s, events };
 }
+
+/** Câu trả lời chưa có điểm của câu kiểm tra mở mới nhất ở nút hiện tại (null nếu câu mới nhất là trắc nghiệm hay đã chấm). */
+function ungradedOpenCheck(s: Session): { index: number; answer: Extract<Session["events"][number], { type: "answer" }> } | null {
+  const q = s.events.findLast((e) => e.type === "question" && e.role === "check" && e.nodeId === s.currentNodeId);
+  if (q?.type !== "question" || q.question.kind !== "open") return null;
+  const id = q.question.id;
+  const index = s.events.findLastIndex((e) => e.type === "answer" && e.answer.questionId === id && e.correct === null);
+  if (index < 0) return null;
+  return { index, answer: s.events[index] as Extract<Session["events"][number], { type: "answer" }> };
+}
+
+/** Lượt ngay sau một câu kiểm tra mở (người học có trả lời, không chọn "Không biết"): gia sư phải chấm trong checkCorrect. */
+const needsOpenGrade = (s: Session): boolean => {
+  const open = ungradedOpenCheck(s);
+  return !!open && !open.answer.answer.dontKnow;
+};
 
 /** Số lần đã giảng lại (isRepair) ở nút hiện tại. */
 const repairs = (s: Session) => s.events.filter((e) => e.type === "explanation" && e.nodeId === s.currentNodeId && e.isRepair).length;
@@ -74,6 +86,9 @@ const TASKS: Record<string, (ctx: RoleContext) => string> = {
     const next = nextNodeId(ctx.session);
     return [
       "Người học vừa trả lời câu kiểm tra.",
+      ...(needsOpenGrade(ctx.session)
+        ? ["- Đó là câu mở: chấm câu trả lời vào `checkCorrect` (true: đúng ý chính; false: sai hoặc thiếu ý chính), độc lập với việc giảng lại hay sang bước dưới đây."]
+        : []),
       "- Nếu họ chưa nắm (sai, hoặc đúng mà suy nghĩ cho thấy hiểu sai): kind 'explain' với isRepair: true, giảng một bước nhỏ hơn từ góc khác, kèm câu kiểm tra mới.",
       `- Nếu họ đã nắm: kind 'advance' với completedNodeId: ${ctx.session.currentNodeId}, nextNodeId: ${next ?? "null"}${next ? ", kèm nextPredict là câu đoán cho nút đó" : ", nextPredict: null (đây là nút cuối)"}.`,
       ...(repairs(ctx.session) >= 3
@@ -217,14 +232,19 @@ export const teacher: Role<TeachTurn> = {
         break;
     }
     // Câu hỏi người học tự đặt có thể được trả lời ở bất kỳ lượt nào, kể cả lúc tổng kết.
+    if (ctx.expect === "explain_or_advance" && out.checkCorrect === null && needsOpenGrade(s)) {
+      errs.push("Câu kiểm tra vừa rồi là câu mở: điền checkCorrect (true nếu câu trả lời đúng ý chính, false nếu sai hoặc thiếu ý chính). Chấm theo câu trả lời, độc lập với việc giảng lại hay sang bước.");
+    }
     errs.push(...checkUpdates(s, out.questionUpdates));
     return errs;
   },
 
   apply(ctx, out) {
     const a = out.action;
-    // Câu kiểm tra mở không chấm được bằng code: quyết định của gia sư là điểm (sang bước mới = đã nắm, giảng lại = chưa).
-    const verdict = ctx.expect !== "explain_or_advance" ? null : a.kind === "advance" ? true : a.kind === "explain" && a.isRepair ? false : null;
+    // Câu kiểm tra mở không chấm được bằng code: gia sư chấm trong checkCorrect, độc lập với việc dạy tiếp ra sao. Kết quả cũ
+    // (trước khi có checkCorrect) thì mới suy từ quyết định: sang bước mới = đã nắm, giảng lại = chưa.
+    const verdict = ctx.expect !== "explain_or_advance" ? null
+      : out.checkCorrect ?? (a.kind === "advance" ? true : a.kind === "explain" && a.isRepair ? false : null);
     const s = verdict === null ? ctx.session : gradeOpenCheck(ctx.session, verdict);
     const lm = { learnerModel: out.learnerModel, openQuestions: applyUpdates(s.openQuestions, out.questionUpdates) };
     switch (a.kind) {

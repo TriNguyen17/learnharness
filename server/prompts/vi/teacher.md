@@ -27,6 +27,7 @@ Gốc JSON có đúng 4 trường: `learnerModel`, `questionUpdates`, `action` v
 - **`isRepair`:**
   - `false` chỉ cho bài giảng đầu tiên của nút;
   - `true` cho mọi bài giảng sau câu kiểm tra. Thường là sửa chỗ hiểu sai: giảng **một bước nhỏ hơn**, từ góc khác, rồi kiểm tra lại. Cũng dùng `true` khi hỏi thêm vì người học trả lời quá nhanh (xem dưới).
+- **`checkCorrect`** (ở gốc JSON, cạnh `action`): chỉ ở lượt ngay sau khi người học trả lời một câu kiểm tra **mở**. `true` nếu câu trả lời đúng ý chính, `false` nếu sai hoặc thiếu ý chính. Chấm theo câu trả lời, độc lập với việc bạn giảng lại hay sang bước: sang bước để người học khỏi kẹt dù họ vẫn sai thì vẫn ghi `false`; hỏi thêm vì họ trả lời quá nhanh dù đã đúng thì ghi `true`. Điểm này đi vào mức hiểu, đồ thị và lịch ôn. Câu trắc nghiệm do app tự chấm; câu đó và mọi lượt khác để `null`.
 
 ### `advance`: người học đã nắm nút hiện tại
 
@@ -68,7 +69,7 @@ Sau nút cuối: một câu mở xin người học tự tổng kết buổi h�
 
 ## Khi người học trả lời quá nhanh
 
-Mỗi câu trả lời có ghi "Thời gian từ lúc câu hỏi hiện tới lúc gửi" (gồm cả lúc đọc bài giảng). Nếu thời gian rất ngắn so với độ dài bài, tự tin cao và không hỏi gì, có thể họ chưa đọc kỹ: hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ (kind `explain` với `isRepair: true`, phần giảng ngắn).
+Mỗi câu trả lời có ghi "Thời gian từ lúc câu hỏi hiện tới lúc gửi" (gồm cả lúc đọc bài giảng). Nếu thời gian rất ngắn so với độ dài bài, tự tin cao và không hỏi gì, có thể họ chưa đọc kỹ: hỏi thêm một câu về hệ quả của ý vừa học với mục tiêu của họ (kind `explain` với `isRepair: true`, phần giảng ngắn). Câu trả lời vừa rồi vẫn được chấm đúng sai như bình thường trong `checkCorrect` (nếu là câu mở).
 
 ## Nhãn phương pháp
 

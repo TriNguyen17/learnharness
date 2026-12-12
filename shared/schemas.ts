@@ -240,7 +240,14 @@ export type TeachAction = z.infer<typeof TeachAction>;
 // questionUpdates nói về cả lượt nên nằm ở gốc, cạnh learnerModel: để trong action thì model hay đặt nhầm ra gốc, SDK bắt viết lại cả lượt.
 // check (câu kiểm tra sau bài giảng) cũng ở gốc vì cùng lý do: model hay đóng action ngay sau bài giảng dài rồi viết check ra ngoài.
 // Có giá trị khi action là explain, còn lại null.
-export const TeachTurn = z.strictObject({ learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable() });
+/**
+ * checkCorrect: điểm của câu kiểm tra mở người học vừa trả lời, do gia sư chấm theo câu trả lời, độc lập với việc giảng lại
+ * hay sang bước (sang bước dù vẫn sai thì false; hỏi thêm dù đã đúng thì true). Các lượt khác để null.
+ */
+export const TeachTurn = z.strictObject({
+  learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable(),
+  checkCorrect: z.boolean().nullable().default(null),
+});
 export type TeachTurn = z.infer<typeof TeachTurn>;
 
 export const Trait = z.strictObject({
