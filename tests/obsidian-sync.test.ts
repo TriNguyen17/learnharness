@@ -290,3 +290,19 @@ test("a multi-premise step is written as one '[[A]] ∧ [[B]]' line, reads back 
   expect(fresh[0].inf).toBeTruthy();
   expect(r.errors).toEqual([]);
 });
+
+test("a claim note that cannot be read is reported and kept, never offered for deletion", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const t = await setup();
+  const path = await t.pathOf(A.id);
+  const later = new Date(Date.now() + 60_000);
+  await utimes(path, later, later);
+  await chmod(path, 0o000);
+  try {
+    const st = await t.sync.pull();
+    expect(st.pendingDeletes.map((p) => p.id)).not.toContain(A.id);
+    expect(st.errors.join("\n")).toContain("Không đọc được note");
+  } finally {
+    await chmod(path, 0o644);
+  }
+});

@@ -191,8 +191,17 @@ export function renderClaimNote(
   return withNotes(body, existing);
 }
 
+/**
+ * Đọc file; chỉ khi file không tồn tại (ENOENT) mới trả null. Lỗi khác (không có quyền, ổ Windows đang bận, lỗi đọc…) thì
+ * ném ra: coi một note đọc lỗi là note chưa có thì lần ghi sau sẽ đè mất phần ghi chú người học tự viết.
+ */
 export async function readOrNull(path: string): Promise<string | null> {
-  return readFile(path, "utf8").catch(() => null);
+  try {
+    return await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 /**

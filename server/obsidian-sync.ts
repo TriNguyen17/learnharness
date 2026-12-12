@@ -199,25 +199,34 @@ async function writeRenamed(dir: string, file: string, prevFile: string | undefi
 
 /**
  * Note .md trong dir có mtime khác lần trước (theo entries). Vault trên /mnt/c chậm, nên stat và đọc song song từng loạt.
- * same: id của note không đổi; changed: note của app có thay đổi (đã đọc nội dung).
+ * same: id của note không đổi; changed: note của app có thay đổi (đã đọc nội dung); unreadable: note còn đó mà đọc lỗi
+ * (không có quyền, ổ bận…), kèm id nếu app biết note đó, để không bị coi là đã xóa.
  */
 async function scanNotes(dir: string, listing: string[], entries: Record<string, { file: string; mtime: number }>) {
   const byFile = new Map(Object.entries(entries).map(([id, e]) => [e.file, id]));
   const same: string[] = [];
   const changed: { file: string; mtime: number; raw: string }[] = [];
+  const unreadable: { file: string; id: string | undefined; error: string }[] = [];
   const files = listing.filter((f) => f.endsWith(".md"));
   for (let i = 0; i < files.length; i += 16) {
     await Promise.all(files.slice(i, i + 16).map(async (file) => {
       const path = join(dir, file);
-      const mtime = await stat(path).then((x) => x.mtimeMs, () => null);
-      if (mtime === null) return;
       const known = byFile.get(file);
+      // File vừa biến mất (ENOENT) thì coi như không có; lỗi khác thì giữ lại để báo, không coi là đã xóa.
+      const mtime = await stat(path).then((x) => x.mtimeMs, (e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e));
+      if (mtime === null) return;
+      if (mtime instanceof Error) return void unreadable.push({ file, id: known, error: mtime.message });
       if (known && entries[known].mtime === mtime) return void same.push(known);
-      const raw = await readOrNull(path);
+      let raw: string | null;
+      try {
+        raw = await readOrNull(path);
+      } catch (e) {
+        return void unreadable.push({ file, id: known, error: (e as Error).message });
+      }
       if (raw !== null && isManaged(raw)) changed.push({ file, mtime, raw });
     }));
   }
-  return { same, changed };
+  return { same, changed, unreadable };
 }
 
 export type SyncStatus = { enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[] };
@@ -393,8 +402,13 @@ export class ObsidianSync implements Exporter {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT" || Object.keys(st.claims).length) errors.push(`Không đọc được thư mục ${dir}: ${(e as Error).message}`);
       return [];
     }
-    const { same, changed } = await scanNotes(dir, listing, st.claims);
+    const { same, changed, unreadable } = await scanNotes(dir, listing, st.claims);
     const seen = new Set(same);
+    // Note đọc lỗi vẫn còn trong vault: giữ nguyên lần này, thử lại ở lần quét sau.
+    for (const u of unreadable) {
+      errors.push(`Không đọc được note "${u.file}": ${u.error}. Giữ nguyên, sẽ thử lại ở lần quét sau.`);
+      if (u.id) seen.add(u.id);
+    }
     const edited: { parsed: ParsedClaimNote; mtime: number; last: { pre: string[]; post: string[] } }[] = [];
     const firstSeen: ParsedClaimNote[] = [];
     for (const { file, mtime, raw } of changed) {
