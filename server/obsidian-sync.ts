@@ -602,8 +602,9 @@ export class ObsidianSync implements Exporter {
     const known = Object.keys(st.claims).filter((id) => exists.has(id));
     if (known.length >= 3 && !known.some((id) => seen.has(id))) {
       // Không thấy note nào app từng ghi: nhiều khả năng thư mục bị chuyển chỗ hoặc thay cả, không phải người học xóa từng note.
+      // Chưa trọn (complete: false): lượt này không ghi note và không xác nhận xóa từ danh sách chờ cũ.
       errors.push(`Không thấy note nào app đã ghi trong ${dir}; bỏ qua việc phát hiện note bị xóa ở lần quét này.`);
-      return { touched, unreadable: skip, complete: true };
+      return { touched, unreadable: skip, complete: false };
     }
     if (unknownUnreadable) {
       // Không biết file đọc lỗi là note nào: có thể chính là một note sắp được ghi. Lượt này không ghi và không xóa gì.

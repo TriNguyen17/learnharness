@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -136,6 +136,17 @@ test("a deleted note waits for confirmation; delete removes the claim, its edges
   expect(st.pendingDeletes).toEqual([]);
   expect(await t.fileOf(C.id)).toBeDefined();
   expect((await t.sync.pull()).pendingDeletes).toEqual([]);
+});
+
+test("a scan that finds none of the app's notes (folder moved or replaced) never confirms a delete", async () => {
+  const t = await setup();
+  await rm(await t.pathOf(A.id));
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([A.id]);
+  // Thư mục bị sắp xếp lại: B và C không còn ở chỗ cũ; A thì đã được khôi phục ở nơi app không thấy.
+  const away = await mkdtemp(join(tmpdir(), "lh-chuyen-"));
+  for (const id of [B.id, C.id]) await rename(await t.pathOf(id), join(away, (await t.fileOf(id))!));
+  await t.sync.resolveDeletes([A.id], "delete");
+  expect((await t.graph.load()).claims.map((c) => c.id)).toContain(A.id);
 });
 
 test("deleting or restoring one pending note never writes back a linked note that is still waiting", async () => {
