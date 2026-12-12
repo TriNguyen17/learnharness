@@ -93,7 +93,7 @@ export const extractor: Role<ExtractTurn> = {
         ? `# Các bước đã học (id: tiêu đề — tóm tắt bài giảng)\n${nodes.map((n) => `- ${n.id}: ${n.title}${s.completedNodeIds.includes(n.id) ? "" : " (chưa xong)"} — ${(steps.get(n.id) ?? [n.summary]).join(" / ")}`).join("\n")}`
         : "# Các bước đã học\n(không có lộ trình; dựa vào phần tổng kết)",
       checks.length
-        ? `# Câu kiểm tra\n${checks.map(({ q, a }) => `- [${q.nodeId ?? "-"}] ${q.question.prompt} → ${a!.answer.dontKnow ? "không biết" : a!.correct === true ? "đúng" : a!.correct === false ? "sai" : "chưa chấm"}`).join("\n")}`
+        ? `# Câu kiểm tra\n${checks.map(({ q, a }) => `- [${q.nodeId ?? "-"}] ${q.question.prompt} → ${a!.answer.dontKnow ? "không biết" : a!.correct === true ? "đúng" : a!.assessment?.verdict === "partial" ? "đúng một phần" : a!.correct === false ? "sai" : "chưa chấm"}${a!.assessment?.misconception ? ` (hiểu sai: ${a!.assessment.misconception})` : ""}`).join("\n")}`
         : "",
       finish ? `# Tổng kết\n${finish.feedback}${finish.gaps.length ? `\nCòn hổng: ${finish.gaps.join("; ")}` : ""}` : "",
       ctx.related?.length

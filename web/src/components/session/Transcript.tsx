@@ -72,6 +72,8 @@ function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; ch
   );
 }
 
+const VERDICT_LABEL = { correct: "Đúng", partial: "Đúng một phần", incorrect: "Chưa đúng", unclear: "Chưa rõ ý" } as const;
+
 function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: AnswerEv | null; methods: Methods }) {
   const ans = a?.answer;
   return (
@@ -88,7 +90,7 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
             {a!.correct === true && <Check className="size-4 text-good" />}
             {a!.correct === false && <X className="size-4 text-bad" />}
             <span className={cn(a!.correct === true && "text-good", a!.correct === false && "text-bad")}>
-              {ans.dontKnow ? "Không biết" : q.kind === "choice" ? <>{LETTER[ans.choiceIndex ?? 0]}. <InlineMarkdown>{q.options?.[ans.choiceIndex ?? 0] ?? ""}</InlineMarkdown></> : null}
+              {ans.dontKnow ? "Không biết" : q.kind === "choice" ? <>{LETTER[ans.choiceIndex ?? 0]}. <InlineMarkdown>{q.options?.[ans.choiceIndex ?? 0] ?? ""}</InlineMarkdown></> : a!.assessment ? VERDICT_LABEL[a!.assessment.verdict] : null}
             </span>
             {ans.confidence !== null && <span className="text-xs text-muted">tự tin {ans.confidence}%</span>}
           </div>
@@ -99,6 +101,7 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
             <p className="text-muted">Đáp án đúng: <span className="text-text">{LETTER[q.correctIndex]}. <InlineMarkdown>{q.options?.[q.correctIndex] ?? ""}</InlineMarkdown></span>{q.explanation && <> · <InlineMarkdown>{q.explanation}</InlineMarkdown></>}</p>
           )}
           {a!.correct === true && q.explanation && <p className="text-muted"><InlineMarkdown>{q.explanation}</InlineMarkdown></p>}
+          {a!.assessment?.misconception && <p className="text-muted"><span className="text-xs">Chỗ cần sửa: </span><InlineMarkdown>{a!.assessment.misconception}</InlineMarkdown></p>}
         </div>
       )}
     </div>

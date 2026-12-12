@@ -62,6 +62,8 @@ function answerLine(q: Question, s: Session): string {
   const out = [`- ${bits.join(" · ")}`];
   if (a.thinking.trim()) out.push(`- _Suy nghĩ:_ ${a.thinking.trim()}`);
   if (e.correct === false && q.correctIndex !== null) out.push(`- _Đáp án đúng:_ ${q.options?.[q.correctIndex]}${q.explanation ? ` (${q.explanation})` : ""}`);
+  if (e.assessment?.verdict === "partial") out.push("- _Đúng một phần_");
+  if (e.assessment?.misconception) out.push(`- _Chỗ cần sửa:_ ${e.assessment.misconception}`);
   return out.join("\n");
 }
 
