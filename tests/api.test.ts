@@ -649,3 +649,21 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   await new Promise((r) => setTimeout(r, 200));
   expect(await evidence()).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
 });
+
+test("a card is not created for a claim that was deleted meanwhile, nor left in a subject deleted while it was being created", async () => {
+  const t = await setup();
+  const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "da-xoa" });
+  expect(r.status).toBe(400);
+  expect((await r.json()).error).toContain("mệnh đề");
+  // Môn bị xóa trọn (gỡ và dọn xong) đúng lúc thẻ đang được tạo: thẻ không trỏ tới môn đã mất.
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const realExists = t.orch.subjects.exists.bind(t.orch.subjects);
+  t.orch.subjects.exists = (async (id: string) => {
+    const ok = await realExists(id);
+    await t.json("DELETE", `/api/subjects/${sub.id}`);
+    return ok;
+  }) as typeof realExists;
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id })).json();
+  t.orch.subjects.exists = realExists;
+  expect((await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id).subjectId).toBeNull();
+});

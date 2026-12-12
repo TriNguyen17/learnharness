@@ -368,7 +368,16 @@ export function createApp(d: AppDeps): Hono {
   });
   app.post("/api/cards", async (c) => {
     const i = await body(c, CardInput);
-    return c.json(await cards.create(i, (await cardsFor(i)).subjectId), 201);
+    const { claim, subjectId } = await cardsFor(i);
+    // Mệnh đề đã bị xóa (tab khác vừa xác nhận xóa): báo để người học quyết, không tạo thẻ trỏ tới mệnh đề không còn.
+    if (i.claimId && !claim) throw new InputError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
+    const card = await cards.create(i, subjectId);
+    // Môn bị xóa trong lúc đang tạo thẻ (sau lần kiểm môn ở trên): bỏ môn khỏi thẻ, như lần xóa môn đã làm với thẻ khác.
+    if (subjectId && !(await subjects.exists(subjectId))) {
+      await cards.clearSubject(subjectId);
+      return c.json({ ...card, subjectId: null }, 201);
+    }
+    return c.json(card, 201);
   });
   app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
   app.delete("/api/cards/:id", async (c) => {

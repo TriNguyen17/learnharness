@@ -586,6 +586,10 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
+    // Môn bị xóa sau lần kiểm cuối ở trên (lần xóa đã dọn xong trước khi đồ thị nhận lần nhập này): bỏ môn khỏi các mệnh đề.
+    if (liveSubjectId && !(await this.subjects.exists(liveSubjectId))) {
+      await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === liveSubjectId ? { ...c, subjectId: null } : c)) }, out: null }));
+    }
     this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
