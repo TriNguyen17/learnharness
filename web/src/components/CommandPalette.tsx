@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { PHASE } from "@/labels";
 import { useLibrary } from "@/library";
 import { go } from "@/router";
+import { focusGoal } from "@/focusGoal";
 
 type Item = { id: string; group: string; label: string; hint?: string; icon: ReactNode; to: string; keys: string };
 
@@ -75,7 +76,7 @@ export function CommandPalette() {
   const pick = (i: Item) => {
     setOpen(false);
     go(i.to);
-    if (i.id === "p-new") setTimeout(() => document.getElementById("goal")?.focus(), 80);
+    if (i.id === "p-new") focusGoal();
   };
 
   return (

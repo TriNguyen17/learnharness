@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Claim } from "../shared/graph";
 import { chainGroups } from "../web/src/components/ChainList";
-import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
+import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterGlows, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
 
 const claim = (id: string, sessionId: string | null, note: string | null = null): Claim => ({
   id, text: `Mệnh đề ${id}`, kind: "concept", subjectId: null, sources: sessionId || note ? [{ sessionId, nodeId: null, eventId: null, note }] : [],
@@ -71,4 +71,12 @@ test("chainGroups lists each step under its conclusion's sessions, and claims in
   expect(one.rows).toHaveLength(1);
   expect(one.rows[0].premises.map((p) => p.id)).toEqual(["a", "b"]);
   expect(groups.find((g) => g.label === "n.md")!.rows[0]).toMatchObject({ premises: [], conclusion: { id: "z" } });
+});
+
+test("clusterGlows gives each cluster's centre and a radius 90 past its farthest node; skips nodes without a cluster or a position", () => {
+  const glows = clusterGlows([
+    { cluster: "a", x: 0, y: 0 }, { cluster: "a", x: 6, y: 8 }, { cluster: "b", x: 100, y: 100 },
+    { cluster: null, x: 5, y: 5 }, { cluster: "a" }, { cluster: "c", x: undefined, y: 3 },
+  ]);
+  expect(glows).toEqual([{ key: "a", x: 3, y: 4, r: 95 }, { key: "b", x: 100, y: 100, r: 90 }]);
 });

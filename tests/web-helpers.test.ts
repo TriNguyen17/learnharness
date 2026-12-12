@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { sessionStatusLine } from "../web/src/labels";
+import { focusGoal } from "../web/src/focusGoal";
 import { promptAction } from "../web/src/promptBar";
 import { confidenceColor, formatTokens, mainRole, nextModelChoice, steerHint, totalTokens } from "../web/src/sessionView";
 
@@ -69,4 +70,27 @@ test("steerHint says what Enter will do", () => {
   expect(steerHint({ ...base, running: true, queued: true })).toBe("Sẽ gửi khi AI xong lượt này.");
   expect(steerHint({ ...base, failed: true })).toBe("Lượt AI đang lỗi: tin nhắn được ghi lại, AI đọc khi bạn bấm Thử lại.");
   expect(steerHint({ ...base, running: true, error: "mất mạng" })).toBe("mất mạng");
+});
+
+test("promptAction refuses a focus longer than the server accepts (300 chars) instead of sending it", () => {
+  expect(promptAction("practice", "x".repeat(300), ["c1"])).toMatchObject({ kind: "practice_picked", focus: "x".repeat(300) });
+  expect(promptAction("practice", "x".repeat(301), ["c1"])).toEqual({ kind: "too_long", max: 300 });
+  expect(promptAction("practice", "x".repeat(301), [])).toMatchObject({ kind: "practice_own" });
+});
+
+test("focusGoal keeps trying until the goal box exists, then focuses it once; gives up after the last try", () => {
+  let calls = 0;
+  let focused = 0;
+  const el = { focus: () => { focused++; } };
+  const queue: (() => void)[] = [];
+  const doc = { getElementById: (id: string) => (id === "goal" && ++calls > 3 ? el : null) };
+  focusGoal(doc as never, (f) => queue.push(f), 10);
+  while (queue.length) queue.shift()!();
+  expect(focused).toBe(1);
+  expect(calls).toBe(4);
+  let tries = 0;
+  const never = { getElementById: () => { tries++; return null; } };
+  focusGoal(never as never, (f) => queue.push(f), 5);
+  while (queue.length) queue.shift()!();
+  expect(tries).toBe(6);
 });

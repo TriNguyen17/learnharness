@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { useNewSession } from "@/newSession";
 import { promptAction } from "@/promptBar";
 import { go } from "@/router";
+import { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS } from "../../../shared/practice";
 
 type Mode = "learn" | "practice";
 const PILL = "flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line px-2 font-mono text-[11px] text-muted transition-colors hover:border-line-strong hover:text-text [&_svg]:size-3";
@@ -36,7 +37,8 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
   const [text, setText] = useState("");
   const [goalType, setGoalType] = useState<GoalType>("deep");
   const [subjectId, setSubjectId] = useState<string | null>(initialSubject);
-  useEffect(() => setSubjectId(initialSubject), [initialSubject]);
+  // ?m= chỉ chọn sẵn môn; rời địa chỉ có ?m= (bấm một mệnh đề trên đồ thị) không xóa môn bạn đã có.
+  useEffect(() => { if (initialSubject) setSubjectId(initialSubject); }, [initialSubject]);
   const [context, setContext] = useState("");
   const [showContext, setShowContext] = useState(false);
   const [model, setModel] = useState<SessionModel | null>(null);
@@ -51,8 +53,10 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
   useEffect(() => { api.profile().then((p) => setHasProfile(p.profile !== null)).catch(() => {}); }, []);
   const interviewing = sessions.some((x) => x.kind === "profile" && x.phase !== "done");
 
-  useDropTarget(mode === "learn" ? { label: "Thả để đính vào buổi học mới", onFiles: ns.addFiles, limit: ns.room } : null);
-  usePending(ns.addFiles);
+  // File chỉ đi theo buổi học: thả (hay file chờ từ trang khác) lúc đang ở Luyện thì chuyển sang Học, để file được gửi và hiện rõ.
+  const attach = (files: File[]) => { setMode("learn"); return ns.addFiles(files); };
+  useDropTarget({ label: mode === "learn" ? "Thả để đính vào buổi học mới" : "Thả để đính vào buổi học mới (chuyển sang Học)", onFiles: attach, limit: ns.room });
+  usePending(attach);
 
   const subject = subjects.find((s) => s.id === subjectId) ?? null;
   const placeholder = mode === "learn" ? "Bạn muốn học gì?"
@@ -62,6 +66,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
     if (busy) return;
     const a = promptAction(mode, text, picked);
     if (a.kind === "empty") return ns.setError("Hãy nhập điều bạn muốn học.");
+    if (a.kind === "too_long") return ns.setError(`Trọng tâm dài tối đa ${a.max} ký tự (đang ${text.trim().length}).`);
     setBusy(true);
     try {
       let s: Session | null;
@@ -92,7 +97,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
         {!hasProfile && !interviewing && !skipped && (
           <ProfileBanner onSkip={() => { localStorage.setItem("lh.skipProfile", "1"); setSkipped(true); }} />
         )}
-        {(picked.length > 0 || ns.files.length > 0 || ns.media.length > 0) && (
+        {(picked.length > 0 || (mode === "learn" && (ns.files.length > 0 || ns.media.length > 0))) && (
           <ul className="flex flex-wrap gap-1.5" aria-live="polite">
             {picked.length > 0 && (
               <li className="flex items-center gap-1.5 rounded-md border border-nebula/40 bg-surface/90 py-0.5 pr-1 pl-2 font-mono text-[11px] text-nebula backdrop-blur-md">
@@ -100,7 +105,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
                 <button type="button" aria-label="Bỏ chọn mệnh đề" onClick={onClearPicked} className="cursor-pointer rounded p-0.5 hover:text-bright"><X className="size-3" /></button>
               </li>
             )}
-            {ns.media.map((m) => (
+            {mode === "learn" && ns.media.map((m) => (
               <li key={m.key} className={cn("flex max-w-[300px] items-center gap-1.5 rounded-md border bg-surface/90 py-0.5 pr-1 pl-2 text-[11.5px] backdrop-blur-md", m.error ? "border-bad/40" : "border-line-strong")}>
                 {m.error ? <AlertCircle className="size-3 shrink-0 text-bad" /> : m.jobId ? <Check className="size-3 shrink-0 text-good" /> : <Loader2 className="size-3 shrink-0 animate-spin text-star" />}
                 <Film className="size-3 shrink-0 text-muted" />
@@ -108,7 +113,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
                 <button type="button" aria-label={`Bỏ ${m.file.name}`} onClick={() => ns.removeMedia(m.key)} className="cursor-pointer rounded p-0.5 text-muted hover:text-text"><X className="size-3" /></button>
               </li>
             ))}
-            {ns.files.map((f, i) => (
+            {mode === "learn" && ns.files.map((f, i) => (
               <li key={`${f.name}-${i}`} className="flex max-w-[260px] items-center gap-1.5 rounded-md border border-line-strong bg-surface/90 py-0.5 pr-1 pl-2 text-[11.5px] backdrop-blur-md">
                 <FileText className="size-3 shrink-0 text-muted" />
                 <span className="min-w-0 truncate">{f.name}</span>
@@ -126,7 +131,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
               value={text}
               onChange={(e) => setText(e.target.value)}
               rows={Math.min(6, Math.max(1, text.split("\n").length))}
-              maxLength={mode === "learn" ? 2000 : 20_000}
+              maxLength={mode === "learn" ? 2000 : picked.length ? MAX_PRACTICE_FOCUS : MAX_OWN_PROBLEM}
               placeholder={placeholder}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }

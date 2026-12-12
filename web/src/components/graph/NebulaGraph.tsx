@@ -4,7 +4,7 @@ import { forceCollide, forceManyBody, forceX, forceY } from "d3-force";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from "react-force-graph-2d";
 import { depths, inferencesOf, mastery, type Claim, type Edge } from "../../../../shared/graph";
-import { anchorRadius, clusterAnchors, clusterKey, glowColor, junction, type ColorBy, type Mode, type Physics, type Pt } from "@/graphView";
+import { anchorRadius, clusterAnchors, clusterGlows, clusterKey, glowColor, junction, type ColorBy, type Mode, type Physics, type Pt } from "@/graphView";
 
 type GNode = { id: string; claim: Claim; cluster: string | null; depth: number; degree: number };
 type GLink = { source: string; target: string; single: boolean };
@@ -182,12 +182,7 @@ export function NebulaGraph({
       }}
       onRenderFramePre={(ctx) => {
         if (!physics.backdrop) return;
-        const groups = new Map<string, N[]>();
-        for (const n of data.nodes) if (n.cluster && n.x !== undefined) groups.set(n.cluster, [...(groups.get(n.cluster) ?? []), n]);
-        for (const [k, ns] of groups) {
-          const cx = ns.reduce((a, n) => a + (n.x ?? 0), 0) / ns.length;
-          const cy = ns.reduce((a, n) => a + (n.y ?? 0), 0) / ns.length;
-          const r = Math.max(...ns.map((n) => Math.hypot((n.x ?? 0) - cx, (n.y ?? 0) - cy))) + 90;
+        for (const { key: k, x: cx, y: cy, r } of clusterGlows(data.nodes)) {
           const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
           g.addColorStop(0, glowColor(k, 0.24, subjects));
           g.addColorStop(0.55, glowColor(k, 0.1, subjects));

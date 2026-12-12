@@ -99,3 +99,27 @@ export function junction(premises: Pt[], to: Pt): Pt {
   const cy = premises.reduce((s, p) => s + p.y, 0) / premises.length;
   return { x: cx + 0.45 * (to.x - cx), y: cy + 0.45 * (to.y - cy) };
 }
+
+/** Quầng sáng mỗi cụm trong một khung hình: tâm là trung bình vị trí các nút, bán kính tới nút xa nhất cộng 90. */
+export function clusterGlows(nodes: readonly { cluster?: string | null; x?: number; y?: number }[]): { key: string; x: number; y: number; r: number }[] {
+  const groups = new Map<string, { x: number; y: number }[]>();
+  for (const n of nodes) {
+    if (!n.cluster || n.x === undefined) continue;
+    const p = { x: n.x, y: n.y ?? 0 };
+    const g = groups.get(n.cluster);
+    if (g) g.push(p);
+    else groups.set(n.cluster, [p]);
+  }
+  const out: { key: string; x: number; y: number; r: number }[] = [];
+  for (const [key, ps] of groups) {
+    let sx = 0;
+    let sy = 0;
+    for (const p of ps) { sx += p.x; sy += p.y; }
+    const x = sx / ps.length;
+    const y = sy / ps.length;
+    let far = 0;
+    for (const p of ps) far = Math.max(far, Math.hypot(p.x - x, p.y - y));
+    out.push({ key, x, y, r: far + 90 });
+  }
+  return out;
+}

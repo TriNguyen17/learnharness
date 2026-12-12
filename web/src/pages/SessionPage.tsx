@@ -21,7 +21,6 @@ import { SteerBar } from "../components/session/SteerBar";
 import { SourceList } from "../components/Sources";
 import { AnimatedShinyText } from "../components/magicui/animated-shiny-text";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/field";
 import { GOAL_TYPE, PHASE, dueLabel } from "../labels";
@@ -219,6 +218,9 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
   // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
   // Nhớ neo đã cuộn tới, để mở neo khác trong cùng buổi (cùng component) vẫn cuộn.
+  // Trạng thái buổi đổi (AI bắt đầu hay xong lượt, có câu hỏi mới…): báo thanh bên tải lại dòng trạng thái ngay, không đợi.
+  const statusKey = s ? `${s.turn.status}|${s.phase}|${!!s.pending}` : null;
+  useEffect(() => { if (statusKey) libraryChanged(); }, [statusKey]);
   const anchored = useRef<string | null>(null);
   const seen = useRef<number | null>(null);
   useEffect(() => {

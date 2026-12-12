@@ -11,6 +11,7 @@ import { sessionStatusLine } from "@/labels";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
 import { go, type Route } from "@/router";
+import { focusGoal } from "@/focusGoal";
 
 type Tab = "learn" | "practice" | "all";
 const TABS: [Tab, string][] = [["learn", "Dạy"], ["practice", "Luyện"], ["all", "Tất cả"]];
@@ -78,7 +79,7 @@ export function Sidebar({ route }: { route: Route }) {
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
       </a>
       <div className="flex flex-col gap-1 px-2.5">
-        <button type="button" onClick={() => { go("/"); setTimeout(() => document.getElementById("goal")?.focus(), 80); }}
+        <button type="button" onClick={() => { go("/"); focusGoal(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md border border-line px-2 text-[12.5px] text-text transition-colors hover:border-line-strong hover:text-bright">
           <Plus className="size-3.5" />Buổi học mới
         </button>

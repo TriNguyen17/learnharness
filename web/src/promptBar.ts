@@ -2,6 +2,7 @@
 // việc cần làm. Hàm thuần để test được.
 
 /** Số mệnh đề tối đa cho một buổi luyện (giới hạn của API). */
+import { MAX_PRACTICE_FOCUS } from "../../shared/practice";
 export const MAX_PICK = 10;
 
 export type PromptAction =
@@ -9,6 +10,7 @@ export type PromptAction =
   | { kind: "practice_picked"; claimIds: string[]; focus: string | null }
   | { kind: "practice_own"; ownProblem: string }
   | { kind: "practice_weak" }
+  | { kind: "too_long"; max: number }
   | { kind: "empty" };
 
 /**
@@ -18,6 +20,10 @@ export type PromptAction =
 export function promptAction(mode: "learn" | "practice", text: string, picked: string[]): PromptAction {
   const t = text.trim();
   if (mode === "learn") return t ? { kind: "learn", goal: t } : { kind: "empty" };
-  if (picked.length) return { kind: "practice_picked", claimIds: picked.slice(0, MAX_PICK), focus: t || null };
+  if (picked.length) {
+    // Server chỉ nhận trọng tâm tới MAX_PRACTICE_FOCUS ký tự: báo ngay thay vì gửi rồi nhận lỗi 400.
+    if (t.length > MAX_PRACTICE_FOCUS) return { kind: "too_long", max: MAX_PRACTICE_FOCUS };
+    return { kind: "practice_picked", claimIds: picked.slice(0, MAX_PICK), focus: t || null };
+  }
   return t ? { kind: "practice_own", ownProblem: t } : { kind: "practice_weak" };
 }
