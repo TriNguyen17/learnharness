@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Claim } from "../shared/graph";
 import { chainGroups } from "../web/src/components/ChainList";
-import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterGlows, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
+import { DEFAULT_PHYSICS, anchorRadius, clusterAnchors, clusterGlows, scopeGraph, clusterKey, clusterLabel, clusterOf, glowColor, junction, readPhysics } from "../web/src/graphView";
 
 const claim = (id: string, sessionId: string | null, note: string | null = null): Claim => ({
   id, text: `Mệnh đề ${id}`, kind: "concept", subjectId: null, sources: sessionId || note ? [{ sessionId, nodeId: null, eventId: null, note }] : [],
@@ -79,4 +79,16 @@ test("clusterGlows gives each cluster's centre and a radius 90 past its farthest
     { cluster: null, x: 5, y: 5 }, { cluster: "a" }, { cluster: "c", x: undefined, y: 3 },
   ]);
   expect(glows).toEqual([{ key: "a", x: 3, y: 4, r: 95 }, { key: "b", x: 100, y: 100, r: 90 }]);
+});
+
+test("scopeGraph keeps every premise of a step whose conclusion is in the subject, marking premises from other subjects as outside", () => {
+  const mk = (id: string, subjectId: string): Claim => ({ id, text: `Mệnh đề ${id}`, kind: "concept", subjectId, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" });
+  const claims = [mk("A", "dai-so"), mk("B", "giai-tich"), mk("C", "giai-tich"), mk("D", "dai-so"), mk("E", "dai-so")];
+  const edges = [{ from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" }, { from: "C", to: "D" }, { from: "D", to: "E" }];
+  const r = scopeGraph(claims, edges, (c) => c.subjectId === "giai-tich");
+  expect(r.claims.map((c) => c.id)).toEqual(["A", "B", "C"]);
+  expect([...r.outside]).toEqual(["A"]);
+  expect(r.edges).toEqual([{ from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" }]);
+  const row = chainGroups(r.claims, r.edges, new Map()).flatMap((g) => g.rows).find((x) => x.conclusion.id === "C")!;
+  expect(row.premises.map((p) => p.id)).toEqual(["A", "B"]);
 });

@@ -16,7 +16,7 @@ import { PhysicsPanel } from "@/components/graph/PhysicsPanel";
 import { Input } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { COLOR_BY_KEY, DEFAULT_PHYSICS, PHYSICS_KEY, clusterKey, clusterLabel, clustersOf, glowColor, readPhysics, type ColorBy, type Mode, type Physics } from "@/graphView";
+import { COLOR_BY_KEY, DEFAULT_PHYSICS, PHYSICS_KEY, clusterKey, clusterLabel, clustersOf, glowColor, readPhysics, scopeGraph, type ColorBy, type Mode, type Physics } from "@/graphView";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
 import { MAX_PICK } from "@/promptBar";
@@ -86,12 +86,12 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   const sessionTitles = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions]);
   const labelOf = (key: string) => clusterLabel(key, sessionTitles, subjectNames);
   const colorOf = (c: Claim) => { const k = clusterKey(c, colorBy); return k ? glowColor(k, 1, subjectById) : "#8b93a3"; };
-  // Môn đã xóa mà mệnh đề còn giữ id (dữ liệu cũ) cũng tính là chưa xếp môn.
-  const claims = useMemo(() => (g?.claims ?? []).filter((c) => !subject || (subject === "_none" ? !c.subjectId || !subjectById.has(c.subjectId) : c.subjectId === subject)), [g, subject, subjectById]);
-  const edges = useMemo(() => {
-    const ids = new Set(claims.map((c) => c.id));
-    return (g?.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to));
-  }, [g, claims]);
+  // Môn đã xóa mà mệnh đề còn giữ id (dữ liệu cũ) cũng tính là chưa xếp môn. Lọc theo môn mà vẫn giữ đủ tiền đề của mỗi bước:
+  // tiền đề thuộc môn khác nằm trong `outside`, vẽ mờ và ghi "ngoài môn".
+  const { claims, edges, outside } = useMemo(
+    () => scopeGraph(g?.claims ?? [], g?.edges ?? [], (c) => !subject || (subject === "_none" ? !c.subjectId || !subjectById.has(c.subjectId) : c.subjectId === subject)),
+    [g, subject, subjectById],
+  );
   const steps = useMemo(() => inferencesOf(edges), [edges]);
   const matches = useMemo(() => {
     const w = fold(q).split(/\s+/).filter(Boolean);
@@ -118,10 +118,10 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
           </div>
         ) : tab === "chains" ? (
           <div className="absolute inset-0 pt-12 pb-44">
-            <ChainList claims={matches ? claims.filter((c) => matches.has(c.id)) : claims} edges={edges} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
+            <ChainList claims={matches ? claims.filter((c) => matches.has(c.id)) : claims} edges={edges} outside={outside} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
           </div>
         ) : g && (
-          <NebulaGraph claims={claims} edges={edges} mode={mode} colorBy={colorBy} physics={physics} matches={matches} selectedId={selected?.id ?? null}
+          <NebulaGraph claims={claims} edges={edges} outside={outside} mode={mode} colorBy={colorBy} physics={physics} matches={matches} selectedId={selected?.id ?? null}
             picked={picked} subjects={subjectById} labelOf={labelOf} onPick={pick} onTogglePick={togglePicked} onHover={setHovered} width={size.w} height={size.h} />
         )}
       </div>
@@ -167,7 +167,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
 
       {tab === "map" && g && claims.length > 0 && (
         <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 font-mono text-[10.5px] text-faint">
-          <span className="text-muted">{claims.length} mệnh đề · {steps.length} bước</span>
+          <span className="text-muted">{claims.length - outside.size} mệnh đề · {steps.length} bước</span>
           <span>A ∧ B ⟹ C</span>
           <span>Ctrl+bấm để chọn nhiều</span>
         </div>

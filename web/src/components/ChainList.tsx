@@ -48,8 +48,10 @@ function Tick({ state, onChange, label }: { state: "on" | "off" | "some"; onChan
 }
 
 /** Danh sách "chuỗi suy luận" theo buổi học: mỗi dòng A ∧ B ⟹ C, mở ra thấy câu đầy đủ; tick để chọn mệnh đề đem luyện. */
-export function ChainList({ claims, edges, sessionTitles, picked, setPicked, onOpen }: {
+export function ChainList({ claims, edges, outside, sessionTitles, picked, setPicked, onOpen }: {
   claims: Claim[]; edges: Edge[]; sessionTitles: Map<string, string>;
+  /** Tiền đề thuộc môn khác (đang lọc theo môn): ghi "ngoài môn" cạnh câu. */
+  outside?: Set<string>;
   picked: Set<string>; setPicked: (s: Set<string>) => void; onOpen: (id: string) => void;
 }) {
   const groups = useMemo(() => chainGroups(claims, edges, sessionTitles), [claims, edges, sessionTitles]);
@@ -101,7 +103,9 @@ export function ChainList({ claims, edges, sessionTitles, picked, setPicked, onO
                           {r.premises.map((p, i) => (
                             <span key={p.id} className="flex items-center gap-1.5">
                               {i > 0 && <span className="text-star">∧</span>}
-                              <span className="rounded border border-line px-1.5 py-0.5 text-text">{short(p.text)}</span>
+                              <span className={cn("rounded border border-line px-1.5 py-0.5", outside?.has(p.id) ? "text-muted" : "text-text")}>
+                                {short(p.text)}{outside?.has(p.id) && <span className="ml-1 text-faint">(ngoài môn)</span>}
+                              </span>
                             </span>
                           ))}
                           {r.premises.length > 0 && <span className="text-star">⟹</span>}

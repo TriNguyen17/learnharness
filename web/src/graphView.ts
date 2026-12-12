@@ -1,6 +1,6 @@
 // Phần tính toán của màn Đồ thị tri thức (hàm thuần, test được): thông số lực, cụm theo buổi học hoặc theo môn, điểm
 // hút của từng cụm, màu quầng sáng và điểm nhập nhánh của bước suy luận nhiều tiền đề. Phần vẽ nằm ở components/graph.
-import type { Claim } from "../../shared/graph";
+import type { Claim, Edge } from "../../shared/graph";
 
 export type Pt = { x: number; y: number };
 export type Mode = "free" | "depth";
@@ -122,4 +122,17 @@ export function clusterGlows(nodes: readonly { cluster?: string | null; x?: numb
     out.push({ key, x, y, r: far + 90 });
   }
   return out;
+}
+
+/**
+ * Lọc đồ thị theo môn mà không cắt cụt bước suy luận: giữ mọi bước có kết luận thuộc môn, kèm đủ tiền đề. Tiền đề thuộc môn
+ * khác vẫn có mặt, nằm trong `outside` (vẽ mờ, ghi "ngoài môn"), để "A ∧ B ⟹ C" không hiện thành "B ⟹ C" khi A ở môn khác.
+ * Bước có kết luận ngoài môn thì bỏ. Mọi cạnh của một bước dẫn tới cùng kết luận, nên giữ cạnh theo kết luận là giữ trọn bước.
+ */
+export function scopeGraph(claims: Claim[], edges: Edge[], inScope: (c: Claim) => boolean): { claims: Claim[]; edges: Edge[]; outside: Set<string> } {
+  const exists = new Set(claims.map((c) => c.id));
+  const keep = new Set(claims.filter(inScope).map((c) => c.id));
+  const kept = edges.filter((e) => keep.has(e.to) && exists.has(e.from));
+  const outside = new Set(kept.filter((e) => !keep.has(e.from)).map((e) => e.from));
+  return { claims: claims.filter((c) => keep.has(c.id) || outside.has(c.id)), edges: kept, outside };
 }

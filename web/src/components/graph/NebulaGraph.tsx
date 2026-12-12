@@ -60,10 +60,12 @@ const short = (t: string, max = 46) => {
 };
 
 export function NebulaGraph({
-  claims, edges, mode, colorBy, physics, matches, selectedId, picked, subjects, labelOf, onPick, onTogglePick, onHover, width, height,
+  claims, edges, outside, mode, colorBy, physics, matches, selectedId, picked, subjects, labelOf, onPick, onTogglePick, onHover, width, height,
 }: {
   claims: Claim[];
   edges: Edge[];
+  /** Tiền đề thuộc môn khác (đang lọc theo môn): vẫn vẽ để bước suy luận đủ tiền đề, nhưng mờ. */
+  outside?: Set<string>;
   mode: Mode;
   colorBy: ColorBy;
   physics: Physics;
@@ -197,7 +199,7 @@ export function NebulaGraph({
         if (n.x === undefined || n.y === undefined) return;
         const r = radiusOf(n);
         const m = mastery(n.claim);
-        const dim = (near && !near.has(n.id)) || (matches && !matches.has(n.id));
+        const dim = (near && !near.has(n.id)) || (matches && !matches.has(n.id)) || outside?.has(n.id);
         ctx.globalAlpha = dim ? 0.2 : 1;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r * 2.6, 0, 2 * Math.PI);
