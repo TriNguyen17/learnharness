@@ -310,6 +310,6 @@ test("the demo extractor reads steps only from its steps section and links new c
 
 test("mergeExtraction keeps the graph's record of applied writes (importing a note used to drop it, so a retried session write counted twice)", () => {
   const g: GraphData = { version: 1, claims: [], edges: [], notes: {}, ops: ["s1:e1-e9"] };
-  const ex: Extraction = { claims: [{ key: "k1", text: "Mệnh đề mới", kind: "concept", nodeId: null }], same: [], inferences: [] };
+  const ex: Extraction = { sessionId: null, claims: [{ key: "k1", text: "Mệnh đề mới", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } }], same: [], inferences: [] };
   expect(mergeExtraction(g, ex, null, "2026-12-10T00:00:00.000Z", () => "c1").graph.ops).toEqual(["s1:e1-e9"]);
 });

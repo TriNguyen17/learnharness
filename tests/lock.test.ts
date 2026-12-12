@@ -1,123 +1,57 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { DataDirLocked, lockDataDir, processStart } from "../server/store/lock";
+import { DataDirLocked, lockDataDir } from "../server/store/lock";
 
 const fresh = () => mkdtemp(join(tmpdir(), "lh-lock-"));
-const LOCK = ".server.lock";
-const ownerPid = (dir: string) => readFile(join(dir, LOCK, "owner"), "utf8").then((x) => x.trim().split(/\s+/)[0]);
-const ago = async (path: string, ms: number) => { const t = new Date(Date.now() - ms); await utimes(path, t, t); };
-/** Tiến trình giả: pid → dấu khởi động (không có trong bảng: không còn tiến trình đó). */
-const procs = (table: Record<number, string>) => ({ identify: (pid: number) => table[pid] ?? null, isAlive: (pid: number) => pid in table });
 
-test("processStart reads this process's start mark from /proc, and null for a pid that does not exist", () => {
-  expect(processStart(process.pid)).toMatch(/^\d+$/);
-  expect(processStart(2 ** 22 + 12345)).toBeNull();
-});
-
-test("the first server takes the lock (a folder with its pid and start mark); releasing removes it", async () => {
+test("one server per data folder: a second is refused and told the holder's pid; after release another may take it", async () => {
   const dir = await fresh();
   const release = await lockDataDir(dir);
-  expect((await stat(join(dir, LOCK))).isDirectory()).toBe(true);
-  expect((await readFile(join(dir, LOCK, "owner"), "utf8")).trim()).toBe(`${process.pid} ${processStart(process.pid)}`);
+  const err = await lockDataDir(dir).catch((e) => e);
+  expect(err).toBeInstanceOf(DataDirLocked);
+  expect(err.pid).toBe(process.pid);
+  expect(err.message).toContain(`pid ${process.pid}`);
   release();
-  await expect(stat(join(dir, LOCK))).rejects.toMatchObject({ code: "ENOENT" });
+  (await lockDataDir(dir))();
+});
+
+test("the same folder reached by another path (trailing slash, symlink) is the same lock", async () => {
+  const dir = await fresh();
+  const link = join(await fresh(), "lien-ket");
+  await symlink(dir, link);
+  const release = await lockDataDir(dir);
+  await expect(lockDataDir(`${dir}/`)).rejects.toBeInstanceOf(DataDirLocked);
+  await expect(lockDataDir(link)).rejects.toBeInstanceOf(DataDirLocked);
+  release();
 });
 
 test("two servers starting at the same moment: exactly one gets the lock", async () => {
   const dir = await fresh();
-  const p = procs({ 111: "s111", 222: "s222" });
-  const r = await Promise.allSettled([
-    lockDataDir(dir, { pid: 111, ...p, waitMs: 200 }),
-    lockDataDir(dir, { pid: 222, ...p, waitMs: 200 }),
-  ]);
+  const r = await Promise.allSettled([lockDataDir(dir), lockDataDir(dir), lockDataDir(dir)]);
   expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-  expect((r.find((x) => x.status === "rejected") as PromiseRejectedResult).reason).toBeInstanceOf(DataDirLocked);
+  for (const x of r) if (x.status === "fulfilled") x.value();
 });
 
-test("a lock just created whose owner is not written yet is not taken as broken", async () => {
+test("a server killed outright (kill -9, crash, WSL shut down) leaves no lock behind: the next one starts at once", async () => {
   const dir = await fresh();
-  await mkdir(join(dir, LOCK));
-  await expect(lockDataDir(dir, { waitMs: 100 })).rejects.toBeInstanceOf(DataDirLocked);
-  expect(await readdir(join(dir, LOCK))).toEqual([]);
-});
-
-test("a live server keeps its lock even when its heartbeat has stopped (process paused, laptop asleep)", async () => {
-  const dir = await fresh();
-  const p = procs({ 4242: "s4242" });
-  await lockDataDir(dir, { pid: 4242, ...p, heartbeatMs: 60_000 });
-  await ago(join(dir, LOCK), 60_000);
-  const err = await lockDataDir(dir, { waitMs: 100, ...p }).catch((e) => e);
-  expect(err).toBeInstanceOf(DataDirLocked);
-  expect(err.message).toContain("4242");
-  expect(await ownerPid(dir)).toBe("4242");
-});
-
-test("a lock whose server died is taken over at once; so is one whose pid now belongs to another process", async () => {
-  const dir = await fresh();
-  await lockDataDir(dir, { pid: 999_999, ...procs({ 999_999: "s1" }), heartbeatMs: 60_000 });
-  const release = await lockDataDir(dir, { waitMs: 100, ...procs({}) });
-  expect(await ownerPid(dir)).toBe(String(process.pid));
-  release();
-
-  // PID 5151 vẫn "sống" nhưng là một tiến trình khác (dấu khởi động khác): khóa cũ đã chết.
-  await lockDataDir(dir, { pid: 5151, ...procs({ 5151: "s-old" }), heartbeatMs: 60_000 });
-  const again = await lockDataDir(dir, { waitMs: 100, ...procs({ 5151: "s-new" }) });
-  expect(await ownerPid(dir)).toBe(String(process.pid));
-  again();
-});
-
-test("two servers reclaiming the same dead lock at once: exactly one gets it", async () => {
-  const dir = await fresh();
-  await lockDataDir(dir, { pid: 777, ...procs({ 777: "s777" }), heartbeatMs: 60_000 });
-  const p = procs({ 111: "s111", 222: "s222" });
-  const r = await Promise.allSettled([
-    lockDataDir(dir, { pid: 111, ...p, waitMs: 300 }),
-    lockDataDir(dir, { pid: 222, ...p, waitMs: 300 }),
-  ]);
-  expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-  expect(["111", "222"]).toContain(await ownerPid(dir));
-});
-
-test("an old pid-file lock (previous version): kept while a LearnHarness server owns that pid, taken over otherwise, never on a read error", async () => {
-  const dir = await fresh();
-  await writeFile(join(dir, LOCK), "4343\n");
-  await expect(lockDataDir(dir, { waitMs: 100, isAlive: () => true, isServerProcess: () => true })).rejects.toBeInstanceOf(DataDirLocked);
-  await chmod(join(dir, LOCK), 0o000);
-  try {
-    await expect(lockDataDir(dir, { waitMs: 100, isAlive: () => false, isServerProcess: () => false })).rejects.toBeInstanceOf(DataDirLocked);
-  } finally {
-    await chmod(join(dir, LOCK), 0o644);
-  }
-  // PID còn sống nhưng là chương trình khác (đã dùng lại PID): khóa cũ đã chết.
-  const release = await lockDataDir(dir, { waitMs: 100, isAlive: () => true, isServerProcess: () => false });
-  expect(await ownerPid(dir)).toBe(String(process.pid));
-  release();
-});
-
-test("a lock that cannot be removed fails within the wait instead of looping forever", async () => {
-  const dir = await fresh();
-  await lockDataDir(dir, { pid: 7070, ...procs({ 7070: "s" }), heartbeatMs: 60_000 });
-  await chmod(dir, 0o555);
-  try {
-    const t0 = Date.now();
-    const err = await lockDataDir(dir, { waitMs: 200, ...procs({}) }).catch((e) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(Date.now() - t0).toBeLessThan(5_000);
-  } finally {
-    await chmod(dir, 0o755);
-  }
-});
-
-test("releasing never removes a lock that now belongs to another server", async () => {
-  const dir = await fresh();
-  const release = await lockDataDir(dir);
-  await writeFile(join(dir, LOCK, "owner"), "5151 s\n");
-  release();
-  expect(await ownerPid(dir)).toBe("5151");
-});
+  const scripts = await fresh();
+  const script = join(scripts, "giu-khoa.mts");
+  await writeFile(script, `import { lockDataDir } from ${JSON.stringify(join(process.cwd(), "server/store/lock.ts"))};\nawait lockDataDir(process.argv[2]);\nconsole.log("da-khoa");\nsetInterval(() => {}, 1000);\n`);
+  // Chạy thẳng node (không qua vỏ tsx) để SIGKILL trúng đúng tiến trình giữ khóa.
+  const child = spawn(process.execPath, ["--import", "tsx", script, dir], { cwd: process.cwd(), stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise((ok) => child.on("exit", ok));
+  await new Promise<void>((ok, fail) => {
+    child.stdout.on("data", (b: Buffer) => { if (b.toString().includes("da-khoa")) ok(); });
+    child.on("exit", (c) => fail(new Error(`tiến trình giữ khóa thoát (${c})`)));
+  });
+  await expect(lockDataDir(dir)).rejects.toBeInstanceOf(DataDirLocked);
+  child.kill("SIGKILL");
+  await exited;
+  (await lockDataDir(dir))();
+}, 30_000);
 
 test("a real second server on the same data folder exits before touching media-tmp", async () => {
   const dir = await fresh();
@@ -143,5 +77,6 @@ test("a real second server on the same data folder exits before touching media-t
     if (first.exitCode === null) first.kill("SIGTERM");
     await firstExit;
   }
-  await expect(stat(join(dir, LOCK))).rejects.toMatchObject({ code: "ENOENT" });
+  // Server đầu đã tắt: khóa được nhả, server khác lấy được ngay.
+  (await lockDataDir(dir))();
 }, 90_000);
