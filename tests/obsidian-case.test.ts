@@ -17,12 +17,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     const i = p.indexOf(MARK);
     return i < 0 ? p : p.slice(0, i + MARK.length) + p.slice(i + MARK.length).normalize("NFC").toLowerCase();
   };
-  const wrap = <F extends (...a: never[]) => unknown>(f: F, n = 1) =>
-    ((...a: unknown[]) => f(...(a.map((x, i) => (i < n ? fold(x) : x)) as Parameters<F>))) as unknown as F;
+  // Lỗi giả do test cài vào globalThis.__lhFsFault: gọi trước mỗi thao tác, ném lỗi thì thao tác đó thất bại.
+  const wrap = <F extends (...a: never[]) => unknown>(name: string, f: F, n = 1) =>
+    ((...a: unknown[]) => {
+      // Như fs.promises thật: lỗi trả về dưới dạng promise bị từ chối, không ném đồng bộ.
+      try {
+        (globalThis as { __lhFsFault?: (fn: string, args: unknown[]) => void }).__lhFsFault?.(name, a);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      return f(...(a.map((x, i) => (i < n ? fold(x) : x)) as Parameters<F>));
+    }) as unknown as F;
   const mocked = {
     ...fs,
-    mkdir: wrap(fs.mkdir), readFile: wrap(fs.readFile), readdir: wrap(fs.readdir), stat: wrap(fs.stat),
-    unlink: wrap(fs.unlink), writeFile: wrap(fs.writeFile), rename: wrap(fs.rename, 2), rm: wrap(fs.rm),
+    mkdir: wrap("mkdir", fs.mkdir), readFile: wrap("readFile", fs.readFile), readdir: wrap("readdir", fs.readdir), stat: wrap("stat", fs.stat),
+    unlink: wrap("unlink", fs.unlink), writeFile: wrap("writeFile", fs.writeFile), rename: wrap("rename", fs.rename, 2), rm: wrap("rm", fs.rm),
   };
   return { ...mocked, default: mocked };
 });
@@ -47,4 +56,76 @@ test("renaming a session so only letter case changes keeps its note and the lear
   const left = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
   expect(left).toHaveLength(1);
   expect(await readFile(join(sdir, left[0]), "utf8")).toContain("Điều tôi tự viết, không được mất.");
+});
+
+const errno = (code: string) => Object.assign(new Error(`${code}: giả lập`), { code });
+const fault = (f?: (fn: string, args: unknown[]) => void) => { (globalThis as { __lhFsFault?: unknown }).__lhFsFault = f; };
+
+async function renameSetup() {
+  const dir = await mkdtemp(join(tmpdir(), "lh-case-"));
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-cs-"));
+  const sync = new ObsidianSync({
+    dir, graph: new GraphStore(dir), cards: new CardStore(dir), vaultPath: async () => vault,
+    sessions: async () => new Map(), now: () => "2026-12-12T00:00:00.000Z",
+  });
+  const s = makeSession({ kind: "learn", title: "toán cao cấp" });
+  await sync.exportSession(s);
+  const sdir = join(vault, "LearnHarness", "Buổi học");
+  const [file] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  await writeFile(join(sdir, file), (await readFile(join(sdir, file), "utf8")).replace("## Ghi chú của tôi", "## Ghi chú của tôi\nGhi chú riêng của tôi."));
+  return { sync, s, sdir, file, newFile: file.replace("toán", "Toán") };
+}
+
+test("a file already at the new name is never replaced, even when checking it fails: the note keeps its old name and notes", async () => {
+  const t = await renameSetup();
+  await writeFile(join(t.sdir, t.newFile), "File tôi tự tạo trong Obsidian.\n");
+  fault((fn, args) => { if (fn === "stat" && String(args[0]).endsWith(t.newFile)) throw errno("EIO"); });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" });
+  } catch {
+    // Báo lỗi cũng được; điều cần giữ là không file nào mất nội dung.
+  } finally {
+    fault();
+  }
+  expect(await readFile(join(t.sdir, t.newFile), "utf8")).toBe("File tôi tự tạo trong Obsidian.\n");
+  expect(await readFile(join(t.sdir, t.file), "utf8")).toContain("Ghi chú riêng của tôi.");
+});
+
+test("another app note already at the new name does not swallow this note's own notes", async () => {
+  const t = await renameSetup();
+  await writeFile(join(t.sdir, t.newFile), "---\nlh_managed: true\n---\n# Note khác\n\n## Ghi chú của tôi\nCủa note khác.\n");
+  await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  expect(await readFile(join(t.sdir, t.newFile), "utf8")).toContain("Của note khác.");
+  const left = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  const texts = await Promise.all(left.map((f) => readFile(join(t.sdir, f), "utf8")));
+  expect(texts.some((x) => x.includes("Ghi chú riêng của tôi."))).toBe(true);
+});
+
+test("if the second rename step fails, the note goes back to its old name instead of vanishing from the vault", async () => {
+  const t = await renameSetup();
+  let n = 0;
+  fault((fn, args) => { if (fn === "rename" && String(args[1]).endsWith(t.newFile) && n++ === 0) throw errno("EBUSY"); });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  } finally {
+    fault();
+  }
+  const left = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  expect(left).toEqual([t.file]);
+  expect(await readFile(join(t.sdir, t.file), "utf8")).toContain("Ghi chú riêng của tôi.");
+});
+
+test("a rename cut off between its two steps (app closed) is finished on the next export, notes intact", async () => {
+  const t = await renameSetup();
+  fault((fn, args) => { if (fn === "rename" && String(args[1]).endsWith(t.newFile)) throw errno("EBUSY"); });
+  // Bước hai lỗi mà không kịp hoàn tác (giả lập tắt app): file nằm ở tên tạm.
+  const { rename: realRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const tmp = (await readdir(t.sdir)).length;
+  expect(tmp).toBe(1);
+  fault();
+  await realRename(join(t.sdir, t.file), join(t.sdir, `.${t.file}.doi-ten.tmp`));
+  await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" });
+  const left = (await readdir(t.sdir)).filter((f) => f.endsWith(".md"));
+  expect(left).toEqual([t.newFile]);
+  expect(await readFile(join(t.sdir, t.newFile), "utf8")).toContain("Ghi chú riêng của tôi.");
 });

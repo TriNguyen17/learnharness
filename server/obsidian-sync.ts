@@ -3,7 +3,7 @@
 // Chiều về: note mệnh đề có mã băm khác bản đã ghi là do người học sửa; app đọc lại câu mệnh đề,
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -185,43 +185,54 @@ export function applyClaimNote(
 }
 
 /**
- * Ghi note do app quản lý vào dir/file. Tên file đổi (tiêu đề buổi học đổi; note mệnh đề giữ tên từ lần ghi đầu) thì mang nội dung cũ sang
- * để giữ phần ghi chú của người học, rồi xóa file cũ (chỉ khi đó là note của app).
+ * Ghi note do app quản lý vào dir/file; trả tên file đã ghi. Tên đổi (tiêu đề buổi học đổi; note mệnh đề giữ tên từ lần ghi
+ * đầu) thì dời chính note cũ sang tên mới, để giữ phần ghi chú của người học. Không bao giờ ghi đè một file khác đang nằm ở
+ * tên mới, cũng không xóa note cũ: tên mới đã có file khác, hay không kiểm được tên mới, thì ghi tiếp vào tên cũ lần này.
  */
-async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string): Promise<{ text: string; mtime: number }> {
-  if (prevFile && prevFile !== file && sameName(prevFile, file) && (await renameCase(dir, prevFile, file))) {
-    const path = join(dir, file);
+async function writeRenamed(dir: string, file: string, prevFile: string | undefined, render: (existing: string | null) => string): Promise<{ file: string; text: string; mtime: number }> {
+  const write = async (name: string) => {
+    const path = join(dir, name);
     const text = await writeManaged(path, render);
-    return { text, mtime: (await stat(path)).mtimeMs };
-  }
-  const old = prevFile && prevFile !== file ? await readOrNull(join(dir, prevFile)) : null;
-  const carry = old !== null && isManaged(old) ? old : null;
-  const path = join(dir, file);
-  const text = await writeManaged(path, (ex) => render(ex ?? carry));
-  if (carry !== null) await unlink(join(dir, prevFile!)).catch(() => {});
-  return { text, mtime: (await stat(path)).mtimeMs };
+    return { file: name, text, mtime: (await stat(path)).mtimeMs };
+  };
+  if (!prevFile || prevFile === file) return write(file);
+  await finishRename(dir, prevFile);
+  const from = join(dir, prevFile);
+  const old = await readOrNull(from);
+  // Note cũ không còn (người học đã xóa) hay không phải của app: ghi tên mới như một note mới, không đụng file cũ.
+  if (old === null || !isManaged(old)) return write(file);
+  const to = join(dir, file);
+  const [a, b] = await Promise.all([stat(from), stat(to).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : e))]);
+  // Không kiểm được tên mới, hay tên mới đã là một file khác: giữ tên cũ lần này.
+  if (b instanceof Error || (b && (a.ino !== b.ino || a.dev !== b.dev))) return write(prevFile);
+  // Tên mới còn trống, hoặc là chính file này (ổ không phân biệt hoa thường, hay chỉ khác dạng Unicode).
+  await moveNote(dir, prevFile, file);
+  return write(file);
 }
 
-/** Hai tên chỉ khác hoa/thường hay dạng Unicode (NFC/NFD): trên ổ Windows hay macOS đó là cùng một file. */
-const sameName = (a: string, b: string): boolean => a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase();
+/** Tên tạm khi dời note: suy được từ tên cũ, để lần sau nhận ra và đưa về nếu app tắt giữa hai bước. Không đuôi .md nên lần quét bỏ qua. */
+const renameTmp = (dir: string, prevFile: string) => join(dir, `.${prevFile}.doi-ten.tmp`);
 
 /**
- * Đổi tên note sang tên chỉ khác hoa/thường, qua một tên tạm để ổ không phân biệt hoa thường cũng nhận cách viết mới.
- * Không theo cách thường (ghi tên mới rồi xóa tên cũ): trên ổ đó, xóa tên cũ là xóa luôn note vừa ghi cùng ghi chú của người
- * học. Trả false (để ghi theo cách thường) khi note cũ không còn, không phải note của app, hoặc tên mới là một file khác hẳn
- * (ổ phân biệt hoa thường và đã có file đó).
+ * Dời note qua một tên tạm (để ổ không phân biệt hoa thường cũng nhận cách viết mới). Bước hai lỗi thì đưa về tên cũ: để
+ * nguyên ở tên tạm thì vault không còn note, lần xuất sau tạo note mới mất phần ghi chú của người học.
  */
-async function renameCase(dir: string, prevFile: string, file: string): Promise<boolean> {
-  const from = join(dir, prevFile);
-  const to = join(dir, file);
-  const old = await readOrNull(from);
-  if (old === null || !isManaged(old)) return false;
-  const [a, b] = await Promise.all([stat(from), stat(to).catch(() => null)]);
-  if (b && (a.ino !== b.ino || a.dev !== b.dev)) return false;
-  const tmp = join(dir, `.${randomBytes(4).toString("hex")}.doi-ten.tmp`);
-  await rename(from, tmp);
-  await rename(tmp, to);
-  return true;
+async function moveNote(dir: string, prevFile: string, file: string): Promise<void> {
+  const tmp = renameTmp(dir, prevFile);
+  await rename(join(dir, prevFile), tmp);
+  try {
+    await rename(tmp, join(dir, file));
+  } catch (e) {
+    await rename(tmp, join(dir, prevFile)).catch(() => {});
+    throw e;
+  }
+}
+
+/** Lần dời trước bị cắt giữa hai bước (app tắt): note nằm ở tên tạm mà tên cũ trống thì đưa về tên cũ. */
+async function finishRename(dir: string, prevFile: string): Promise<void> {
+  const tmp = renameTmp(dir, prevFile);
+  const [t, p] = await Promise.all([stat(tmp).catch(() => null), stat(join(dir, prevFile)).catch(() => null)]);
+  if (t && !p) await rename(tmp, join(dir, prevFile));
 }
 
 /**
@@ -325,11 +336,11 @@ export class ObsidianSync implements Exporter {
       const dir = join(vault, DIR, SESSIONS);
       await mkdir(dir, { recursive: true });
       const file = noteFileName(s.title, s.createdAt, s.id);
-      const { text, mtime } = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex));
-      const note = userNotesOf(text);
+      const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex));
+      const note = userNotesOf(w.text);
       if (note) st.sessionNotes[s.id] = note;
       else delete st.sessionNotes[s.id];
-      st.sessions[s.id] = { file, hash: hash(text), mtime, pre: [], post: [] };
+      st.sessions[s.id] = { file: w.file, hash: hash(w.text), mtime: w.mtime, pre: [], post: [] };
       await this.save(st);
     });
   }
@@ -521,9 +532,9 @@ export class ObsidianSync implements Exporter {
       if (!want.has(c.id) || st.pendingDeletes.includes(c.id)) continue;
       const file = fileOf(c);
       try {
-        const { text, mtime } = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex, fileOf));
+        const w = await writeRenamed(dir, file, st.claims[c.id]?.file, (ex) => renderClaimNote(c, g, sessions, ex, fileOf));
         st.claims[c.id] = {
-          file, hash: hash(text), mtime,
+          file: w.file, hash: hash(w.text), mtime: w.mtime,
           pre: premisesOf(g.edges, c.id), post: conclusionsOf(g.edges, c.id),
         };
       } catch (e) {
