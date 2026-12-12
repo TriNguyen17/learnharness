@@ -68,8 +68,11 @@ export function demoResponder(req: EngineRequest): unknown {
         return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], inferences: [] };
       }
       {
-        // Chỉ trả mệnh đề của các bước có trong prompt (phần đang ghi), như extractor thật phải làm.
-        const steps = new Set([...req.prompt.matchAll(/^- (n\d+): /gm)].map((m) => m[1]));
+        // Chỉ trả mệnh đề của các bước trong mục "Các bước đã học" (phần đang ghi), như extractor thật phải làm.
+        const section = (title: string) => req.prompt.split(/^# /m).find((x) => x.startsWith(title)) ?? "";
+        const steps = new Set([...section("Các bước đã học").matchAll(/^- (n\d+): /gm)].map((m) => m[1]));
+        // Mệnh đề đã ghi từ lần trước (mục "Mệnh đề đã có trong đồ thị"): nối bước suy luận tới đúng id của chúng.
+        const written = new Map([...section("Mệnh đề đã có").matchAll(/^- \[([^\]]+)\] (.+?)(?: \([^()]*\))?(?: — .*)?$/gm)].map((m) => [m[2].trim(), m[1]]));
         const claims = [
           { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x.", kind: "concept", nodeId: "n1" },
           { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại.", kind: "concept", nodeId: "n2" },
@@ -77,11 +80,20 @@ export function demoResponder(req: EngineRequest): unknown {
           { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0.", kind: "procedure", nodeId: "n3" },
         ].filter((c) => steps.has(c.nodeId));
         const keys = new Set(claims.map((c) => c.key));
+        const all = [
+          { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x." },
+          { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại." },
+          { key: "k3", text: "Đạo hàm của $x^2$ là $2x$." },
+          { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0." },
+        ];
+        // Đầu mút của bước: mệnh đề mới lần này (key), hay mệnh đề cùng câu đã ghi từ trước (id); không có thì bỏ bước.
+        const end = (k: string) => (keys.has(k) ? k : written.get(all.find((x) => x.key === k)?.text ?? "") ?? null);
         const inferences = [
           { premises: ["k1"], conclusion: "k2" },
           { premises: ["k2"], conclusion: "k4" },
           { premises: ["k4", "k1"], conclusion: "k3" },
-        ].filter((x) => keys.has(x.conclusion) && x.premises.every((p) => keys.has(p)));
+        ].filter((x) => [x.conclusion, ...x.premises].some((k) => keys.has(k)) && [x.conclusion, ...x.premises].every((k) => end(k) !== null))
+          .map((x) => ({ premises: x.premises.map((k) => end(k)!), conclusion: end(x.conclusion)! }));
         return { claims, same: [], inferences };
       }
     case "reader":

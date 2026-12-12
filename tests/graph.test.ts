@@ -294,3 +294,16 @@ test("claims are merged by text only when they say the same thing: letter case i
   expect(r.graph.claims.map((c) => c.text)).toEqual(["$A$ là ma trận khả nghịch", "Tốc độ của ma sát", "$a$ là ma trận khả nghịch", "Tốc độ của má sát"]);
   expect(r.added).toBe(2);
 });
+
+test("the demo extractor reads steps only from its steps section and links new claims to claims written before", async () => {
+  const { demoResponder } = await import("../server/engines/demo");
+  const req = (prompt: string) => ({ role: "extractor", expect: "extract", prompt, system: "", schema: {}, model: null, effort: null, signal: new AbortController().signal, meta: { sessionId: "s", goalType: "deep", currentNodeId: null, nextNodeId: null } });
+  const prompt = [
+    "# Buổi học\nMục tiêu: học đạo hàm\n- n3: dòng này nằm trong mục tiêu, không phải bước",
+    "# Các bước đã học (id: tiêu đề — tóm tắt bài giảng)\n- n2: Độ dốc tại một điểm — Học n2",
+    "# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n- [x1] Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x. (chưa kiểm)",
+  ].join("\n\n");
+  const out = demoResponder(req(prompt) as never) as { claims: { key: string; nodeId: string }[]; inferences: { premises: string[]; conclusion: string }[] };
+  expect(out.claims.map((c) => c.nodeId)).toEqual(["n2"]);
+  expect(out.inferences).toEqual([{ premises: ["x1"], conclusion: "k2" }]);
+});
