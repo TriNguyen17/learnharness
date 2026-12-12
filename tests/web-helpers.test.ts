@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { sessionStatusLine } from "../web/src/labels";
 import { focusGoal } from "../web/src/focusGoal";
+import { modelLabel, modelName } from "../web/src/modelNames";
 import { promptAction } from "../web/src/promptBar";
 import { confidenceColor, formatTokens, mainRole, nextModelChoice, steerHint, totalTokens } from "../web/src/sessionView";
 
@@ -93,4 +94,14 @@ test("focusGoal keeps trying until the goal box exists, then focuses it once; gi
   focusGoal(never as never, (f) => queue.push(f), 5);
   while (queue.length) queue.shift()!();
   expect(tries).toBe(6);
+});
+
+test("modelLabel adds the full Claude name to an alias and leaves other ids alone", () => {
+  expect(modelLabel("opus")).toBe("Opus 5.5 (opus)");
+  expect(modelLabel("sonnet")).toBe("Sonnet 5.5 (sonnet)");
+  expect(modelLabel("haiku")).toBe("Haiku 5.5 (haiku)");
+  expect(modelLabel("fable")).toBe("Fable 5.2 (fable)");
+  expect(modelLabel("gemini-2.5-pro")).toBe("gemini-2.5-pro");
+  expect(modelName("opus")).toBe("Opus 5.5");
+  expect(modelName("gemini-2.5-pro")).toBe("gemini-2.5-pro");
 });

@@ -5,6 +5,7 @@ import { api } from "@/api";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
 import { nextModelChoice } from "@/sessionView";
+import { modelLabel, modelName } from "@/modelNames";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -30,11 +31,11 @@ export function ModelPills({ role, value, onChange, disabled }: { role: RoleName
     <div className="flex items-center gap-1">
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={disabled}>
-          <button type="button" className={cn(PILL, value && "text-text")} title="Model cho buổi này">{model}<ChevronDown /></button>
+          <button type="button" className={cn(PILL, value && "text-text")} title="Model cho buổi này">{modelName(model)}<ChevronDown /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-40 border-line-strong bg-surface font-mono text-[12px]">
           <DropdownMenuLabel className="label-mono">Model ({base.engine})</DropdownMenuLabel>
-          {models.map((m) => <DropdownMenuItem key={m} onSelect={() => set({ model: m })} className={cn(m === model && "text-bright")}>{m}</DropdownMenuItem>)}
+          {models.map((m) => <DropdownMenuItem key={m} onSelect={() => set({ model: m })} className={cn(m === model && "text-bright")}>{modelLabel(m)}</DropdownMenuItem>)}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => onChange(null)}>Theo Cài đặt</DropdownMenuItem>
         </DropdownMenuContent>

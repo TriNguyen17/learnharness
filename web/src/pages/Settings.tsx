@@ -16,6 +16,7 @@ import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
 import { COLOR_BY_KEY, PHYSICS_KEY, type ColorBy } from "../graphView";
+import { modelLabel } from "@/modelNames";
 
 // Kẹp số phút khi rời ô hoặc lúc lưu (kẹp ngay khi gõ thì không gõ được "15": gõ "1" đã bị đổi thành 5).
 const clampWork = (n: number) => Math.max(5, Math.min(120, Math.round(n) || 25));
@@ -224,7 +225,7 @@ export function Settings() {
                       {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x} disabled={r === "researcher" && x !== "claude"}>{ENGINE_LABEL[x]}</option>)}
                     </Select>
                     <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
-                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m || "mặc định"}</option>)}
+                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m ? modelLabel(m) : "mặc định"}</option>)}
                     </Select>
                     <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
                       {s.roles[r].effort === null && <option value="">mặc định</option>}
