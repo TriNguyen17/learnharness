@@ -62,9 +62,23 @@ export function ObsidianSyncRow({ vault }: { vault: string | null }) {
 export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   const { st, busy, error, run } = useSyncStatus();
   const [open, setOpen] = useState(false);
+  // Lỗi của thao tác vừa bấm (ví dụ mệnh đề đã bị xóa hẳn nên không khôi phục được) vẫn hiện khi danh sách chờ đã trống.
+  const [acted, setActed] = useState(false);
   const items = st?.pendingDeletes ?? [];
-  if (!items.length) return null;
-  const act = (ids: string[], action: "delete" | "restore") => run(() => api.obsidianDeletions(ids, action), onChanged);
+  const notices = acted ? st?.errors ?? [] : [];
+  const act = (ids: string[], action: "delete" | "restore") => {
+    setActed(true);
+    return run(() => api.obsidianDeletions(ids, action), onChanged);
+  };
+  if (!items.length) {
+    if (!notices.length && !error) return null;
+    return (
+      <div role="status" className="mx-6 mb-3 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
+        {notices.map((e) => <p key={e} className="text-bad">{e}</p>)}
+        <ErrorNote message={error} />
+      </div>
+    );
+  }
   const all = items.map((x) => x.id);
   return (
     <div role="status" className="mx-6 mb-3 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
@@ -74,6 +88,7 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
           {!open && <p className="mt-0.5 truncate text-muted">{items.slice(0, 3).map((x) => x.text).join(" · ")}{items.length > 3 ? ` · và ${items.length - 3} mệnh đề khác` : ""}</p>}
           <p className="mt-0.5 text-faint">Xóa khỏi đồ thị thì mất cả liên kết tiền đề; thẻ ôn vẫn giữ nhưng không còn gắn với mệnh đề.</p>
           <button type="button" className="mt-1 cursor-pointer text-xs text-star underline-offset-2 hover:underline" onClick={() => setOpen((o) => !o)}>{open ? "Thu gọn" : "Chọn từng mệnh đề"}</button>
+          {notices.map((e) => <p key={e} className="mt-1 text-bad">{e}</p>)}
           <ErrorNote message={error} />
         </div>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(all, "restore")}><Undo2 />Khôi phục tất cả</Button>

@@ -818,3 +818,23 @@ test("a renamed session note that cannot be told from a conflict copy is reporte
   expect((await t.sync.pull()).errors).toEqual([]);
   expect((await t.sync.sessionNotes())[t.s.id]).toBe("bản một");
 });
+
+test("Restore chosen after a background sync already finished a failed delete says the claim is gone, not that it was restored", async () => {
+  const t = await setup();
+  let fail = true;
+  const flaky = Object.create(t.graph) as typeof t.graph;
+  flaky.change = (async (fn: Parameters<typeof t.graph.change>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json"), { code: "EBUSY" }); }
+    return t.graph.change(fn);
+  }) as typeof t.graph.change;
+  const sync = new ObsidianSync({ dir: t.dir, graph: flaky, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await sync.pull();
+  fail = true;
+  await sync.resolveDeletes([A.id], "delete").catch(() => {});
+  // Lượt quét nền làm nốt lần xóa đã ghi; trang vẫn hiện A trong danh sách chờ, người học bấm Khôi phục.
+  await sync.pull();
+  const st = await sync.resolveDeletes([A.id], "restore");
+  expect(st.errors.join("\n")).toContain("không khôi phục được");
+  expect(st.pendingDeletes).toEqual([]);
+});

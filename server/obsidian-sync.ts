@@ -582,6 +582,8 @@ export class ObsidianSync implements Exporter {
       const inGraph = new Set((await this.d.graph.load()).claims.map((c) => c.id));
       const leftover = ids.filter((id) => !inGraph.has(id));
       if (action === "delete" && leftover.length) await this.d.cards.unlinkClaims(leftover);
+      // Trang còn hiện danh sách cũ, trong khi lượt quét nền đã làm nốt một lần xóa dở: nói rõ là không khôi phục được nữa.
+      if (action === "restore" && leftover.length) errors.push(`${leftover.length} mệnh đề đã bị xóa hẳn khỏi đồ thị (lần xóa đã chọn trước đó đã làm xong), không khôi phục được nữa.`);
       if (chosen.length && action === "delete") {
         const gone = new Set(chosen);
         // Ghi lại việc sắp làm trước khi làm: bị cắt ngang ở bước nào (ghi đồ thị, gỡ thẻ, ghi note hàng xóm) thì lượt đồng
