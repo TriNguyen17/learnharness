@@ -65,7 +65,7 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   // Lỗi của thao tác vừa bấm (ví dụ mệnh đề đã bị xóa hẳn nên không khôi phục được) vẫn hiện khi danh sách chờ đã trống.
   const [acted, setActed] = useState(false);
   const items = st?.pendingDeletes ?? [];
-  const notices = acted ? st?.errors ?? [] : [];
+  const notices = acted ? st?.actionErrors ?? [] : [];
   const act = (ids: string[], action: "delete" | "restore") => {
     setActed(true);
     return run(() => api.obsidianDeletions(ids, action), onChanged);

@@ -908,6 +908,28 @@ test("Restore chosen after a background sync already finished a failed delete sa
   // Lượt quét nền làm nốt lần xóa đã ghi; trang vẫn hiện A trong danh sách chờ, người học bấm Khôi phục.
   await sync.pull();
   const st = await sync.resolveDeletes([A.id], "restore");
-  expect(st.errors.join("\n")).toContain("không khôi phục được");
+  expect(st.actionErrors?.join("\n")).toContain("không khôi phục được");
   expect(st.pendingDeletes).toEqual([]);
+});
+
+test("the result of a delete or restore carries only that action's errors, not those of an earlier one", async () => {
+  const t = await setup();
+  let fail = true;
+  const flaky = Object.create(t.graph) as typeof t.graph;
+  flaky.change = (async (fn: Parameters<typeof t.graph.change>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json"), { code: "EBUSY" }); }
+    return t.graph.change(fn);
+  }) as typeof t.graph.change;
+  const sync = new ObsidianSync({ dir: t.dir, graph: flaky, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => t.sessions, now: () => "2026-12-11T00:00:00.000Z" });
+  await rm(await t.pathOf(A.id));
+  await rm(await t.pathOf(C.id));
+  await sync.pull();
+  fail = true;
+  await sync.resolveDeletes([A.id], "delete").catch(() => {});
+  await sync.pull();
+  expect((await sync.resolveDeletes([A.id], "restore")).actionErrors?.length).toBe(1);
+  // Khôi phục C thành công: không mang lỗi của lần khôi phục A.
+  const st = await sync.resolveDeletes([C.id], "restore");
+  expect(st.actionErrors).toEqual([]);
+  expect(await t.fileOf(C.id)).toBeDefined();
 });

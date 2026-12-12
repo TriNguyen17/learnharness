@@ -416,7 +416,11 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   return { same, changed, unreadable };
 }
 
-export type SyncStatus = { enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[] };
+export type SyncStatus = {
+  enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[];
+  /** Chỉ có ở kết quả của một lần xóa/khôi phục: lỗi của đúng thao tác đó (errors còn gồm lỗi đồng bộ trước đó). */
+  actionErrors?: string[];
+};
 
 export class ObsidianSync implements Exporter {
   private queue: Promise<unknown> = Promise.resolve();
@@ -615,7 +619,7 @@ export class ObsidianSync implements Exporter {
         await this.writeRound(vault, st, sessions, errors, pulled);
         st.errors = errors;
         await this.save(st);
-        return this.statusOf(st, true);
+        return { ...(await this.statusOf(st, true)), actionErrors: errors };
       }
       await this.writeRound(vault, st, sessions, errors, pulled);
       const chosen = ids.filter((id) => st.pendingDeletes.includes(id));
@@ -644,7 +648,7 @@ export class ObsidianSync implements Exporter {
       }
       if (errors.length) st.errors = errors;
       await this.save(st);
-      return this.statusOf(st, true);
+      return { ...(await this.statusOf(st, true)), actionErrors: errors };
     });
   }
 
