@@ -8,6 +8,7 @@ import { ObsidianSync } from "./obsidian-sync";
 import { Orchestrator } from "./orchestrator";
 import { execRunner, getStatus } from "./status";
 import { dataDir } from "./store/files";
+import { lockDataDir } from "./store/lock";
 import { loadProfile, saveProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
 import { CardStore } from "./store/cards";
@@ -20,6 +21,12 @@ import { readMedia } from "./media/pipeline";
 import { WhisperTranscriber } from "./media/whisper";
 
 const dir = dataDir();
+// Một thư mục dữ liệu chỉ một server: lấy khóa trước mọi việc dọn file tạm, sao lưu và khôi phục lượt dở bên dưới.
+const releaseLock = await lockDataDir(dir).catch((e: unknown) => {
+  console.error((e as Error).message);
+  process.exit(1);
+});
+process.on("exit", releaseLock);
 // Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
 setPromptOverrideDir(dir);
 const port = Number(process.env.LH_PORT ?? 4321);
