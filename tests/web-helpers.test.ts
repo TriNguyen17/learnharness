@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { sessionStatusLine } from "../web/src/labels";
+import { serverStatusLine, sessionStatusLine } from "../web/src/labels";
 import { focusGoal } from "../web/src/focusGoal";
 import { modelLabel, modelName } from "../web/src/modelNames";
 import { promptAction } from "../web/src/promptBar";
@@ -117,4 +117,13 @@ test("secondary text colours stay readable: faint text has at least WCAG AA cont
   const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
   for (const bg of ["surface", "void", "raised"]) expect(ratio(color("faint"), color(bg))).toBeGreaterThanOrEqual(4.5);
   expect(lum(color("muted"))).toBeGreaterThan(lum(color("faint")) * 1.25);
+});
+
+test("serverStatusLine says DEMO, and only promises separate data when the demo really uses its own folder", () => {
+  const claude = { ok: true, version: "2.1", error: null };
+  expect(serverStatusLine(null)).toBe("Đang kiểm tra…");
+  expect(serverStatusLine({ claude })).toBe("Claude sẵn sàng");
+  expect(serverStatusLine({ claude: { ...claude, ok: false } })).toBe("Claude chưa sẵn sàng");
+  expect(serverStatusLine({ claude, demo: true, demoDataSeparate: true })).toBe("DEMO · dữ liệu riêng");
+  expect(serverStatusLine({ claude, demo: true, demoDataSeparate: false })).toBe("DEMO · dùng LH_DATA_DIR");
 });

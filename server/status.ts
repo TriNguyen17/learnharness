@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
-export type Status = { claude: { ok: boolean; version: string | null; error: string | null }; demo?: boolean };
+/** demo: server chạy engine giả (LH_ENGINE=fake); demoDataSeparate: và dùng thư mục dữ liệu riêng của demo (không có LH_DATA_DIR). */
+export type Status = { claude: { ok: boolean; version: string | null; error: string | null }; demo?: boolean; demoDataSeparate?: boolean };
 export type Runner = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
 
 const HINT = "Không chạy được Claude Code. Mở terminal WSL, chạy `claude` rồi `/login` để đăng nhập, sau đó tải lại trang.";

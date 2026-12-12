@@ -7,7 +7,7 @@ import { api } from "@/api";
 import { openSearch } from "@/components/CommandPalette";
 import { Logo } from "@/components/Logo";
 import { requestShutdown } from "@/components/Shutdown";
-import { sessionStatusLine } from "@/labels";
+import { serverStatusLine, sessionStatusLine } from "@/labels";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
 import { go, type Route } from "@/router";
@@ -43,7 +43,14 @@ export function Sidebar({ route }: { route: Route }) {
   const [now, setNow] = useState(Date.now());
   const due = reviews.filter((i) => Date.parse(i.dueAt) <= now).length;
 
-  useEffect(() => { api.status().then(setStatus).catch(() => {}); }, []);
+  // Đọc lại trạng thái server định kỳ và khi quay lại cửa sổ: server có thể đã được bật lại ở chế độ khác (demo hay thật).
+  useEffect(() => {
+    const load = () => api.status().then(setStatus).catch(() => {});
+    load();
+    const t = setInterval(load, 30_000);
+    window.addEventListener("focus", load);
+    return () => { clearInterval(t); window.removeEventListener("focus", load); };
+  }, []);
   useEffect(() => {
     const load = () => api.cards().then((cs) => setCardsDue(cs.filter((c) => Date.parse(c.srs.due) <= Date.now()).length)).catch(() => {});
     load();
@@ -133,7 +140,7 @@ export function Sidebar({ route }: { route: Route }) {
       <div className="flex items-center gap-2 border-t border-line py-2.5 pr-2.5 pl-4">
         <p className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10.5px] text-faint" title={ok && status?.claude.version ? `Claude Code v${status.claude.version} · ${location.host}` : location.host}>
           <span className={cn("size-1.5 shrink-0 rounded-full", status === null ? "bg-faint" : status.demo ? "bg-star" : ok ? "bg-good shadow-[0_0_6px_var(--color-good)]" : "bg-bad")} />
-          <span className="truncate">{status === null ? "Đang kiểm tra…" : status.demo ? "DEMO · dữ liệu riêng" : ok ? "Claude sẵn sàng" : "Claude chưa sẵn sàng"}</span>
+          <span className="truncate">{serverStatusLine(status)}</span>
         </p>
         <button type="button" onClick={requestShutdown} title="Tắt hẳn LearnHarness (không chạy nền)" aria-label="Tắt hẳn LearnHarness"
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line text-muted transition-colors hover:border-bad/50 hover:bg-bad/10 hover:text-bad">

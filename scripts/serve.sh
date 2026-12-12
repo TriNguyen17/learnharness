@@ -3,7 +3,9 @@
 # Tham số: $1 = cổng (mặc định 4321), $2 = đường dẫn node (mặc định node trên PATH).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-data="${LH_DATA_DIR:-$HOME/.local/share/learnharness}"
+# Cùng thư mục với server (server/store/files.ts dataDir): chế độ demo (LH_ENGINE=fake) có thư mục riêng.
+suffix=""; [ "${LH_ENGINE:-}" = "fake" ] && suffix="-demo"
+data="${LH_DATA_DIR:-$HOME/.local/share/learnharness$suffix}"
 mkdir -p "$data"
 # Giữ log gọn: quá 5 MB thì chuyển sang server.log.1 (ghi đè bản cũ hơn) trước khi chạy.
 if [ -f "$data/server.log" ] && [ "$(stat -c %s "$data/server.log")" -gt 5242880 ]; then
