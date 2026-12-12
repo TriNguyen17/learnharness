@@ -94,5 +94,5 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     const inf = premises.length > 1 ? newId() : undefined;
     for (const f of premises) edges.push(inf ? { from: f, to, inf } : { from: f, to });
   }
-  return { graph: { version: 1, claims, edges, notes: g.notes ?? {} }, added, touched: [...touched] };
+  return { graph: { ...g, version: 1, claims, edges, notes: g.notes ?? {} }, added, touched: [...touched] };
 }
