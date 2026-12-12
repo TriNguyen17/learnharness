@@ -726,10 +726,13 @@ export class ObsidianSync implements Exporter {
     for (const { file, mtime, raw } of changed) {
       const id = frontmatterId(raw);
       if (!id) continue;
+      const before = st.sessions[id]?.file;
+      // Bản trùng id (người học tạo bản sao, file xung đột của dịch vụ đồng bộ) trong khi note app biết vẫn còn: bỏ qua bản trùng,
+      // giữ note cũ. Coi là đổi tên thì mỗi lượt quét lại đổi qua lại giữa hai tên và ghi lại mọi note mệnh đề của buổi.
+      if (before && before !== file && listing.includes(before)) continue;
       const note = userNotesOf(raw);
       if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
-      const before = st.sessions[id]?.file;
       st.sessions[id] = { file, hash: hash(raw), mtime, pre: [], post: [] };
       await this.sessionRenamed(st, id, before, file);
     }

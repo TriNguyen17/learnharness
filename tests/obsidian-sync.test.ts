@@ -699,3 +699,28 @@ test("a sync whose only claim to write is waiting for delete does not load the s
   await sync.exportClaims([A.id]);
   expect(loads).toBe(0);
 });
+
+test("two session notes with the same id (a copy, a sync conflict file) do not make claim notes rewrite on every sync", async () => {
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  const A2 = { ...A, sources: [{ sessionId: s.id, nodeId: null, eventId: null }] };
+  const t = await setup({ version: 1, claims: [A2, B, C], edges: [], notes: {} });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  await t.sync.exportSession(s);
+  await t.sync.exportClaims([A.id]);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const [orig] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  const copy = join(sdir, orig.replace(/\.md$/, " (conflict).md"));
+  await writeFile(copy, await readFile(join(sdir, orig), "utf8"));
+  const notePath = await t.pathOf(A.id);
+  const texts: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    // Mỗi lượt một trong hai bản được chạm tới (đồng bộ đám mây).
+    const later = new Date(Date.now() + (i + 1) * 60_000);
+    await utimes(i % 2 ? join(sdir, orig) : copy, later, later);
+    await t.sync.pull();
+    texts.push(await readFile(notePath, "utf8"));
+  }
+  // Note mệnh đề không bị ghi lại qua lại giữa hai tên.
+  expect(new Set(texts).size).toBe(1);
+  expect(texts[0]).toContain(orig.replace(/\.md$/, ""));
+});
