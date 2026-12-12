@@ -14,8 +14,8 @@ export class StoreError extends Error {
  * Thư mục dữ liệu: LH_DATA_DIR nếu có. Chế độ demo (LH_ENGINE=fake) mặc định dùng thư mục riêng, để buổi học, hồ sơ, đồ thị
  * và bộ nhớ đệm do engine giả tạo ra không lẫn vào dữ liệu học thật.
  */
-export function dataDir(env: Record<string, string | undefined> = process.env): string {
-  return env.LH_DATA_DIR ?? join(homedir(), ".local", "share", env.LH_ENGINE === "fake" ? "learnharness-demo" : "learnharness");
+export function dataDir(env: Record<string, string | undefined> = process.env, home = homedir()): string {
+  return env.LH_DATA_DIR ?? join(home, ".local", "share", env.LH_ENGINE === "fake" ? "learnharness-demo" : "learnharness");
 }
 
 /** Ghi ra file tạm cùng thư mục rồi rename, để không bao giờ để lại file ghi dở. */

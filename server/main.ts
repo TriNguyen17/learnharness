@@ -28,12 +28,29 @@ const releaseLock = await lockDataDir(dir).catch((e: unknown) => {
 });
 process.on("exit", releaseLock);
 const port = Number(process.env.LH_PORT ?? 4321);
-// Bản LearnHarness cũ chưa có khóa thư mục dữ liệu không bị khóa ở trên chặn: nếu đã có LearnHarness trả lời trên cổng này thì
-// nhường, trước khi dọn file tạm hay khôi phục lượt dở (có thể là của server đó).
-if (port && (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1_500) }).then((r) => r.ok, () => false))) {
-  console.error(`Đã có một LearnHarness đang chạy ở cổng ${port}. Tắt nó trước, hoặc chạy với LH_PORT và LH_DATA_DIR khác.`);
-  process.exit(1);
-}
+// Giữ cổng trước mọi việc dọn file tạm, sao lưu, khôi phục lượt dở và đồng bộ bên dưới: cổng đã bận thì thoát khi chưa đụng
+// tới dữ liệu. Tới khi app sẵn sàng, mọi yêu cầu (cả /api/health) nhận 503.
+// env mang yêu cầu gốc của Node (getConnInfo đọc địa chỉ người gọi từ đó), nên chuyển nguyên cho app.
+let handle: ((req: Request, env: unknown) => Response | Promise<Response>) | null = null;
+const http = serve({ fetch: (req, env) => handle ? handle(req, env) : Response.json({ ok: false, starting: true }, { status: 503 }), hostname: "127.0.0.1", port });
+await new Promise<void>((ok) => {
+  http.once("listening", ok);
+  http.once("error", async (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EADDRINUSE") {
+      console.error(e.message);
+      process.exit(1);
+    }
+    // Chỉ nói là LearnHarness khi nó trả lời đúng như LearnHarness; còn lại (404, hết giờ, trang khác) là chương trình khác.
+    const ours = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1_500) })
+      .then(async (r) => r.ok && (await r.json() as { ok?: unknown })?.ok === true, () => false);
+    console.error(ours
+      ? `Đã có một LearnHarness đang chạy ở cổng ${port}. Tắt nó trước, hoặc chạy với LH_PORT và LH_DATA_DIR khác.`
+      : `Cổng ${port} đang bị một chương trình khác dùng. Tắt chương trình đó, hoặc chạy với LH_PORT khác.`);
+    process.exit(1);
+  });
+});
+const address = http.address();
+const listening = typeof address === "object" && address ? address.port : port;
 // Thanh bên hỏi trạng thái mỗi 30 giây: nhớ kết quả kiểm Claude Code 5 phút thay vì chạy lại chương trình mỗi lần.
 const claudeStatus = cachedStatus(() => getStatus(execRunner));
 // Prompt hệ thống người học sửa trong Cài đặt nằm ở <dir>/prompts và được dùng thay bản gốc.
@@ -113,6 +130,5 @@ const pull = () => void sync.pull().catch((e) => console.error("Đồng bộ Obs
 pull();
 setInterval(pull, 60_000).unref();
 
-serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, () => {
-  console.log(`LearnHarness chạy ở http://localhost:${port} (dữ liệu: ${dir})${process.env.LH_ENGINE === "fake" ? " [chế độ demo]" : ""}`);
-});
+handle = app.fetch;
+console.log(`LearnHarness chạy ở http://localhost:${listening} (dữ liệu: ${dir})${process.env.LH_ENGINE === "fake" ? " [chế độ demo]" : ""}`);

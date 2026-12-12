@@ -125,9 +125,10 @@ test("a real second server on the same data folder exits before touching media-t
   const tsx = join(process.cwd(), "node_modules", ".bin", "tsx");
   const first = spawn(tsx, ["server/main.ts"], { env, stdio: ["ignore", "pipe", "pipe"] });
   const firstExit = new Promise<number | null>((ok) => first.on("exit", ok));
+  let base = "";
   try {
     await Promise.race([
-      new Promise<void>((ok) => first.stdout.on("data", (b: Buffer) => { if (b.toString().includes("LearnHarness chạy")) ok(); })),
+      new Promise<void>((ok) => first.stdout.on("data", (b: Buffer) => { const m = /LearnHarness chạy ở (\S+)/.exec(b.toString()); if (m) { base = m[1]; ok(); } })),
       firstExit.then((c) => { throw new Error(`server đầu thoát (${c})`); }),
       new Promise((_, fail) => setTimeout(() => fail(new Error("server đầu không khởi động")), 40_000)),
     ]);
@@ -139,6 +140,10 @@ test("a real second server on the same data folder exits before touching media-t
     expect(code).toBe(1);
     expect(err).toContain("đang được một LearnHarness khác dùng");
     expect(await readdir(join(dir, "media-tmp"))).toEqual(["dang-chep.wav"]);
+    // Server đầu vẫn phục vụ bình thường, kể cả lệnh tắt chỉ nhận từ chính máy này (cần địa chỉ người gọi).
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    expect((await fetch(`${base}/api/shutdown`, { method: "POST" })).status).toBe(202);
+    expect(await firstExit).toBe(0);
   } finally {
     if (first.exitCode === null) first.kill("SIGTERM");
     await firstExit;
@@ -146,3 +151,83 @@ test("a real second server on the same data folder exits before touching media-t
   // Server đầu đã tắt: khóa được nhả, server khác lấy được ngay.
   (await lockDataDir(dir))();
 }, 90_000);
+
+/** Chạy lockDataDir trong một tiến trình riêng (khởi động sau mọi tiến trình đã có); trả "da-khoa" hoặc "bi-chan <pid>". */
+async function lockInChild(dir: string): Promise<string> {
+  const scripts = await fresh();
+  const script = join(scripts, "thu-khoa.mts");
+  await writeFile(script, `import { lockDataDir } from ${JSON.stringify(join(process.cwd(), "server/store/lock.ts"))};\ntry { (await lockDataDir(process.argv[2]))(); console.log("da-khoa"); } catch (e) { console.log("bi-chan " + (e.pid ?? "")); }\n`);
+  const child = spawn(process.execPath, ["--import", "tsx", script, dir], { cwd: process.cwd(), stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  child.stdout.on("data", (b: Buffer) => { out += b.toString(); });
+  await new Promise((ok) => child.on("exit", ok));
+  return out.trim();
+}
+
+/** Một "server master" giả (không khóa gì): tiến trình có server/main.ts trong dòng lệnh, chạy tới khi bị dừng. */
+async function fakeOldServer(env: Record<string, string>, cwd = process.cwd()) {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "server/main.ts"], { cwd, env: { ...process.env, LH_DATA_DIR: "", ...env }, stdio: "ignore" });
+  await new Promise((ok) => setTimeout(ok, 200));
+  return { pid: child.pid!, stop: async () => { child.kill("SIGKILL"); await new Promise((ok) => child.on("exit", ok)); } };
+}
+
+test("an older LearnHarness without any lock (master) on the same data folder, on any port, is respected", async () => {
+  const dir = await fresh();
+  const old = await fakeOldServer({ LH_DATA_DIR: dir });
+  try {
+    expect(await lockInChild(dir)).toBe(`bi-chan ${old.pid}`);
+    // Cùng thư mục qua một đường dẫn khác (symlink): vẫn là kho đó.
+    const link = join(await fresh(), "lien-ket");
+    await symlink(dir, link);
+    expect(await lockInChild(link)).toBe(`bi-chan ${old.pid}`);
+    // Server cũ dùng thư mục khác: không chặn.
+    expect(await lockInChild(await fresh())).toBe("da-khoa");
+  } finally {
+    await old.stop();
+  }
+  expect(await lockInChild(dir)).toBe("da-khoa");
+}, 60_000);
+
+test("an older server's relative LH_DATA_DIR is read against its own working folder", async () => {
+  const parent = await fresh();
+  await mkdir(join(parent, "du-lieu"));
+  const old = await fakeOldServer({ LH_DATA_DIR: "du-lieu" }, parent);
+  try {
+    expect(await lockInChild(join(parent, "du-lieu"))).toBe(`bi-chan ${old.pid}`);
+  } finally {
+    await old.stop();
+  }
+}, 60_000);
+
+test("an old lock owner written without a start mark ('<pid> -') is still checked as a server", async () => {
+  const dir = await fresh();
+  await mkdir(join(dir, ".server.lock"));
+  await writeFile(join(dir, ".server.lock", "owner"), `${process.ppid} -`);
+  const err = await lockDataDir(dir, { isServer: (pid) => pid === process.ppid }).catch((e) => e);
+  expect(err).toBeInstanceOf(DataDirLocked);
+  expect(err.pid).toBe(process.ppid);
+});
+
+test("a real server whose port is taken by another program exits before touching media-tmp", async () => {
+  const dir = await fresh();
+  const { createServer } = await import("node:http");
+  // Chương trình khác chiếm cổng và trả 404 cho mọi đường dẫn.
+  const other = createServer((_q, r) => { r.statusCode = 404; r.end(); });
+  await new Promise<void>((ok) => other.listen(0, "127.0.0.1", ok));
+  const port = (other.address() as { port: number }).port;
+  try {
+    await mkdir(join(dir, "media-tmp"), { recursive: true });
+    await writeFile(join(dir, "media-tmp", "dang-chep.wav"), "x");
+    const env = { ...process.env, LH_DATA_DIR: dir, LH_ENGINE: "fake", NODE_ENV: "production", LH_PORT: String(port) };
+    const tsx = join(process.cwd(), "node_modules", ".bin", "tsx");
+    const server = spawn(tsx, ["server/main.ts"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let err = "";
+    server.stderr.on("data", (b: Buffer) => { err += b.toString(); });
+    const code = await new Promise<number | null>((ok) => server.on("exit", ok));
+    expect(code).toBe(1);
+    expect(err).toContain(`Cổng ${port} đang bị một chương trình khác dùng`);
+    expect(await readdir(join(dir, "media-tmp"))).toEqual(["dang-chep.wav"]);
+  } finally {
+    other.close();
+  }
+}, 60_000);

@@ -1,10 +1,10 @@
 // Khóa thư mục dữ liệu: mỗi thư mục chỉ một server LearnHarness được dùng tại một thời điểm.
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { readFileSync, readlinkSync } from "node:fs";
+import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
-import { join } from "node:path";
-import { writeTextAtomic } from "./files";
+import { join, resolve } from "node:path";
+import { dataDir, writeTextAtomic } from "./files";
 
 export class DataDirLocked extends Error {
   constructor(readonly pid: number | null, dir: string) {
@@ -81,8 +81,63 @@ async function oldServerPid(dir: string, isServer: (pid: number) => boolean): Pr
   // PID của chính tiến trình này, hay PID nay thuộc tiến trình khác (dấu khởi động không khớp: máy vừa khởi động lại, PID được
   // dùng lại), không phải server cũ.
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
-  if (mark && processStart(pid) !== mark) return null;
+  // "-": bản trước không đọc được dấu khởi động lúc ghi; khi đó chỉ còn kiểm dòng lệnh.
+  if (mark && mark !== "-" && processStart(pid) !== mark) return null;
   return isServer(pid) ? pid : null;
+}
+
+/** PID cha của một tiến trình (trường ppid trong /proc/<pid>/stat); 0 nếu không đọc được. */
+function parentPid(pid: number): number {
+  try {
+    const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return Number(raw.slice(raw.lastIndexOf(")") + 2).split(" ")[1]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Biến môi trường lúc khởi động của một tiến trình cùng người dùng; null nếu không đọc được. */
+function processEnv(pid: number): Record<string, string> | null {
+  try {
+    const env: Record<string, string> = {};
+    for (const kv of readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")) {
+      const i = kv.indexOf("=");
+      if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1);
+    }
+    return env;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Server master (chưa có khóa nào) có thể đang chạy ở cổng khác trên cùng thư mục dữ liệu: tìm trong /proc một server
+ * LearnHarness khởi động trước tiến trình này mà thư mục dữ liệu (suy từ biến môi trường và thư mục làm việc của nó, theo
+ * cùng quy tắc dataDir) là chính thư mục này (cùng thiết bị và inode, nên mọi đường dẫn tới nó đều khớp). Bỏ qua tổ tiên
+ * của tiến trình này (vỏ tsx, tsx watch đang chạy lại nó). Chỉ xét tiến trình cũ hơn: hai server mới khởi động cùng lúc
+ * do khóa socket ở trên phân xử, không chặn nhau ở đây.
+ */
+async function olderServerOn(dir: string): Promise<number | null> {
+  const mine = Number(processStart(process.pid));
+  const names = await readdir("/proc").catch(() => null);
+  if (!names || !Number.isFinite(mine)) return null;
+  const target = await stat(dir);
+  const ancestors = new Set<number>();
+  for (let p = process.pid; p > 0 && !ancestors.has(p); p = parentPid(p)) ancestors.add(p);
+  for (const name of names) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid) || pid <= 0 || ancestors.has(pid) || !isServerProcess(pid)) continue;
+    if (!(Number(processStart(pid)) < mine)) continue;
+    const env = processEnv(pid);
+    if (!env) continue;
+    try {
+      const theirs = await stat(resolve(readlinkSync(`/proc/${pid}/cwd`), dataDir(env, env.HOME || undefined)));
+      if (theirs.dev === target.dev && theirs.ino === target.ino) return pid;
+    } catch {
+      // Tiến trình đã thoát, hay thư mục dữ liệu của nó không còn: không phải chủ của thư mục này.
+    }
+  }
+  return null;
 }
 
 /**
@@ -106,7 +161,7 @@ export async function lockDataDir(dir: string, opts: { isServer?: (pid: number) 
   // Server đời trước đặt tên khóa theo đường dẫn thư mục (chưa có .lh-store-id): còn chạy thì nhường.
   const pathName = `\0learnharness-data-${createHash("sha256").update(await realpath(dir)).digest("hex").slice(0, 32)}`;
   const byPath = await holderPid(pathName);
-  const old = byPath !== false ? byPath ?? 0 : await oldServerPid(dir, opts.isServer ?? isServerProcess);
+  const old = byPath !== false ? byPath ?? 0 : (await oldServerPid(dir, opts.isServer ?? isServerProcess)) ?? (await olderServerOn(dir));
   if (old !== null) {
     server.close();
     throw new DataDirLocked(old || null, dir);
