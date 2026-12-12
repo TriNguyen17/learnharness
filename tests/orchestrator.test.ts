@@ -909,3 +909,40 @@ test("an extraction already written to the graph is not written again when the s
   expect(g.claims[0].sources).toHaveLength(1);
   expect(g.claims[0].evidence.total).toBe(1);
 });
+
+test("a mid-session graph write whose session save failed is not counted again when more is learned before the next write", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  // Extractor trả mệnh đề cho đúng các bước có trong mục "Các bước đã học" của prompt.
+  const byPrompt = (r: EngineRequest) => {
+    const sec = r.prompt.split(/^# /m).find((x) => x.startsWith("Các bước đã học")) ?? "";
+    const ids = [...sec.matchAll(/^- (\w+): /gm)].map((m) => m[1]);
+    return { claims: ids.map((n) => ({ key: `k${n}`, text: `Mệnh đề ${n.toUpperCase()}`, kind: "concept", nodeId: n })), same: [], inferences: [] };
+  };
+  t.queues.extractor.push(byPrompt, byPrompt, byPrompt);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  while (!s.completedNodeIds.includes("a")) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Ghi phần đã học (bước a) vào đồ thị thành công, nhưng lưu buổi lỗi: buổi không biết là đã ghi.
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.graphedThrough) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedThrough).toBeNull();
+  // Học tiếp bước b tới hết buổi; buổi xong tự ghi phần còn lại.
+  while (s.phase !== "done") s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  await t.orch.idle(s.id);
+  const g = await new GraphStore(t.dir).load();
+  const A = g.claims.find((c) => c.text === "Mệnh đề A")!;
+  expect(A.sources).toHaveLength(1);
+  expect(A.evidence.total).toBeLessThanOrEqual(1);
+  expect(g.claims.some((c) => c.text === "Mệnh đề B")).toBe(true);
+});

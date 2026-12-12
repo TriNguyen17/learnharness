@@ -52,6 +52,26 @@ function extractOp(s: Session): string {
   return `extract:${s.id}:${content[0]?.id ?? "-"}:${content.at(-1)?.id ?? "-"}`;
 }
 
+/**
+ * Đồ thị đã nhận một phần đầu của cửa sổ ghi lần này (lần ghi trước xong nhưng lưu buổi lỗi), và sau phần đó người học đã
+ * học thêm: dời mốc đã ghi của buổi tới cuối phần đồ thị đã nhận, để lần ghi này chỉ gồm phần mới (mã thao tác của cửa sổ
+ * dài hơn là mã khác, nên không nhận ra được phần đã ghi nữa). Cửa sổ không có gì sau phần đã ghi thì giữ nguyên: thử lại
+ * đúng lần ghi đó đã được mã thao tác chặn.
+ */
+export function skipApplied(s: Session, ops: string[]): Session {
+  const w = graphWindow(s);
+  const isContent = (e: Session["events"][number]) => e.type === "explanation" || e.type === "answer" || e.type === "finish";
+  let last = -1;
+  for (const op of ops) {
+    const [kind, sid, , end] = op.split(":");
+    if (kind !== "extract" || sid !== s.id) continue;
+    const i = s.events.findIndex((e) => e.id === end);
+    if (i >= w.start && i < w.end && i > last) last = i;
+  }
+  if (last < 0 || !s.events.slice(last + 1, w.end).some(isContent)) return s;
+  return { ...s, graphedThrough: s.events[last].id };
+}
+
 export class ConflictError extends Error {
   constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
     super(message);
@@ -857,6 +877,7 @@ export class Orchestrator {
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
   private async turn(id: string, roleName: RoleName, expect: Expect, controller: AbortController): Promise<{ role: RoleName; expect: Expect } | null> {
     let s = await this.get(id);
+    if (expect === "extract") s = skipApplied(s, (await this.graph.load()).ops ?? []);
     // Phiên trước khi áp dụng kết quả lượt này: lưu lỗi thì lưu dựa trên bản này, để Thử lại chạy lại đúng lượt hỏng.
     const prior = s;
     let draft: ReturnType<typeof draftSink> | null = null;
