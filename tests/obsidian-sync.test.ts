@@ -319,3 +319,50 @@ test("deleting a premise note of A ∧ B ⟹ C removes the whole step: C's note 
   expect(g.edges).toEqual([{ from: D.id, to: B.id }]);
   expect(await readFile(await t.pathOf(C.id), "utf8")).not.toContain("## Tiền đề");
 });
+
+test("a note renamed in Obsidian that cannot be read is not offered for deletion", async () => {
+  const { chmod, rename: mv } = await import("node:fs/promises");
+  const t = await setup();
+  const old = await t.pathOf(A.id);
+  const renamed = join(t.kdir, "Tên mới do tôi đặt.md");
+  await mv(old, renamed);
+  await chmod(renamed, 0o000);
+  try {
+    const st = await t.sync.pull();
+    expect(st.pendingDeletes.map((p) => p.id)).not.toContain(A.id);
+    expect(st.errors.join("\n")).toContain("Không đọc được note");
+  } finally {
+    await chmod(renamed, 0o644);
+  }
+});
+
+test("a session note that cannot be read is reported in the sync status", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const t = await setup();
+  const s = makeSession({ kind: "learn", title: "Giới hạn" });
+  await t.sync.exportSession(s);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const [file] = (await readdir(sdir)).filter((f) => f.endsWith(".md"));
+  const later = new Date(Date.now() + 60_000);
+  await utimes(join(sdir, file), later, later);
+  await chmod(join(sdir, file), 0o000);
+  try {
+    const st = await t.sync.pull();
+    expect(st.errors.join("\n")).toContain(file);
+  } finally {
+    await chmod(join(sdir, file), 0o644);
+  }
+});
+
+test("confirming a delete pulls fresh edits first and rewrites only the notes whose links changed", async () => {
+  const D = claim("dddddd444", "Hàm khả vi tại một điểm thì liên tục tại điểm đó");
+  const t = await setup({ version: 1, claims: [A, B, C, D], edges: [{ from: D.id, to: B.id }, { from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }], notes: {} });
+  await t.sync.exportClaims([D.id]);
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  // Sửa câu của D trong Obsidian, rồi xác nhận xóa A trước lần quét kế tiếp.
+  await edit(await t.pathOf(D.id), (x) => x.replace(D.text, "Hàm khả vi tại một điểm thì liên tục tại đó"));
+  await t.sync.resolveDeletes([A.id], "delete");
+  expect(await readFile(await t.pathOf(D.id), "utf8")).toContain("Hàm khả vi tại một điểm thì liên tục tại đó");
+  expect((await t.graph.load()).claims.find((c) => c.id === D.id)!.text).toBe("Hàm khả vi tại một điểm thì liên tục tại đó");
+});

@@ -129,3 +129,31 @@ test("a rename cut off between its two steps (app closed) is finished on the nex
   expect(left).toEqual([t.newFile]);
   expect(await readFile(join(t.sdir, t.newFile), "utf8")).toContain("Ghi chú riêng của tôi.");
 });
+
+test("a claim note that fails to read once (busy drive) is not rewritten in that round, so the learner's edit survives", async () => {
+  const { GraphStore: GS } = await import("../server/store/graph");
+  const { utimes } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "lh-busy-"));
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault-busy-"));
+  const graph = new GS(dir);
+  const A = { id: "aaaaaa111", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [] }, out: null }));
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map(), now: () => "2026-12-12T00:00:00.000Z" });
+  await sync.exportClaims([A.id]);
+  const kdir = join(vault, "LearnHarness", "Kiến thức");
+  const [file] = await readdir(kdir);
+  const path = join(kdir, file);
+  await writeFile(path, (await readFile(path, "utf8")).replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  const later = new Date(Date.now() + 60_000);
+  await utimes(path, later, later);
+  let n = 0;
+  fault((fn, args) => { if (fn === "readFile" && String(args[0]) === path && n++ === 0) throw errno("EBUSY"); });
+  try {
+    await sync.exportClaims([A.id]);
+  } finally {
+    fault();
+  }
+  expect(await readFile(path, "utf8")).toContain("Đạo hàm là giới hạn của tỉ số gia số");
+  await sync.pull();
+  expect((await graph.load()).claims[0].text).toBe("Đạo hàm là giới hạn của tỉ số gia số");
+});
