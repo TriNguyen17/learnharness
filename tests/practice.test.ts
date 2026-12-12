@@ -290,3 +290,19 @@ test("a retried exercise result that the AI graded differently replaces the firs
   e = await c2();
   expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
 });
+
+test("Luyện tiếp of an interleaved practice stays interleaved, on the same claims", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true });
+  await t.orch.idle(s.id);
+  const first = (await t.sessions.load(s.id))!.practice!;
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return exercise(); });
+  const next = await t.orch.createPracticeSession({ continueOf: s.id });
+  await t.orch.idle(next.id);
+  const p = (await t.sessions.load(next.id))!.practice!;
+  expect(p.interleave).toBe(true);
+  expect([...p.claimIds].sort()).toEqual([...first.claimIds].sort());
+  expect(prompt).toContain("xen kẽ");
+});

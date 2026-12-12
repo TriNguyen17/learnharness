@@ -342,7 +342,7 @@ export class Orchestrator {
     if (src.kind !== "practice" || !p) throw new InputError("Chỉ luyện tiếp được một buổi luyện.");
     const subjectId = (await this.subjects.resolver())(src);
     if (p.ownProblem) return this.createOwnProblemSession(p.ownProblem, p.focus, p.claimIds, subjectId, src.modelOverride, true);
-    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), model: src.modelOverride });
+    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), ...(p.interleave ? { interleave: true } : {}), model: src.modelOverride });
   }
 
   /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */
