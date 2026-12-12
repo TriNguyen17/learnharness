@@ -1,7 +1,7 @@
 import { Layers3, Pencil, Play, Plus, Search, Shuffle, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Card } from "../../../server/store/cards";
-import { MASTERY_LABEL, mastery, type Claim } from "../../../shared/graph";
+import { LEVEL_LABEL, level, mastery, type Claim } from "../../../shared/graph";
 import { fold } from "../../../shared/subjects";
 import { api } from "../api";
 import { CardEditor } from "../components/CardEditor";
@@ -72,7 +72,7 @@ export function CardsPage({ sessionId }: { sessionId: string | null }) {
               {suggestions.map((c) => (
                 <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-[13.5px]">
                   <span className="min-w-0 flex-1"><InlineMarkdown>{c.text}</InlineMarkdown></span>
-                  <span className="text-xs text-muted">{MASTERY_LABEL[mastery(c)]}</span>
+                  <span className="text-xs text-muted">{LEVEL_LABEL[level(c)]}</span>
                   <Button size="sm" onClick={() => setEditing({ seed: { claimId: c.id, claimText: c.text, sessionId, subjectId: c.subjectId } })}><Pencil />Viết thẻ</Button>
                 </li>
               ))}

@@ -1,6 +1,6 @@
 import { Dumbbell, Eye, Flag, Lightbulb, Loader2, Send, SkipForward } from "lucide-react";
 import { useEffect, useState } from "react";
-import { MASTERY_LABEL, mastery, type Claim } from "../../../../shared/graph";
+import { LEVEL_LABEL, level, type Claim } from "../../../../shared/graph";
 import type { LearnerInput, Session } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { useDropTarget } from "../../drop";
@@ -112,7 +112,7 @@ export function PracticePanel({ s }: { s: Session }) {
             <li key={c.id}>
               <a href={`#/graph?c=${c.id}`} className="block rounded-md px-2 py-1.5 text-[13px] hover:bg-raised">
                 <InlineMarkdown>{c.text}</InlineMarkdown>
-                <span className="mt-0.5 block text-[11px] text-muted">{MASTERY_LABEL[mastery(c)]}{c.evidence.total ? `, đúng ${c.evidence.correct}/${c.evidence.total}` : ""}</span>
+                <span className="mt-0.5 block text-[11px] text-muted">{LEVEL_LABEL[level(c)]}{c.evidence.total ? `, đúng ${c.evidence.correct}/${c.evidence.total}` : ""}</span>
               </a>
             </li>
           ))}

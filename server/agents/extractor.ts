@@ -1,5 +1,5 @@
 // Vai extractor: sau khi buổi học xong, rút mệnh đề nguyên tử và chuỗi suy luận để nối vào đồ thị tri thức chung.
-import { claimLine } from "../../shared/graph";
+import { claimLine, type EvidenceEntry } from "../../shared/graph";
 import { graphWindow } from "../../shared/plan";
 import { ExtractTurn, type Session } from "../../shared/schemas";
 import type { Extraction } from "../graph";
@@ -47,15 +47,18 @@ function freshEvents<S extends Session>(s: S): S {
  * Câu kiểm tra của từng bước: số đúng / tổng (chỉ câu đã chấm), chỉ tính các câu trả lời nằm trong phần ghi lần này. Câu hỏi
  * được tìm trên toàn bộ buổi: mốc ghi của bản trước có thể nằm ngay tại một câu kiểm tra còn chờ, câu trả lời nằm sau mốc.
  */
-function evidenceByNode(s: Session): Map<string, { correct: number; total: number }> {
+function evidenceByNode(s: Session): Map<string, { correct: number; total: number; log: EvidenceEntry[] }> {
   const w = graphWindow(s);
   const inWindow = new Set(s.events.slice(w.start, w.end).map((e) => e.id));
-  const m = new Map<string, { correct: number; total: number }>();
+  const m = new Map<string, { correct: number; total: number; log: EvidenceEntry[] }>();
+  // Buổi ôn lại một buổi cũ là lần nhớ lại sau khi học, không phải câu kiểm tra ngay sau bài giảng.
+  const source = s.reviewOf ? "review" : "check";
   for (const { q, a } of questionAnswers(s, ["check"])) {
     if (!q.nodeId || !a || a.correct === null || !inWindow.has(a.id)) continue;
-    const e = m.get(q.nodeId) ?? { correct: 0, total: 0 };
+    const e = m.get(q.nodeId) ?? { correct: 0, total: 0, log: [] };
     e.total++;
     if (a.correct) e.correct++;
+    e.log.push({ source, result: a.correct ? "correct" : a.assessment?.verdict === "partial" ? "partial" : "incorrect", hintsUsed: 0, at: a.at });
     m.set(q.nodeId, e);
   }
   return m;

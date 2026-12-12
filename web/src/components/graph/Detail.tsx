@@ -1,6 +1,6 @@
 import { ArrowRight, BookOpen, Dumbbell, Layers3, NotebookPen } from "lucide-react";
 import { useState } from "react";
-import { MASTERY_LABEL, conclusionsOf, inferencesOf, mastery, type Claim, type GraphData } from "../../../../shared/graph";
+import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, mastery, type Claim, type GraphData } from "../../../../shared/graph";
 import { api } from "@/api";
 import { CardEditor } from "@/components/CardEditor";
 import { ErrorNote } from "@/components/ErrorNote";
@@ -46,7 +46,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <Badge>{KIND[c.kind]}</Badge>
-          <Badge tone={m === "solid" ? "good" : m === "shaky" ? "star" : "neutral"}>{MASTERY_LABEL[m]}{c.evidence.total ? ` ${c.evidence.correct}/${c.evidence.total}` : ""}</Badge>
+          <Badge tone={m === "solid" ? "good" : m === "shaky" ? "star" : "neutral"}>{LEVEL_LABEL[level(c)]}{c.evidence.total ? ` ${c.evidence.correct}/${c.evidence.total}` : ""}</Badge>
           {subjectName(c.subjectId) && <span className="flex items-center gap-1.5 text-xs text-muted"><SubjectDot color={colorOf(c)} />{subjectName(c.subjectId)}</span>}
         </div>
         <p className="font-serif text-[16px] leading-relaxed text-bright"><InlineMarkdown>{c.text}</InlineMarkdown></p>

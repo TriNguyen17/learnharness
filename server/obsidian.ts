@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import type { Exporter } from "./orchestrator";
-import { MASTERY_LABEL, conclusionsOf, inferencesOf, mastery, type Claim, type GraphData } from "../shared/graph";
+import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
 export const NOTES = "## Ghi chú của tôi";
@@ -177,10 +177,10 @@ export function renderClaimNote(
   }).filter(Boolean);
   // Ghi chú của chính người học trong vault: link tới note gốc (bỏ đuôi .md).
   for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
-  const m = mastery(c);
+  const m = level(c);
   const body = [
     frontmatter({
-      lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]",
+      lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: LEVEL_LABEL[m], tags: "[learnharness/kien-thuc]",
       // Tên file giữ nguyên khi câu đổi: thêm câu mới làm bí danh để vẫn tìm và link được bằng câu mới trong Obsidian.
       aliases: fileOf(c) === claimFileName(c) ? null : JSON.stringify([c.text]),
     }),

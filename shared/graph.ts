@@ -4,6 +4,16 @@ import { fold } from "./subjects";
 export type ClaimKind = "concept" | "fact" | "procedure";
 /** Mệnh đề đến từ một buổi học (sessionId) hoặc từ một ghi chú người học nhập vào (note: đường dẫn trong vault hoặc tên file). */
 export type ClaimSource = { sessionId: string | null; nodeId: string | null; eventId: string | null; note?: string | null };
+/**
+ * Một lần người học cho thấy (hay chưa) mình nắm mệnh đề: câu kiểm tra trong buổi học, bài luyện, hay ôn (thẻ, buổi ôn lại).
+ * hintsUsed: số lần xin gợi ý ở bài đó (câu kiểm tra và ôn thẻ: 0).
+ */
+export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "correct" | "partial" | "incorrect"; hintsUsed: number; at: string };
+/** Số mục lịch sử bằng chứng giữ cho mỗi mệnh đề (mới nhất). */
+export const LOG_KEEP = 50;
+/** Nối thêm mục vào lịch sử bằng chứng (mảng mới), chỉ giữ LOG_KEEP mục mới nhất. Không có gì thêm thì trả lịch sử cũ. */
+export const appendLog = (log: EvidenceEntry[] | undefined, add: EvidenceEntry[] | undefined): EvidenceEntry[] | undefined =>
+  add?.length ? [...(log ?? []), ...add].slice(-LOG_KEEP) : log;
 export type Claim = {
   id: string;
   text: string;
@@ -15,7 +25,7 @@ export type Claim = {
    * correct/total: mọi lần kiểm tra (câu kiểm tra trong buổi, luyện tập, ôn thẻ).
    * recent: kết quả các lần kiểm tra sau buổi học (luyện tập, ôn thẻ), mới nhất ở cuối, tối đa RECENT_KEEP.
    */
-  evidence: { correct: number; total: number; recent?: boolean[] };
+  evidence: { correct: number; total: number; recent?: boolean[]; log?: EvidenceEntry[] };
   createdAt: string;
   updatedAt: string;
   /** Phần "Ghi chú của tôi" người học viết trong note Obsidian của mệnh đề. */
@@ -168,10 +178,31 @@ export function mastery(c: Pick<Claim, "evidence">): Mastery {
 }
 export const MASTERY_LABEL: Record<Mastery, string> = { solid: "vững", shaky: "chưa chắc", untested: "chưa kiểm" };
 
+/** Đúng không cần gợi ý từ chừng này ngày sau lần học đầu thì coi là nhớ lâu. */
+export const LASTING_DAYS = 3;
+/**
+ * Mức nắm theo cách người học cho thấy mình hiểu: chưa kiểm, chưa chắc (sai nhiều), hay đã vững theo một trong ba mức tăng
+ * dần: đúng ngay sau khi học (chỉ câu kiểm tra trong buổi), tự giải được (bài luyện đúng không cần gợi ý), nhớ lâu (đúng không
+ * cần gợi ý từ LASTING_DAYS ngày sau lần học đầu). "solid": dữ liệu cũ, vững nhưng không có lịch sử để biết theo cách nào.
+ */
+export type Level = "untested" | "shaky" | "solid" | "right_after" | "on_own" | "lasting";
+export function level(c: Pick<Claim, "evidence" | "createdAt">): Level {
+  const m = mastery(c);
+  const log = c.evidence.log;
+  if (m !== "solid" || !log?.length) return m;
+  const own = log.filter((e) => e.result === "correct" && e.source !== "check" && e.hintsUsed === 0);
+  const later = Date.parse(c.createdAt) + LASTING_DAYS * 86_400_000;
+  if (own.some((e) => Date.parse(e.at) >= later)) return "lasting";
+  return own.some((e) => e.source === "practice") ? "on_own" : "right_after";
+}
+export const LEVEL_LABEL: Record<Level, string> = {
+  untested: "chưa kiểm", shaky: "chưa chắc", solid: "vững", right_after: "đúng ngay sau khi học", on_own: "tự giải được", lasting: "nhớ lâu",
+};
+
 export const MAX_CLAIM_NOTE = 400;
 /** Một dòng mệnh đề cho prompt: chữ, mức hiểu và ghi chú của người học (rút gọn). withId thêm [id] ở đầu. */
 export function claimLine(c: Claim, withId = false): string {
   const note = c.userNote?.replace(/\s+/g, " ").trim();
   const short = note && note.length > MAX_CLAIM_NOTE ? `${note.slice(0, MAX_CLAIM_NOTE)}…` : note;
-  return `- ${withId ? `[${c.id}] ` : ""}${c.text} (${MASTERY_LABEL[mastery(c)]})${short ? ` — ghi chú của người học: "${short}"` : ""}`;
+  return `- ${withId ? `[${c.id}] ` : ""}${c.text} (${LEVEL_LABEL[level(c)]})${short ? ` — ghi chú của người học: "${short}"` : ""}`;
 }

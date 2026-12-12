@@ -1,5 +1,5 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
-import { RECENT_KEEP, SOLID_RATIO, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type GraphData } from "../shared/graph";
+import { LOG_KEEP, RECENT_KEEP, SOLID_RATIO, appendLog, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type EvidenceEntry, type GraphData } from "../shared/graph";
 /**
  * Khóa nhận diện hai câu mệnh đề là một: chỉ chuẩn hóa Unicode (NFC) và khoảng trắng; giữ dấu tiếng Việt ("ma" khác "má") và
  * chữ hoa/thường ở mọi chỗ ("A là ma trận" khác "a là ma trận", "MW" khác "mW", "$A$" khác "$a$"). Trùng ý mà khác chữ (kể cả
@@ -12,7 +12,7 @@ export function claimKey(text: string): string {
 export type Extraction = {
   /** Buổi học sinh ra mệnh đề; null khi nhập từ ghi chú. */
   sessionId: string | null;
-  claims: { key: string; text: string; kind: ClaimKind; nodeId: string | null; eventId: string | null; evidence: { correct: number; total: number }; note?: string | null }[];
+  claims: { key: string; text: string; kind: ClaimKind; nodeId: string | null; eventId: string | null; evidence: { correct: number; total: number; log?: EvidenceEntry[] }; note?: string | null }[];
   /** Mệnh đề mới trùng nghĩa với mệnh đề cũ (id). */
   same: { key: string; id: string }[];
   /** Bước suy luận giữa key mới hoặc id cũ: các tiền đề cùng nhau dẫn tới kết luận. */
@@ -21,7 +21,7 @@ export type Extraction = {
    * Kết quả câu kiểm tra của các bước không có mệnh đề mới ở lần này (mệnh đề của bước đó đã ghi từ trước): cộng vào các
    * mệnh đề đã có của chính buổi và bước đó.
    */
-  nodeEvidence?: { nodeId: string; correct: number; total: number }[];
+  nodeEvidence?: { nodeId: string; correct: number; total: number; log?: EvidenceEntry[] }[];
 };
 
 /** Trả đồ thị mới (không sửa đồ thị cũ), số mệnh đề thêm mới và các id bị đụng tới. */
@@ -51,6 +51,8 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       hit.sources.push(src);
       hit.evidence.correct += n.evidence.correct;
       hit.evidence.total += n.evidence.total;
+      const hitLog = appendLog(hit.evidence.log, n.evidence.log);
+      if (hitLog) hit.evidence.log = hitLog;
       // Buổi sau (ôn lại, hoặc buổi khác học lại ý này) là một lần kiểm tra sau khi học, như một bài luyện hay một lần ôn thẻ:
       // không ghi vào recent thì mastery() bỏ qua kết quả buổi ôn khi mệnh đề đã có ≥ 3 lần kiểm tra gần đây.
       // Tạo mảng mới, không sửa mảng của đồ thị cũ.
@@ -63,7 +65,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       touched.add(hit.id);
       continue;
     }
-    const c: Claim = { id: newId(), text: n.text.trim(), kind: n.kind, subjectId, sources: [src], evidence: { ...n.evidence }, createdAt: now, updatedAt: now };
+    const c: Claim = { id: newId(), text: n.text.trim(), kind: n.kind, subjectId, sources: [src], evidence: { correct: n.evidence.correct, total: n.evidence.total, ...(n.evidence.log?.length ? { log: n.evidence.log.slice(-LOG_KEEP) } : {}) }, createdAt: now, updatedAt: now };
     claims.push(c);
     byId.set(c.id, c);
     byText.set(claimKey(c.text), c);
@@ -79,6 +81,8 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       if (!c.sources.some((src) => src.sessionId === x.sessionId && src.nodeId === ne.nodeId)) continue;
       c.evidence.correct += ne.correct;
       c.evidence.total += ne.total;
+      const log = appendLog(c.evidence.log, ne.log);
+      if (log) c.evidence.log = log;
       c.evidence.recent = [...(c.evidence.recent ?? []), ne.correct / ne.total >= SOLID_RATIO].slice(-RECENT_KEEP);
       c.updatedAt = now;
       touched.add(c.id);

@@ -59,7 +59,7 @@ test("cards API: create from a claim (subject comes from the claim), edit, revie
   expect(Date.parse(rev.srs.due)).toBeGreaterThan(Date.now());
   await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 });
   const g = await new GraphStore(t.dir).load();
-  expect(g.claims[0].evidence).toEqual({ correct: 1, total: 2, recent: [true, false] });
+  expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
   const list = await (await t.json("GET", "/api/cards")).json();
   expect(list).toHaveLength(1);
   expect(list[0].front).toBe("Đạo hàm tại một điểm là gì?");
