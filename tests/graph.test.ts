@@ -34,7 +34,7 @@ const ex = (o: Partial<Extraction> = {}): Extraction => ({
   sessionId: "s1",
   claims: [
     { key: "k1", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept", nodeId: "a", eventId: "e1", evidence: { correct: 1, total: 1 } },
-    { key: "k2", text: "đạo hàm là độ dốc tức thời", kind: "fact", nodeId: "b", eventId: "e2", evidence: { correct: 0, total: 1 } },
+    { key: "k2", text: "Đạo hàm là độ dốc tức thời", kind: "fact", nodeId: "b", eventId: "e2", evidence: { correct: 0, total: 1 } },
     { key: "k3", text: "Quy tắc lũy thừa", kind: "procedure", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
   ],
   same: [{ key: "k1", id: "old1" }],
@@ -354,4 +354,31 @@ test("one extraction counts each step's check once per claim: a new claim of ano
   expect(y).toHaveLength(1);
   expect(y[0].evidence).toMatchObject({ correct: 1, total: 1 });
   expect(y[0].sources).toHaveLength(1);
+});
+
+test("importing two notes that both state a claim keeps both notes as sources", () => {
+  const ex: Extraction = {
+    sessionId: null, same: [], inferences: [],
+    claims: [
+      { key: "k1", text: "Vận tốc là đạo hàm của vị trí", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 }, note: "Lý.md" },
+      { key: "k2", text: "Vận tốc là đạo hàm của vị trí", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 }, note: "Ôn tập.md" },
+    ],
+  };
+  const c = mergeExtraction({ version: 1, claims: [], edges: [] }, ex, null, "now", () => "v").graph.claims;
+  expect(c).toHaveLength(1);
+  expect(c[0].sources.map((s) => s.note)).toEqual(["Lý.md", "Ôn tập.md"]);
+});
+
+test("a new reasoning step between two existing claims marks both as touched, so their notes are rewritten", () => {
+  const g: GraphData = { version: 1, claims: [claim("A", "Mệnh đề A"), claim("B", "Mệnh đề B")], edges: [] };
+  const r = mergeExtraction(g, { sessionId: null, claims: [], same: [], inferences: [{ premises: ["A"], conclusion: "B" }] }, null, "now", () => "x");
+  expect(r.graph.edges).toEqual([{ from: "A", to: "B" }]);
+  expect([...r.touched].sort()).toEqual(["A", "B"]);
+});
+
+test("claim keys keep letter case everywhere: MW and mW are different units", () => {
+  const ex = (text: string): Extraction => ({ sessionId: null, same: [], inferences: [], claims: [{ key: "k", text, kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } }] });
+  const g: GraphData = { version: 1, claims: [claim("M", "MW là đơn vị công suất")], edges: [] };
+  expect(mergeExtraction(g, ex("mW là đơn vị công suất"), null, "now", () => "n").added).toBe(1);
+  expect(mergeExtraction(g, ex("MW  là đơn vị công suất "), null, "now", () => "n").added).toBe(0);
 });

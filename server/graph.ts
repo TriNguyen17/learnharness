@@ -1,14 +1,12 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
 import { RECENT_KEEP, SOLID_RATIO, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type GraphData } from "../shared/graph";
 /**
- * Khóa nhận diện hai câu mệnh đề là một: chuẩn hóa Unicode (NFC) và khoảng trắng, giữ dấu tiếng Việt ("ma" khác "má") và
- * chữ hoa/thường ("A là ma trận" khác "a là ma trận", "bit là b" khác "bit là B", "$A$" khác "$a$"). Chỉ bỏ khác biệt
- * hoa/thường ở chữ cái đầu câu khi từ đầu là một từ thường (từ hai chữ cái), như "Đạo hàm…" và "đạo hàm…". Trùng ý mà khác
- * chữ thì do AI đánh dấu qua same. Khác với fold() dùng cho tìm kiếm (bỏ dấu, chữ thường hết), vốn gộp nhầm mệnh đề khác nhau.
+ * Khóa nhận diện hai câu mệnh đề là một: chỉ chuẩn hóa Unicode (NFC) và khoảng trắng; giữ dấu tiếng Việt ("ma" khác "má") và
+ * chữ hoa/thường ở mọi chỗ ("A là ma trận" khác "a là ma trận", "MW" khác "mW", "$A$" khác "$a$"). Trùng ý mà khác chữ (kể cả
+ * chỉ khác chữ hoa đầu câu) thì do AI đánh dấu qua same. Khác với fold() dùng cho tìm kiếm (bỏ dấu, chữ thường hết).
  */
 export function claimKey(text: string): string {
-  const t = text.normalize("NFC").replace(/\s+/g, " ").trim();
-  return /^\p{L}{2,}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+  return text.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
 export type Extraction = {
@@ -38,13 +36,14 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   // này. Mệnh đề cũ nhận nodeEvidence của bước nó thuộc về trừ khi lần này đã cộng kết quả của chính bước đó cho nó.
   const before = new Set(g.claims.map((c) => c.id));
   const applied = new Set<string>();
-  const mark = (id: string, nodeId: string | null) => `${id}|${nodeId ?? ""}`;
+  // Ghi chú nhập vào: mỗi file là một nguồn riêng (cùng nodeId null), nên khóa gồm cả tên file.
+  const mark = (id: string, nodeId: string | null, note?: string | null) => `${id}|${nodeId ?? ""}|${note ?? ""}`;
   let added = 0;
   for (const n of x.claims) {
     const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId, note: n.note ?? null };
     const hit = byId.get(sameAs.get(n.key) ?? "") ?? byText.get(claimKey(n.text));
     // Cùng mệnh đề, cùng bước, đã gộp ở chính lần này (AI trả hai key cùng một câu): chỉ nối key, không thêm nguồn hay bằng chứng.
-    if (hit && applied.has(mark(hit.id, n.nodeId))) {
+    if (hit && applied.has(mark(hit.id, n.nodeId, n.note))) {
       keyToId.set(n.key, hit.id);
       continue;
     }
@@ -59,7 +58,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
         hit.evidence.recent = [...(hit.evidence.recent ?? []), n.evidence.correct / n.evidence.total >= SOLID_RATIO].slice(-RECENT_KEEP);
       }
       hit.updatedAt = now;
-      applied.add(mark(hit.id, n.nodeId));
+      applied.add(mark(hit.id, n.nodeId, n.note));
       keyToId.set(n.key, hit.id);
       touched.add(hit.id);
       continue;
@@ -69,7 +68,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     byId.set(c.id, c);
     byText.set(claimKey(c.text), c);
     keyToId.set(n.key, c.id);
-    applied.add(mark(c.id, n.nodeId));
+    applied.add(mark(c.id, n.nodeId, n.note));
     touched.add(c.id);
     added++;
   }
@@ -100,6 +99,8 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     known.add(key);
     const inf = premises.length > 1 ? newId() : undefined;
     for (const f of premises) edges.push(inf ? { from: f, to, inf } : { from: f, to });
+    // Bước mới đổi mục Tiền đề / Dẫn tới của mọi mệnh đề trong nó, kể cả mệnh đề đã có từ trước: ghi lại note của chúng.
+    for (const f of [...premises, to]) touched.add(f);
   }
   return { graph: { ...g, version: 1, claims, edges, notes: g.notes ?? {} }, added, touched: [...touched] };
 }
