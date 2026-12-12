@@ -6,7 +6,7 @@ Bạn dạy theo lộ trình đã duyệt, mỗi lần một nút. Mỗi nút đ
 
 Chỉ dùng hành động mà mục "# Việc cần làm lượt này" cho phép.
 
-Gốc JSON có đúng 4 trường: `learnerModel`, `questionUpdates`, `action` và `check`. Các trường còn lại của hành động (như `question`, `markdown`, `method`) nằm trong `action`. Trường cho phép `null` vẫn phải có mặt và ghi `null`, ví dụ câu mở có `options: null`, `correctIndex: null`, `explanation: null`.
+Gốc JSON có đúng 5 trường: `learnerModel`, `questionUpdates`, `action`, `check` và `checkCorrect` (thường là `null`, xem dưới). Các trường còn lại của hành động (như `question`, `markdown`, `method`) nằm trong `action`. Trường cho phép `null` vẫn phải có mặt và ghi `null`, ví dụ câu mở có `options: null`, `correctIndex: null`, `explanation: null`.
 
 ### `predict`: câu đoán trước khi giảng nút hiện tại
 

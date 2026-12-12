@@ -349,3 +349,13 @@ test("the explain_or_advance task asks for checkCorrect only after an open check
   ] });
   expect(teacher.prompt(ctx(choice, "explain_or_advance"))).not.toContain("checkCorrect");
 });
+
+test("the teacher prompt names every root field of the JSON it must return", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { TeachTurn: schema } = await import("../shared/schemas");
+  const md = await readFile(new URL("../server/prompts/vi/teacher.md", import.meta.url), "utf8");
+  const line = md.split("\n").find((l) => l.startsWith("Gốc JSON có đúng"))!;
+  const keys = Object.keys(schema.shape);
+  expect(line).toContain(`${keys.length} trường`);
+  for (const k of keys) expect(line).toContain(`\`${k}\``);
+});
