@@ -8,6 +8,7 @@ import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/field";
 import { libraryChanged } from "../library";
 import { cn } from "../lib/cn";
+import { loadState } from "../lib/loadState";
 import { isControl, isTyping } from "../lib/keys";
 import { go } from "../router";
 
@@ -35,7 +36,8 @@ export function ReviewPage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.dueCards().then(setQueue).catch((e) => setError((e as Error).message)); }, []);
+  const loadQueue = () => { setError(null); api.dueCards().then(setQueue).catch((e) => setError((e as Error).message)); };
+  useEffect(loadQueue, []);
   const card = queue?.[0];
 
   const rate = async (r: 1 | 2 | 3 | 4) => {
@@ -90,7 +92,8 @@ export function ReviewPage() {
         <Button size="sm" variant="ghost" onClick={() => go("/cards")}>Về danh sách thẻ</Button>
       </div>
       <ErrorNote message={error} />
-      {!queue ? <p className="flex items-center gap-2 text-muted"><Loader2 className="size-4 animate-spin" />Đang tải…</p> : !card ? (
+      {loadState(queue, error) === "error" ? <div><Button variant="ghost" onClick={loadQueue}>Thử lại</Button></div>
+        : !queue ? <p className="flex items-center gap-2 text-muted"><Loader2 className="size-4 animate-spin" />Đang tải…</p> : !card ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface px-6 py-16 text-center">
           <CheckCircle2 className="size-9 text-good" />
           <p className="text-[16px] font-medium text-bright">{done ? `Xong ${done} thẻ. Hết thẻ đến hạn hôm nay.` : "Chưa có thẻ nào đến hạn."}</p>

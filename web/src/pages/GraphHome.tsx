@@ -1,4 +1,4 @@
-import { FileQuestion, ListTree, Network, NotebookPen, Search, Shuffle, SlidersHorizontal, X } from "lucide-react";
+import { FileQuestion, ListTree, Loader2, Network, NotebookPen, Search, Shuffle, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { inferencesOf, type Claim, type GraphData } from "../../../shared/graph";
 import { fold } from "../../../shared/subjects";
@@ -13,12 +13,14 @@ import { Detail } from "@/components/graph/Detail";
 import { HoverCard } from "@/components/graph/HoverCard";
 import { NebulaGraph } from "@/components/graph/NebulaGraph";
 import { PhysicsPanel } from "@/components/graph/PhysicsPanel";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLOR_BY_KEY, DEFAULT_PHYSICS, PHYSICS_KEY, clusterKey, clusterLabel, clustersOf, glowColor, readPhysics, scopeGraph, type ColorBy, type Mode, type Physics } from "@/graphView";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
+import { loadState } from "@/lib/loadState";
 import { MAX_PICK } from "@/promptBar";
 import { go } from "@/router";
 
@@ -112,7 +114,14 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
     <div className="relative h-screen overflow-hidden">
       <div ref={box} className="absolute inset-0"
         onMouseMove={(e) => { if (!hovered) return; const r = e.currentTarget.getBoundingClientRect(); setMouse({ x: e.clientX - r.left, y: e.clientY - r.top }); }}>
-        {g && claims.length === 0 ? (
+        {loadState(g, error) === "error" ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-[15px] font-medium text-bright">Không tải được đồ thị</p>
+            <Button variant="ghost" onClick={() => { setError(null); void loadGraph(); }}>Thử lại</Button>
+          </div>
+        ) : !g ? (
+          <div className="flex h-full items-center justify-center text-[13px] text-muted"><Loader2 className="mr-2 size-4 animate-spin" />Đang tải đồ thị…</div>
+        ) : claims.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <Network className="size-8 text-faint" />
             <p className="text-[15px] font-medium text-bright">{g.claims.length ? "Không có mệnh đề nào trong môn này" : "Đồ thị đang trống"}</p>
@@ -122,7 +131,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
           <div className="absolute inset-0 pt-12 pb-44">
             <ChainList claims={claims} matches={matches} edges={edges} outside={outside} sessionTitles={sessionTitles} picked={picked} setPicked={setPicked} onOpen={(id) => { setTab("map"); pick(id); }} />
           </div>
-        ) : g && (
+        ) : (
           <NebulaGraph claims={claims} edges={edges} outside={outside} mode={mode} colorBy={colorBy} physics={physics} matches={matches} selectedId={selected?.id ?? null}
             picked={picked} subjects={subjectById} labelOf={labelOf} onPick={pick} onTogglePick={togglePicked} onHover={setHovered} width={size.w} height={size.h} />
         )}
