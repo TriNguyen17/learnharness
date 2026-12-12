@@ -284,3 +284,13 @@ test("an old step's claims also get the check result when the step was taught ag
   expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 2 });
   expect(m.graph.claims.find((c) => c.id === "new")!.evidence).toMatchObject({ correct: 1, total: 2 });
 });
+
+test("claims are merged by text only when they say the same thing: letter case in formulas and Vietnamese accents count", () => {
+  const ex = (texts: string[]): Extraction => ({ sessionId: "s1", claims: texts.map((text, i) => ({ key: `k${i}`, text, kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } })), same: [], inferences: [] });
+  let n = 0;
+  const id = () => `n${++n}`;
+  const g0: GraphData = { version: 1, claims: [claim("A1", "$A$ là ma trận khả nghịch"), claim("M1", "Tốc độ của ma sát")], edges: [] };
+  const r = mergeExtraction(g0, ex(["$a$ là ma trận khả nghịch", "Tốc độ của má sát", "$A$  là ma trận khả nghịch", "tốc độ của ma sát"]), null, "now", id);
+  expect(r.graph.claims.map((c) => c.text)).toEqual(["$A$ là ma trận khả nghịch", "Tốc độ của ma sát", "$a$ là ma trận khả nghịch", "Tốc độ của má sát"]);
+  expect(r.added).toBe(2);
+});

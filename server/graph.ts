@@ -1,6 +1,16 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
 import { RECENT_KEEP, SOLID_RATIO, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type GraphData } from "../shared/graph";
-import { fold } from "../shared/subjects";
+/**
+ * Khóa nhận diện hai câu mệnh đề là một: chuẩn hóa Unicode (NFC) và khoảng trắng, bỏ khác biệt chữ hoa/thường ở phần chữ,
+ * nhưng giữ dấu tiếng Việt ("ma" khác "má") và giữ nguyên chữ hoa/thường trong công thức ("$A$" khác "$a$"). Khác với fold()
+ * dùng cho tìm kiếm (bỏ dấu, chữ thường hết), vốn gộp nhầm hai mệnh đề khác nhau.
+ */
+export function claimKey(text: string): string {
+  return text.normalize("NFC").replace(/\s+/g, " ").trim()
+    .split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$)/)
+    .map((part, i) => (i % 2 ? part : part.toLowerCase()))
+    .join("");
+}
 
 export type Extraction = {
   /** Buổi học sinh ra mệnh đề; null khi nhập từ ghi chú. */
@@ -21,7 +31,7 @@ export type Extraction = {
 export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string | null, now: string, newId: () => string): { graph: GraphData; added: number; touched: string[] } {
   const claims: Claim[] = g.claims.map((c) => ({ ...c, sources: [...c.sources], evidence: { ...c.evidence } }));
   const byId = new Map(claims.map((c) => [c.id, c]));
-  const byText = new Map(claims.map((c) => [fold(c.text), c]));
+  const byText = new Map(claims.map((c) => [claimKey(c.text), c]));
   const sameAs = new Map(x.same.filter((s) => byId.has(s.id)).map((s) => [s.key, s.id]));
   const keyToId = new Map<string, string>();
   const touched = new Set<string>();
@@ -31,7 +41,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   let added = 0;
   for (const n of x.claims) {
     const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId, note: n.note ?? null };
-    const hit = byId.get(sameAs.get(n.key) ?? "") ?? byText.get(fold(n.text));
+    const hit = byId.get(sameAs.get(n.key) ?? "") ?? byText.get(claimKey(n.text));
     if (hit) {
       hit.sources.push(src);
       hit.evidence.correct += n.evidence.correct;
@@ -51,7 +61,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
     const c: Claim = { id: newId(), text: n.text.trim(), kind: n.kind, subjectId, sources: [src], evidence: { ...n.evidence }, createdAt: now, updatedAt: now };
     claims.push(c);
     byId.set(c.id, c);
-    byText.set(fold(c.text), c);
+    byText.set(claimKey(c.text), c);
     keyToId.set(n.key, c.id);
     touched.add(c.id);
     added++;
