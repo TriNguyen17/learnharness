@@ -88,3 +88,44 @@ test("a long scanned PDF dropped again later is read from the cache, although ea
     vi.useRealTimers();
   }
 });
+
+test("the reading cache is kept per engine and model: switching the reader's model or engine reads the image again", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cacheDir = join(await mkdtemp(join(tmpdir(), "lh-ocr-")), "ocr-cache");
+  const seen: EngineRequest[] = [];
+  const withModel = (model: string) => ({ ...deps(seen), cacheDir, loadSettings: async () => ({ ...DEFAULT_SETTINGS, roles: { ...DEFAULT_SETTINGS.roles, reader: { ...DEFAULT_SETTINGS.roles.reader, model } } }) });
+  await readMaterial("a.png", png(7, 7, 7), withModel("sonnet"));
+  await readMaterial("a.png", png(7, 7, 7), withModel("sonnet"));
+  expect(seen).toHaveLength(1);
+  await readMaterial("a.png", png(7, 7, 7), withModel("opus"));
+  expect(seen).toHaveLength(2);
+  // Cùng model nhưng engine khác (ví dụ chữ do engine demo chép): không dùng lại.
+  const other = new FakeEngine((r) => { seen.push(r); return { text: "chữ thật" }; });
+  Object.defineProperty(other, "id", { value: "claude" });
+  const real = await readMaterial("a.png", png(7, 7, 7), { ...withModel("sonnet"), engineFor: () => other });
+  expect(seen).toHaveLength(3);
+  expect(real.text).toBe("chữ thật");
+});
+
+test("video frames read from the cache only for the same engine and model", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { readFrames } = await import("../server/media/frames");
+  const dir = await mkdtemp(join(tmpdir(), "lh-frames-"));
+  const path = join(dir, "f1.jpg");
+  await writeFile(path, Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]));
+  const seen: EngineRequest[] = [];
+  const d = (model: string) => ({
+    cacheDir: join(dir, "cache"),
+    loadSettings: async () => ({ ...DEFAULT_SETTINGS, roles: { ...DEFAULT_SETTINGS.roles, reader: { ...DEFAULT_SETTINGS.roles.reader, model } } }),
+    engineFor: () => new FakeEngine((r) => { seen.push(r); return { frames: [{ index: 1, text: "slide 1" }] }; }),
+  });
+  await readFrames("v.mp4", [{ tMs: 0, path }], d("sonnet"));
+  await readFrames("v.mp4", [{ tMs: 0, path }], d("sonnet"));
+  expect(seen).toHaveLength(1);
+  await readFrames("v.mp4", [{ tMs: 0, path }], d("opus"));
+  expect(seen).toHaveLength(2);
+});

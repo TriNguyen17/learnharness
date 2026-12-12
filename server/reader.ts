@@ -25,18 +25,28 @@ export type ReaderDeps = {
 
 const MAX_CACHE = 300;
 
+/** Vai đọc ảnh lúc này: engine, model, mức suy nghĩ và prompt hệ thống (người học sửa được trong Cài đặt). */
+type Reader = { ref: ModelRef; engine: Engine; system: string };
+
+async function readerNow(d: ReaderDeps): Promise<Reader> {
+  const ref = (await d.loadSettings()).roles.reader;
+  return { ref, engine: d.engineFor(ref), system: await buildSystemPrompt("reader", []) };
+}
+
 /**
  * Chép một file (ảnh/PDF scan) có dùng bộ nhớ đệm theo sha1 của file người học thả vào (`source`). Lần trùng thì usage là null.
  * Không băm phần gửi đi: bản cắt 20 trang đầu do pdf-lib tạo mang giờ tạo file, nên mỗi lần cắt ra bytes khác nhau.
+ * Khóa gồm cả engine, model và prompt hệ thống: chữ do engine demo chép, hay chép theo prompt cũ, không bị dùng lại.
  */
 async function transcribeCached(name: string, file: { mediaType: string; data: string }, source: Uint8Array, note: string, d: ReaderDeps): Promise<{ text: string; usage: UsageEntry | null }> {
-  if (!d.cacheDir) return transcribe(name, file, note, d);
-  // Băm dạng base64 như trước: ảnh và PDF ngắn (gửi nguyên file) giữ đúng khóa cũ, bộ nhớ đệm đã có vẫn dùng được.
-  const key = createHash("sha1").update(file.mediaType).update(Buffer.from(source).toString("base64")).update(note).digest("hex");
+  const reader = await readerNow(d);
+  if (!d.cacheDir) return transcribe(name, file, note, d, reader);
+  const key = createHash("sha1").update(reader.engine.id).update("\0").update(reader.ref.model ?? "").update("\0").update(reader.system)
+    .update(file.mediaType).update(Buffer.from(source).toString("base64")).update(note).digest("hex");
   const path = join(d.cacheDir, `${key}.json`);
   const hit = await readJson(path, Transcript).catch(() => null);
   if (hit) return { text: hit.text, usage: null };
-  const r = await transcribe(name, file, note, d);
+  const r = await transcribe(name, file, note, d, reader);
   await writeJsonAtomic(path, { text: r.text }).catch(() => {});
   // Giữ bộ nhớ đệm gọn: chỉ giữ MAX_CACHE file mới nhất.
   const names = (await readdir(d.cacheDir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
@@ -49,12 +59,9 @@ async function transcribeCached(name: string, file: { mediaType: string; data: s
 
 const Transcript = z.strictObject({ text: z.string() });
 
-async function transcribe(name: string, file: { mediaType: string; data: string }, note: string, d: ReaderDeps): Promise<{ text: string; usage: UsageEntry }> {
-  const settings = await d.loadSettings();
-  const ref = settings.roles.reader;
-  const engine = d.engineFor(ref);
+async function transcribe(name: string, file: { mediaType: string; data: string }, note: string, d: ReaderDeps, { ref, engine, system }: Reader): Promise<{ text: string; usage: UsageEntry }> {
   const res = await runStructured(engine, {
-    role: "reader", expect: "read", system: await buildSystemPrompt("reader", []),
+    role: "reader", expect: "read", system,
     prompt: `Chép lại nội dung của file "${name}".${note}`, attachments: [file],
     model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },

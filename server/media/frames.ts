@@ -85,7 +85,8 @@ export async function readFrames(
     d.onProgress?.(start, frames.length);
     const batch = frames.slice(start, start + FRAMES_PER_CALL);
     const images = await Promise.all(batch.map((f) => readFile(f.path)));
-    const key = createHash("sha1").update(system);
+    // Khóa gồm engine và model: khung hình do engine demo hay model khác chép không bị dùng lại.
+    const key = createHash("sha1").update(d.engineFor(ref).id).update("\0").update(ref.model ?? "").update("\0").update(system);
     for (const img of images) key.update(img);
     const cachePath = d.cacheDir ? join(d.cacheDir, `khung-${key.digest("hex")}.json`) : null;
     let out = cachePath ? await readJson(cachePath, FrameTexts).catch(() => null) : null;
