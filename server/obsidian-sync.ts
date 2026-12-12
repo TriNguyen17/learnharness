@@ -148,9 +148,8 @@ function claimResolver(g: GraphData, files: Record<string, string> = {}): (targe
  * Cấu trúc một note đang hiện (dòng tiền đề và link "Dẫn tới" nhận ra được), phân giải như applyClaimNote: dòng có link lạ
  * hay link tới chính mệnh đề bị bỏ qua. Dùng làm mốc cho note lần đầu thấy, để lần sửa sau so với đúng những gì note hiện.
  */
-function noteStructure(g: GraphData, p: ParsedClaimNote, files: Record<string, string>): { pre: string[]; post: string[]; steps: string[] } {
+function noteStructure(p: ParsedClaimNote, resolve: (target: string) => string | null): { pre: string[]; post: string[]; steps: string[] } {
   const id = p.id!;
-  const resolve = claimResolver(g, files);
   const lines = (p.premiseSteps ?? p.premises.map((x) => [x])).map((targets) => targets.map(resolve))
     .filter((ids): ids is string[] => ids.every((x) => !!x) && !ids.includes(id))
     .map((ids) => [...new Set(ids)]);
@@ -751,9 +750,11 @@ export class ObsidianSync implements Exporter {
     }
     // Note có từ trước khi bật đồng bộ (hay vault vừa chuyển chỗ): ghi nhận cấu trúc chính note đó hiện, để lần sau người học
     // xóa link thì xóa được bước, còn bước đồ thị có mà note chưa hiện (thêm khi đồng bộ tắt) không bị coi là người học xóa.
+    // Bảng tra tên note dựng một lần cho cả lượt (vault vừa chuyển chỗ: mọi note đều là lần đầu thấy).
+    const resolve = firstSeen.length ? claimResolver(g, files) : null;
     for (const p of firstSeen) {
       const e = p.id ? st.claims[p.id] : undefined;
-      if (e) st.claims[p.id!] = { ...e, ...noteStructure(g, p, files) };
+      if (e) st.claims[p.id!] = { ...e, ...noteStructure(p, resolve!) };
     }
     const exists = new Set(g.claims.map((c) => c.id));
     // Note đã xuất hiện lại (người học khôi phục từ thùng rác) thì thôi chờ xóa, trước mọi nhánh dừng sớm bên dưới.
