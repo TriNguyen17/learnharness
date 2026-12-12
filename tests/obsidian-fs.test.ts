@@ -1,4 +1,4 @@
-import { utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -335,12 +335,29 @@ test("an app note without lh_id at the target name is not overwritten", async ()
   expect(await readFile(join(t.sdir, t.file), "utf8")).toBe(bare);
 });
 
+test("an edit saved to the note while it is being moved to its new name is not lost", async () => {
+  const t = await renameSetup();
+  const from = join(t.sdir, t.file);
+  fault((fn, args) => {
+    // Bước một của lần dời: đúng lúc app sắp bỏ (hay đổi tên) bản ở tên cũ, Obsidian lưu thêm một đoạn ghi chú vào chính file đó.
+    if ((fn === "unlink" || fn === "rename") && String(args[0]) === from) writeFileSync(from, readFileSync(from, "utf8").replace("Ghi chú riêng của tôi.", "Ghi chú riêng của tôi.\nĐoạn vừa lưu."));
+  });
+  try {
+    await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" });
+  } finally {
+    fault();
+  }
+  const all = await Promise.all((await readdir(t.sdir)).filter((f) => f.endsWith(".md")).map((f) => readFile(join(t.sdir, f), "utf8")));
+  expect(all.join("\n")).toContain("Đoạn vừa lưu.");
+  expect((await readdir(t.sdir)).filter((f) => f.endsWith(".md"))).toEqual([t.newFile]);
+});
+
 test("a file that appears at the new name in the middle of a rename is not replaced", async () => {
   const t = await renameSetup();
   const target = join(t.sdir, t.newFile);
   fault((fn, args) => {
     // Đúng lúc note vừa được dời sang tên tạm, người học tạo một file ở tên mới.
-    if (fn === "copyFile" && String(args[1]).endsWith(".doi-ten.tmp")) writeFileSync(target, "File mới của tôi.\n");
+    if (fn === "rename" && String(args[1]).endsWith(".doi-ten.tmp")) writeFileSync(target, "File mới của tôi.\n");
   });
   try {
     await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});

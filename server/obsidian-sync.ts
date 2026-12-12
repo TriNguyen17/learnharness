@@ -4,7 +4,7 @@
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash } from "node:crypto";
-import { constants, copyFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
+import { constants, copyFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
@@ -313,7 +313,14 @@ const renameTmp = (dir: string, prevFile: string) => join(dir, `.${prevFile}.doi
 async function moveNote(dir: string, prevFile: string, file: string): Promise<boolean> {
   const tmp = renameTmp(dir, prevFile);
   // Bước một cũng không thay thế: một bản tạm còn sót ở đó (của lần dời dở) có thể là bản duy nhất giữ ghi chú của người học.
-  if (!(await moveNoClobber(join(dir, prevFile), tmp, false))) return false;
+  // Tên tạm là tên ẩn chỉ app tạo, nên kiểm nó trống rồi đổi tên (nguyên tử): không có khoảng chép-rồi-xóa để một chỉnh sửa
+  // vừa lưu vào note bị xóa mất.
+  const free = await stat(tmp).then(() => false, (e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return true;
+    throw e;
+  });
+  if (!free) return false;
+  await rename(join(dir, prevFile), tmp);
   let moved: boolean;
   try {
     moved = await moveNoClobber(tmp, join(dir, file));
