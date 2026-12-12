@@ -945,7 +945,7 @@ export class Orchestrator {
       const engine = this.d.engineFor(ref);
       draft = DRAFT_ROLES.has(roleName) ? draftSink((d) => this.d.hub.publishDraft(id, d), s.turn.startedAt) : null;
       const res = await runStructured(engine, {
-        role: roleName, expect, system: await buildSystemPrompt(roleName, settings.enabledMethods), prompt: role.prompt(ctx),
+        role: roleName, expect, system: await buildSystemPrompt(roleName, settings.enabledMethods, expect), prompt: role.prompt(ctx),
         model: ref.model, effort: ref.effort, signal: controller.signal,
         meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: s.currentNodeId, nextNodeId: nextNodeId(s) },
         ...(draft ? { onDraft: draft.push } : {}),

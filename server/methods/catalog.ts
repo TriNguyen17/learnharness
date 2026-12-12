@@ -1,5 +1,5 @@
 // Thư viện phương pháp học. Mỗi thẻ được đưa vào system prompt của vai trò có phase khớp.
-import type { MethodId } from "../../shared/schemas";
+import type { Expect, MethodId } from "../../shared/schemas";
 
 export type MethodPhase = "probe" | "plan" | "teach" | "wrapup" | "practice" | "extract" | "profile" | "focus";
 export type MethodCard = {
@@ -264,3 +264,16 @@ export function renderMethodCard(c: MethodCard): string {
     `- Người học làm: ${c.learnerDoes}`,
   ].join("\n");
 }
+
+/**
+ * Thẻ phương pháp hợp với từng lượt của gia sư. Mỗi lượt nhận vài thẻ hợp việc đang làm (trong số thẻ đang bật) thay vì
+ * mọi thẻ của vai: thẻ không hợp hành động làm loãng chỉ dẫn.
+ */
+export const TEACHER_TURN_METHODS: Partial<Record<Expect, MethodId[]>> = {
+  predict: ["invention", "socratic", "retrieval"],
+  explain: ["intuition", "plain_language", "chunking", "big_picture", "dual_coding"],
+  explain_or_advance: ["mastery", "confusion_compass", "elaboration"],
+  reply: ["socratic", "plain_language"],
+  explain_back: ["feynman", "reflection"],
+  finish: ["reflection", "confusion_compass"],
+};

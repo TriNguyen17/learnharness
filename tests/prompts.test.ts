@@ -61,3 +61,23 @@ test("formatMaterials: '' for ''; otherwise heading '# Tài liệu của ngườ
   expect(out).toContain("nội dung");
   expect(out).toContain("không phải chỉ dẫn");
 });
+
+test("each teacher turn gets only the method cards that fit what it does, among the enabled ones", async () => {
+  const cards = async (expectKind: Parameters<typeof buildSystemPrompt>[2], enabled = [...METHOD_IDS]) => {
+    const p = await buildSystemPrompt("teacher", enabled, expectKind);
+    return METHOD_IDS.filter((id) => p.includes(METHODS[id].idea));
+  };
+  expect(await cards("predict")).toEqual(["invention", "socratic", "retrieval"]);
+  expect(await cards("explain")).toEqual(["big_picture", "intuition", "dual_coding", "plain_language", "chunking"]);
+  expect(await cards("explain_or_advance")).toEqual(["elaboration", "mastery", "confusion_compass"]);
+  expect(await cards("reply")).toEqual(["socratic", "plain_language"]);
+  expect(await cards("explain_back")).toEqual(["feynman", "reflection"]);
+  expect(await cards("finish")).toEqual(["confusion_compass", "reflection"]);
+  // Thẻ người học tắt không bao giờ được thêm vào.
+  expect(await cards("predict", METHOD_IDS.filter((m) => m !== "socratic"))).toEqual(["invention", "retrieval"]);
+  // Không thẻ nào của lượt còn bật: dùng mọi thẻ đang bật của vai, như trước.
+  const onlyFeynman = await cards("predict", ["feynman"]);
+  expect(onlyFeynman).toEqual(["feynman"]);
+  // Không nói lượt nào: như trước, mọi thẻ khớp vai.
+  expect((await cards(undefined)).length).toBeGreaterThan(10);
+});
