@@ -25,6 +25,9 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   const sameAs = new Map(x.same.filter((s) => byId.has(s.id)).map((s) => [s.key, s.id]));
   const keyToId = new Map<string, string>();
   const touched = new Set<string>();
+  // Mệnh đề đã có trước lần gộp này mà chưa được chính lần này chạm tới: chỉ những mệnh đề này nhận thêm nodeEvidence.
+  const before = new Set(g.claims.map((c) => c.id));
+  const hitNow = new Set<string>();
   let added = 0;
   for (const n of x.claims) {
     const src = { sessionId: x.sessionId, nodeId: n.nodeId, eventId: n.eventId, note: n.note ?? null };
@@ -40,6 +43,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
         hit.evidence.recent = [...(hit.evidence.recent ?? []), n.evidence.correct / n.evidence.total >= SOLID_RATIO].slice(-RECENT_KEEP);
       }
       hit.updatedAt = now;
+      hitNow.add(hit.id);
       keyToId.set(n.key, hit.id);
       touched.add(hit.id);
       continue;
@@ -55,6 +59,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
   for (const ne of x.nodeEvidence ?? []) {
     if (!ne.total || !x.sessionId) continue;
     for (const c of claims) {
+      if (!before.has(c.id) || hitNow.has(c.id)) continue;
       if (!c.sources.some((src) => src.sessionId === x.sessionId && src.nodeId === ne.nodeId)) continue;
       c.evidence.correct += ne.correct;
       c.evidence.total += ne.total;

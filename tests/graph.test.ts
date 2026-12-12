@@ -219,7 +219,8 @@ test("a mid-lesson extraction only accepts claims of the steps it covers, not of
   });
   const out = (nodeId: string | null) => ({ claims: [{ key: "k1", text: "Mệnh đề", kind: "concept", nodeId }], same: [], inferences: [] });
   expect(extractor.check(ctx(s), out("a") as never)).toEqual([]);
-  expect(extractor.check(ctx(s), out(null) as never)).toEqual([]);
+  // Giữa buổi chưa có tổng kết: mệnh đề không thuộc bước nào cũng bị từ chối.
+  expect(extractor.check(ctx(s), out(null) as never).join()).toContain("nodeId");
   expect(extractor.check(ctx(s), out("b") as never).join()).toContain("b");
   expect(extractor.check(ctx(s), out("c") as never).join()).toContain("c");
 });
@@ -233,7 +234,7 @@ test("an old mark left in the middle of a step still counts that step's check, o
   });
   const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề C", kind: "fact", nodeId: "c" }], same: [], inferences: [] });
   expect(r.extraction?.claims[0]).toMatchObject({ nodeId: "c", eventId: "ec", evidence: { correct: 0, total: 1 } });
-  expect(r.extraction?.nodeEvidence).toEqual([{ nodeId: "b", correct: 1, total: 1 }]);
+  expect(r.extraction?.nodeEvidence).toEqual([{ nodeId: "b", correct: 1, total: 1 }, { nodeId: "c", correct: 0, total: 1 }]);
   const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
   const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
   expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 1 });
@@ -255,4 +256,31 @@ test("the demo extractor only returns claims of the steps listed in its prompt",
   expect(out.inferences).toEqual([]);
   const all = demoResponder(req("# Các bước đã học\n- n1: A — a\n- n2: B — b\n- n3: C — c\n") as never) as { claims: unknown[] };
   expect(all.claims).toHaveLength(4);
+});
+
+test("the closing extraction must still return claims while new lessons are left, even after a mid-lesson write", () => {
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", true)] });
+  expect(extractor.check(ctx(s), { claims: [], same: [], inferences: [] } as never).length).toBeGreaterThan(0);
+});
+
+test("a claim with no step (nodeId null) is only accepted when the part being written has the closing summary", () => {
+  const mid = makeSession({ id: "s1", phase: "teach", currentNodeId: "b", completedNodeIds: ["a"], plan: threeNodes,
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.q("pb", "b", "pb1", "predict")] });
+  const out = { claims: [{ key: "k1", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: null }], same: [], inferences: [] };
+  expect(extractor.check(ctx(mid), out as never).join()).toContain("nodeId");
+  expect(extractor.check(ctx(learned()), out as never)).toEqual([]);
+});
+
+test("an old step's claims also get the check result when the step was taught again and new claims were written for it", () => {
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", false),
+      { ...ev.ex("eb2", "b"), isRepair: true }, ev.q("qb2", "b", "cb2"), ev.a("ab2", "cb2", true)],
+  });
+  const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề B mới", kind: "fact", nodeId: "b" }], same: [], inferences: [] });
+  const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
+  const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
+  expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 2 });
+  expect(m.graph.claims.find((c) => c.id === "new")!.evidence).toMatchObject({ correct: 1, total: 2 });
 });

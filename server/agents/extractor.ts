@@ -108,13 +108,19 @@ export const extractor: Role<ExtractTurn> = {
     const errs: string[] = [];
     const nodeIds = new Set(ctx.session.plan?.nodes.map((n) => n.id) ?? []);
     const allowed = stepsInWindow(ctx.session);
-    // Phần học đã ghi hết từ giữa buổi: lần ghi cuối có thể không thêm mệnh đề nào.
-    if (!out.claims.length && !ctx.session.graphedThrough) errs.push("Cần ít nhất 1 mệnh đề.");
+    const fresh = freshEvents(ctx.session).events;
+    // Kết quả rỗng chỉ hợp lệ khi phần đang ghi không còn bài giảng nào (đã ghi hết từ giữa buổi).
+    if (!out.claims.length && fresh.some((e) => e.type === "explanation")) errs.push("Cần ít nhất 1 mệnh đề: phần đang ghi còn bài giảng chưa rút.");
     if (out.claims.length > MAX_CLAIMS) errs.push(`Tối đa ${MAX_CLAIMS} mệnh đề.`);
+    // Mệnh đề không thuộc bước nào chỉ đến từ phần tổng kết; giữa buổi chưa có tổng kết thì không có mệnh đề như vậy.
+    const fromSummary = !ctx.session.plan || fresh.some((e) => e.type === "finish");
     for (const c of out.claims) {
-      if (c.nodeId === null) continue;
+      if (c.nodeId === null) {
+        if (!fromSummary) errs.push(`Mệnh đề "${c.text.slice(0, 60)}" có nodeId: null nhưng phần đang ghi chưa có tổng kết; mỗi mệnh đề phải thuộc một bước đã học (${[...allowed].join(", ") || "không có"}), hoặc bỏ mệnh đề đó.`);
+        continue;
+      }
       if (!nodeIds.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} không có trong lộ trình.`);
-      else if (!allowed.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} không thuộc phần đang ghi (chỉ các bước: ${[...allowed].join(", ") || "không có"}); bỏ mệnh đề của bước đó hoặc để nodeId: null.`);
+      else if (!allowed.has(c.nodeId)) errs.push(`nodeId ${c.nodeId} không thuộc phần đang ghi (chỉ các bước: ${[...allowed].join(", ") || "không có"}); bỏ mệnh đề của bước đó.`);
     }
     errs.push(...extractionErrors(out, new Set(ctx.related?.map((c) => c.id) ?? [])));
     return errs;
@@ -125,8 +131,9 @@ export const extractor: Role<ExtractTurn> = {
     for (const e of freshEvents(s).events) if (e.type === "explanation") lastExplanation.set(e.nodeId, e.id);
     // Chỉ đếm câu kiểm tra trả lời trong phần ghi lần này, để một câu không bị tính hai lần vào mức hiểu.
     const ev = evidenceByNode(s);
-    const claimed = new Set(out.claims.map((c) => c.nodeId).filter((x): x is string => !!x));
-    const nodeEvidence = [...ev].filter(([nodeId, e]) => !claimed.has(nodeId) && e.total > 0).map(([nodeId, e]) => ({ nodeId, ...e }));
+    // Kết quả câu kiểm tra của từng bước cũng cộng cho các mệnh đề đã ghi từ trước của bước đó (mergeExtraction không cộng
+    // hai lần cho mệnh đề vừa được lần này chạm tới).
+    const nodeEvidence = [...ev].filter(([, e]) => e.total > 0).map(([nodeId, e]) => ({ nodeId, ...e }));
     const extraction: Extraction = {
       sessionId: s.id,
       claims: out.claims.map((c) => ({
