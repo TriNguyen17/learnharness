@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { depths, inferencesOf, mastery, premisesOf, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { depths, inferencesOf, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -182,4 +182,23 @@ test("mergeExtraction keeps A ∧ B ⟹ C as one step, skips a repeated step, an
 
 test("parseHash knows the overview page", () => {
   expect(parseHash("#/overview")).toEqual({ name: "overview" });
+});
+
+test("removeClaims drops a whole reasoning step when one of its premises goes, so A ∧ B ⟹ C never becomes B ⟹ C", () => {
+  const mk = (id: string) => ({ id, text: id, kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" });
+  const g: GraphData = {
+    version: 1,
+    claims: ["A", "B", "C", "D", "E", "F", "G", "H"].map(mk),
+    edges: [
+      { from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" },
+      { from: "D", to: "C" },
+      { from: "E", to: "H", inf: "i2" }, { from: "F", to: "H", inf: "i2" }, { from: "G", to: "H", inf: "i2" },
+      { from: "B", to: "G" },
+    ],
+  };
+  const r = removeClaims(g, new Set(["A", "F"]));
+  expect(r.claims.map((c) => c.id)).toEqual(["B", "C", "D", "E", "G", "H"]);
+  expect(r.edges).toEqual([{ from: "D", to: "C" }, { from: "B", to: "G" }]);
+  expect(inferencesOf(r.edges).map((x) => `${x.premises.join("∧")}>${x.conclusion}`)).toEqual(["D>C", "B>G"]);
+  expect([...r.touched].sort()).toEqual(["B", "C", "E", "G", "H"]);
 });

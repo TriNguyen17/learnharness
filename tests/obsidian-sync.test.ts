@@ -306,3 +306,16 @@ test("a claim note that cannot be read is reported and kept, never offered for d
     await chmod(path, 0o644);
   }
 });
+
+test("deleting a premise note of A ∧ B ⟹ C removes the whole step: C's note no longer lists B as enough on its own", async () => {
+  const D = claim("dddddd444", "Hàm khả vi tại một điểm thì liên tục tại điểm đó");
+  const t = await setup({ version: 1, claims: [A, B, C, D], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }, { from: D.id, to: B.id }], notes: {} });
+  await t.sync.exportClaims([D.id]);
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  await t.sync.resolveDeletes([A.id], "delete");
+  const g = await t.graph.load();
+  expect(g.claims.map((c) => c.id)).toEqual([B.id, C.id, D.id]);
+  expect(g.edges).toEqual([{ from: D.id, to: B.id }]);
+  expect(await readFile(await t.pathOf(C.id), "utf8")).not.toContain("## Tiền đề");
+});

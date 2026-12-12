@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
+import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NOTES, PROFILE_FILE, SESSIONS,
@@ -396,12 +396,10 @@ export class ObsidianSync implements Exporter {
       const errors: string[] = [];
       if (chosen.length && action === "delete") {
         const gone = new Set(chosen);
+        // Bỏ trọn bước suy luận mất tiền đề, không để lại một bước thiếu tiền đề (suy luận sai).
         const neighbors = await this.d.graph.change((g) => {
-          const near = g.edges.filter((e) => gone.has(e.from) !== gone.has(e.to)).map((e) => (gone.has(e.from) ? e.to : e.from));
-          return {
-            graph: { ...g, claims: g.claims.filter((c) => !gone.has(c.id)), edges: g.edges.filter((e) => !gone.has(e.from) && !gone.has(e.to)) },
-            out: [...new Set(near)],
-          };
+          const r = removeClaims(g, gone);
+          return { graph: { ...g, claims: r.claims, edges: r.edges }, out: r.touched };
         });
         await this.d.cards.unlinkClaims(chosen);
         for (const id of chosen) delete st.claims[id];

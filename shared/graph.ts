@@ -54,6 +54,25 @@ export function inferencesOf(edges: Edge[]): Inference[] {
   return out;
 }
 
+/**
+ * Xóa các mệnh đề `gone`. Cạnh chạm tới chúng bị bỏ; một bước suy luận (cùng `inf`, cùng kết luận) mất một tiền đề thì bỏ cả
+ * bước, vì phần còn lại là một suy luận khác: từ "x > 0 ∧ x² = 4 ⟹ x = 2" bỏ "x > 0" thì còn "x² = 4 ⟹ x = 2", sai.
+ * touched: mệnh đề còn lại bị mất cạnh (cần ghi lại note của chúng).
+ */
+export function removeClaims(g: { claims: Claim[]; edges: Edge[] }, gone: Set<string>): { claims: Claim[]; edges: Edge[]; touched: string[] } {
+  const broken = new Set(g.edges.filter((e) => e.inf && gone.has(e.from)).map((e) => `${e.inf}>${e.to}`));
+  const edges: Edge[] = [];
+  const touched = new Set<string>();
+  for (const e of g.edges) {
+    if (!gone.has(e.from) && !gone.has(e.to) && !(e.inf && broken.has(`${e.inf}>${e.to}`))) {
+      edges.push(e);
+      continue;
+    }
+    for (const id of [e.from, e.to]) if (!gone.has(id)) touched.add(id);
+  }
+  return { claims: g.claims.filter((c) => !gone.has(c.id)), edges, touched: [...touched] };
+}
+
 /** Khóa so trùng của một bước suy luận: tập tiền đề (không kể thứ tự) và kết luận. */
 export const inferenceKey = (premises: string[], conclusion: string): string => `${[...new Set(premises)].sort().join("&")}>${conclusion}`;
 
