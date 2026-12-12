@@ -501,12 +501,16 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await subjects.addMaterial(id, m), 201);
   });
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
-  /** Dọn mệnh đề và thẻ của một môn đã gỡ: chúng vẫn giữ, thành "chưa xếp môn"; dọn xong thì môn ra khỏi danh sách "đang xóa". */
+  /**
+   * Dọn mệnh đề, thẻ và kho tài liệu của một môn đã gỡ: mệnh đề và thẻ vẫn giữ, thành "chưa xếp môn"; dọn xong thì môn ra
+   * khỏi danh sách "đang xóa".
+   */
   const clearSubjectRefs = async (id: string) => {
     await graphStore.change((g) => (g.claims.some((x) => x.subjectId === id)
       ? { graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }
       : { graph: g, out: null }));
     await cards.clearSubject(id);
+    await subjects.removeMaterials(id);
     await subjects.finishRemove(id);
   };
   // Lần xóa môn trước bị cắt ngang (lỗi ghi, tắt server): dọn nốt khi server chạy.

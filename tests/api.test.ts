@@ -670,3 +670,15 @@ test("a card is not created for a claim that was deleted meanwhile, nor left in 
   t.orch.subjects.exists = realExists;
   expect((await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id).subjectId).toBeNull();
 });
+
+test("a subject whose library files could not be removed stays listed as being deleted, and is cleaned on the next try", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const realRm = t.orch.subjects.removeMaterials.bind(t.orch.subjects);
+  let fail = true;
+  t.orch.subjects.removeMaterials = (async (id: string) => { if (fail) { fail = false; throw Object.assign(new Error("EBUSY: materials"), { code: "EBUSY" }); } return realRm(id); }) as typeof realRm;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(500);
+  expect((await t.orch.subjects.load()).deleting).toEqual([sub.id]);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  expect((await t.orch.subjects.load()).deleting).toEqual([]);
+});

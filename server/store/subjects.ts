@@ -101,10 +101,9 @@ export class SubjectStore {
   }
 
   /**
-   * Xóa môn, gỡ các buổi khỏi môn và xóa kho tài liệu của môn; id vào danh sách "đang xóa" cho tới khi nơi gọi dọn xong mệnh
-   * đề và thẻ (finishRemove). Gỡ môn trước khi dọn: từ lúc này không gì mới gán được vào môn (mọi nơi gán đều kiểm môn còn).
-   * Môn không còn mà đang trong danh sách "đang xóa" (lần xóa trước bị cắt ngang): không lỗi, để nơi gọi dọn tiếp. Lỗi khi
-   * xóa file chỉ ghi log.
+   * Xóa môn, gỡ các buổi khỏi môn; id vào danh sách "đang xóa" cho tới khi nơi gọi dọn xong kho tài liệu (removeMaterials),
+   * mệnh đề và thẻ (finishRemove). Gỡ môn trước khi dọn: từ lúc này không gì mới gán được vào môn (mọi nơi gán đều kiểm môn còn).
+   * Môn không còn mà đang trong danh sách "đang xóa" (lần xóa trước bị cắt ngang): không lỗi, để nơi gọi dọn tiếp.
    */
   async remove(id: string): Promise<void> {
     await this.change((f) => {
@@ -116,7 +115,11 @@ export class SubjectStore {
       for (const [k, v] of Object.entries(f.assignments)) if (v === id) delete f.assignments[k];
       f.deleting = [...f.deleting, id];
     });
-    await deleteAllMaterials(this.dir, subjectOwner(id)).catch((e) => console.error(`Không xóa được kho tài liệu của môn ${id}:`, e));
+  }
+
+  /** Xóa kho tài liệu của một môn đã gỡ; lỗi thì ném, để môn còn trong danh sách "đang xóa" và lần sau xóa lại. */
+  removeMaterials(id: string): Promise<void> {
+    return deleteAllMaterials(this.dir, subjectOwner(id));
   }
 
   /** Đã dọn xong mệnh đề và thẻ của môn đã xóa. */
