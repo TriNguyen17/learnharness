@@ -287,14 +287,17 @@ test("an old step's claims also get the check result when the step was taught ag
   expect(m.graph.claims.find((c) => c.id === "new")!.evidence).toMatchObject({ correct: 1, total: 2 });
 });
 
-test("claims are merged by text only when they say the same thing: letter case in formulas and Vietnamese accents count", () => {
+test("claims are merged by text only when they say the same thing: letter case and Vietnamese accents count, spacing does not", () => {
   const ex = (texts: string[]): Extraction => ({ sessionId: "s1", claims: texts.map((text, i) => ({ key: `k${i}`, text, kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } })), same: [], inferences: [] });
   let n = 0;
   const id = () => `n${++n}`;
   const g0: GraphData = { version: 1, claims: [claim("A1", "$A$ là ma trận khả nghịch"), claim("M1", "Tốc độ của ma sát")], edges: [] };
-  const r = mergeExtraction(g0, ex(["$a$ là ma trận khả nghịch", "Tốc độ của má sát", "$A$  là ma trận khả nghịch", "tốc độ của ma sát"]), null, "now", id);
+  const r = mergeExtraction(g0, ex(["$a$ là ma trận khả nghịch", "Tốc độ của má sát", "$A$  là ma trận khả nghịch", "Tốc độ  của ma sát "]), null, "now", id);
   expect(r.graph.claims.map((c) => c.text)).toEqual(["$A$ là ma trận khả nghịch", "Tốc độ của ma sát", "$a$ là ma trận khả nghịch", "Tốc độ của má sát"]);
   expect(r.added).toBe(2);
+  // Ký hiệu viết thẳng không qua LaTeX: khác hoa/thường là khác ý (trùng ý thật thì AI đánh dấu qua same).
+  const g1: GraphData = { version: 1, claims: [claim("B1", "Ký hiệu của bit là b"), claim("A2", "A là ma trận vuông")], edges: [] };
+  expect(mergeExtraction(g1, ex(["Ký hiệu của bit là B", "a là ma trận vuông"]), null, "now", id).added).toBe(2);
 });
 
 test("the demo extractor reads steps only from its steps section and links new claims to claims written before", async () => {

@@ -1,15 +1,14 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
 import { RECENT_KEEP, SOLID_RATIO, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type GraphData } from "../shared/graph";
 /**
- * Khóa nhận diện hai câu mệnh đề là một: chuẩn hóa Unicode (NFC) và khoảng trắng, bỏ khác biệt chữ hoa/thường ở phần chữ,
- * nhưng giữ dấu tiếng Việt ("ma" khác "má") và giữ nguyên chữ hoa/thường trong công thức ("$A$" khác "$a$"). Khác với fold()
- * dùng cho tìm kiếm (bỏ dấu, chữ thường hết), vốn gộp nhầm hai mệnh đề khác nhau.
+ * Khóa nhận diện hai câu mệnh đề là một: chuẩn hóa Unicode (NFC) và khoảng trắng, giữ dấu tiếng Việt ("ma" khác "má") và
+ * chữ hoa/thường ("A là ma trận" khác "a là ma trận", "bit là b" khác "bit là B", "$A$" khác "$a$"). Chỉ bỏ khác biệt
+ * hoa/thường ở chữ cái đầu câu khi từ đầu là một từ thường (từ hai chữ cái), như "Đạo hàm…" và "đạo hàm…". Trùng ý mà khác
+ * chữ thì do AI đánh dấu qua same. Khác với fold() dùng cho tìm kiếm (bỏ dấu, chữ thường hết), vốn gộp nhầm mệnh đề khác nhau.
  */
 export function claimKey(text: string): string {
-  return text.normalize("NFC").replace(/\s+/g, " ").trim()
-    .split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$)/)
-    .map((part, i) => (i % 2 ? part : part.toLowerCase()))
-    .join("");
+  const t = text.normalize("NFC").replace(/\s+/g, " ").trim();
+  return /^\p{L}{2,}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
 }
 
 export type Extraction = {
