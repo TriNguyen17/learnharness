@@ -165,8 +165,8 @@ async function lockInChild(dir: string): Promise<string> {
 }
 
 /** Một "server master" giả (không khóa gì): tiến trình có server/main.ts trong dòng lệnh, chạy tới khi bị dừng. */
-async function fakeOldServer(env: Record<string, string>, cwd = process.cwd()) {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "server/main.ts"], { cwd, env: { ...process.env, LH_DATA_DIR: "", ...env }, stdio: "ignore" });
+async function fakeOldServer(env: Record<string, string>, cwd = process.cwd(), nodeOpts: string[] = []) {
+  const child = spawn(process.execPath, [...nodeOpts, "-e", "setInterval(() => {}, 1000)", "server/main.ts"], { cwd, env: { ...process.env, LH_DATA_DIR: "", ...env }, stdio: "ignore" });
   await new Promise((ok) => setTimeout(ok, 200));
   return { pid: child.pid!, stop: async () => { child.kill("SIGKILL"); await new Promise((ok) => child.on("exit", ok)); } };
 }
@@ -279,5 +279,17 @@ test("two new servers racing from two processes: the younger one winning the loc
   } finally {
     a.kill("SIGKILL");
     await new Promise((ok) => a.on("exit", ok));
+  }
+}, 60_000);
+
+test("an older server started with node options that take their value as the next argument (--env-file .env) is still seen", async () => {
+  for (const opts of [["--env-file", "/dev/null"], ["--env-file-if-exists", "/dev/null"], ["--disable-warning", "ExperimentalWarning"]]) {
+    const dir = await fresh();
+    const old = await fakeOldServer({ LH_DATA_DIR: dir }, process.cwd(), opts);
+    try {
+      expect(await lockInChild(dir)).toBe(`bi-chan ${old.pid}`);
+    } finally {
+      await old.stop();
+    }
   }
 }, 60_000);

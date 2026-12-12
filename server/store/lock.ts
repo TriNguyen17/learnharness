@@ -61,8 +61,22 @@ function processStart(pid: number): string | null {
   }
 }
 
-/** Tùy chọn của node nhận giá trị ở đối số kế tiếp. */
-const NODE_VALUE_OPTS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"]);
+/**
+ * Tùy chọn của node bắt buộc có giá trị, nên giá trị có thể nằm ở đối số kế tiếp (`--env-file .env`). Lấy từ `node --help`
+ * (các tùy chọn ghi `=...`), cộng -p/--print và tên cũ của --loader.
+ */
+const NODE_VALUE_OPTS = new Set([
+  "-C", "--conditions", "-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader",
+  "--env-file", "--env-file-if-exists", "--allow-fs-read", "--allow-fs-write", "--build-snapshot-config", "--cpu-prof-dir",
+  "--cpu-prof-interval", "--cpu-prof-name", "--diagnostic-dir", "--disable-proto", "--disable-warning", "--dns-result-order",
+  "--experimental-package-map", "--experimental-sea-config", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name",
+  "--heapsnapshot-near-heap-limit", "--heapsnapshot-signal", "--icu-data-dir", "--input-type", "--inspect-publish-uid",
+  "--localstorage-file", "--max-http-header-size", "--max-old-space-size-percentage",
+  "--network-family-autoselection-attempt-timeout", "--openssl-config", "--redirect-warnings", "--report-dir",
+  "--report-directory", "--report-filename", "--report-signal", "--run", "--secure-heap", "--secure-heap-min",
+  "--snapshot-blob", "--title", "--tls-cipher-list", "--tls-keylog", "--trace-event-categories", "--trace-event-file-pattern",
+  "--trace-require-module", "--unhandled-rejections", "--use-largepages", "--v8-pool-size", "--watch-kill-signal", "--watch-path",
+]);
 
 /**
  * Tiến trình có phải một server LearnHarness đang chạy không: một tiến trình node mà script nó chạy (đối số đầu tiên không
