@@ -127,3 +127,16 @@ test("serverStatusLine says DEMO, and only promises separate data when the demo 
   expect(serverStatusLine({ claude, demo: true, demoDataSeparate: true })).toBe("DEMO · dữ liệu riêng");
   expect(serverStatusLine({ claude, demo: true, demoDataSeparate: false })).toBe("DEMO · dùng LH_DATA_DIR");
 });
+
+test("no component paints text with the old dim colours directly (SVG labels included); they use the theme variables", async () => {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const root = new URL("../web/src/", import.meta.url).pathname;
+  const files = (await readdir(root, { recursive: true })).filter((f) => /\.(tsx|ts)$/.test(f));
+  const bad: string[] = [];
+  for (const f of files) {
+    const text = await readFile(join(root, f), "utf8");
+    if (/#535a67|#7a8291/i.test(text)) bad.push(f);
+  }
+  expect(bad).toEqual([]);
+});

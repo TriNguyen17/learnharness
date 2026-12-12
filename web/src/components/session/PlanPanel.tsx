@@ -83,8 +83,8 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
           <g key={n.id}>
             <title>{`${plainMath(n.title)}\n${plainMath(n.summary)}`}</title>
             {st === "current" && <circle cx={p.x} cy={p.y} r={17} fill="url(#glow)" className="plan-glow" />}
-            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
-            <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
+            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} className={st === "todo" ? "stroke-faint" : undefined} strokeWidth={1.2} />
+            <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" className={st === "todo" ? "fill-faint" : st === "current" ? "fill-bright" : "fill-muted"} fontFamily="Be Vietnam Pro, sans-serif">
               {(() => { const t = plainMath(n.title); return t.length > p.chars ? `${t.slice(0, p.chars - 1)}…` : t; })()}
             </text>
           </g>
