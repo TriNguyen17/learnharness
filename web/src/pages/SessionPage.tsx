@@ -274,7 +274,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
 
   let dock: React.ReactNode = null;
   if (s.turn.status !== "idle") {
-    dock = <TurnStatus turn={s.turn} busy={busy} onAbort={() => void api.abort(s.id)} onRetry={() => send({ type: "retry" })} />;
+    dock = <TurnStatus turn={s.turn} busy={busy} onAbort={() => api.abort(s.id)} onRetry={() => send({ type: "retry" })} />;
   } else if (s.pending) {
     const p = s.pending;
     dock = (

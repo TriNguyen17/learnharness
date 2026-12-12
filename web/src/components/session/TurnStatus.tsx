@@ -11,10 +11,11 @@ const DOING: Record<string, string> = {
 };
 
 /** Trạng thái lượt AI: dòng chữ mono có vệt sáng chạy qua, đồng hồ và nút Dừng; lỗi thì có nút Thử lại. */
-export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; onAbort: () => void; onRetry: () => void; busy: boolean }) {
+export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; onAbort: () => Promise<unknown>; onRetry: () => void; busy: boolean }) {
   const [now, setNow] = useState(Date.now());
-  // Đã bấm Dừng cho lượt này: khóa nút, tránh bấm nhiều lần trong lúc chờ lượt dừng hẳn.
+  // Đã bấm Dừng cho lượt này: khóa nút, tránh bấm nhiều lần trong lúc chờ lượt dừng hẳn. Gọi dừng lỗi thì mở lại nút.
   const [stopping, setStopping] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     if (turn.status !== "running") return;
     // Lượt mới bắt đầu: tính giờ lại ngay, không đợi tới nhịp 1 giây kế tiếp.
@@ -38,7 +39,13 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
       <span className="label-mono shrink-0">AI</span>
       <AnimatedShinyText className="flex-1 font-mono text-[12px]">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}…</AnimatedShinyText>
       <span className="tabular text-[11px] text-faint">{String(Math.floor(secs / 60)).padStart(2, "0")}:{String(secs % 60).padStart(2, "0")}</span>
-      <button type="button" disabled={stopping === turn.startedAt} onClick={() => { setStopping(turn.startedAt); onAbort(); }}
+      {stopError && <span role="alert" className="text-[11px] text-bad">{stopError}</span>}
+      <button type="button" disabled={stopping === turn.startedAt}
+        onClick={() => {
+          setStopping(turn.startedAt);
+          setStopError(null);
+          onAbort().catch((e: Error) => { setStopping(null); setStopError(`Chưa dừng được: ${e.message}`); });
+        }}
         className="flex h-6 cursor-pointer items-center gap-1 rounded-md border border-bad/40 px-2 font-mono text-[11px] text-bad transition-colors hover:bg-bad/10 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3">
         <Square />{stopping === turn.startedAt ? "Đang dừng…" : "Dừng"}
       </button>

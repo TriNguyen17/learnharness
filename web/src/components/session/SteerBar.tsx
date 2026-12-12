@@ -47,7 +47,10 @@ export function SteerBar({ s }: { s: Session }) {
         <textarea
           aria-label="Hỏi, trả lời hoặc lái bài học"
           value={text}
-          onChange={(e) => { setText(e.target.value); setError(null); }}
+          // Sửa tin sau khi đã bấm Enter (đang chờ AI xong lượt): hủy lượt gửi chờ, để không tự gửi bản đã sửa. Bấm Enter lại để gửi.
+          onChange={(e) => { setText(e.target.value); setError(null); setQueued(false); }}
+          // Đang gửi: không cho gõ thêm, kẻo phần gõ thêm bị xóa cùng tin vừa gửi.
+          readOnly={busy}
           rows={Math.min(6, Math.max(1, text.split("\n").length))}
           maxLength={4000}
           placeholder="Hỏi, trả lời hoặc lái bài học…"
