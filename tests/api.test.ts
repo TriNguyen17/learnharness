@@ -539,3 +539,19 @@ test("a session model may leave the effort empty: only the model changes", async
   expect(r.status).toBe(200);
   expect((await t.sessions.load(s.id))!.modelOverride).toEqual({ model: "sonnet", effort: null });
 });
+
+test("deleting a subject that is cut off midway can be run again and clears the claims' and cards' subject", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  const real = t.orch.graph.change.bind(t.orch.graph);
+  let fail = true;
+  t.orch.graph.change = (async (fn: Parameters<typeof real>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json"), { code: "EBUSY" }); }
+    return real(fn);
+  }) as typeof real;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(500);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+  expect((await (await t.json("GET", "/api/subjects")).json()).subjects).toEqual([]);
+});

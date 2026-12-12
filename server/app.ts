@@ -453,10 +453,19 @@ export function createApp(d: AppDeps): Hono {
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
   app.delete("/api/subjects/:id", async (c) => {
     const id = c.req.param("id");
-    await subjects.remove(id);
-    // Mệnh đề và thẻ của môn vẫn giữ, thành "chưa xếp môn".
-    await graphStore.change((g) => ({ graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }));
-    await cards.clearSubject(id);
+    // Dọn tham chiếu trước, xóa môn sau: bị cắt ngang giữa chừng thì môn vẫn còn và bấm xóa lại là dọn tiếp. Mệnh đề và thẻ
+    // của môn vẫn giữ, thành "chưa xếp môn". Môn đã mất từ một lần xóa dở trước đó thì coi như đã xóa xong.
+    const claims = await graphStore.change((g) => ({
+      graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) },
+      out: g.claims.filter((x) => x.subjectId === id).length,
+    }));
+    const cardsCleared = await cards.clearSubject(id);
+    try {
+      await subjects.remove(id);
+    } catch (e) {
+      // Môn không còn: nếu lần này vừa dọn được tham chiếu sót lại thì là hoàn tất một lần xóa dở; không thì 404 như thường.
+      if (!(e instanceof SubjectNotFound) || claims + cardsCleared === 0) throw e;
+    }
     return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {
