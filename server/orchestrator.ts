@@ -30,7 +30,7 @@ import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
-import { reviewLecture } from "./reviewer";
+import { reviewStep } from "./reviewer";
 import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
@@ -858,30 +858,47 @@ export class Orchestrator {
     }
   }
 
-  /** Soát các bài giảng mới của lượt này trước khi lưu; reviewer lỗi thì giữ bài gốc và ghi là chưa soát được. */
-  private async reviewNew(before: Session, after: Session, settings: Settings, signal: AbortSignal): Promise<Session> {
+  /**
+   * Soát bước học mới của lượt này trước khi lưu: bài giảng, tóm tắt, câu kiểm tra (cả câu đang chờ trả lời) và ý minh họa,
+   * sửa ở mọi chỗ cùng lúc. Reviewer lỗi thì giữ nguyên bước gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
+   */
+  private async reviewNew(before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
     const old = new Set(before.events.map((e) => e.id));
     let s = after;
+    let idea = illustrateIdea;
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
+      // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
+      const q = after.events.find((x) => x.type === "question" && x.role === "check" && x.nodeId === e.nodeId && !old.has(x.id));
+      if (!q || q.type !== "question") continue;
       const node = after.plan?.nodes.find((n) => n.id === e.nodeId);
       let patch: Partial<typeof e>;
+      let check = q.question;
       let usage: UsageEntry | null = null;
       try {
-        const r = await reviewLecture({ markdown: e.markdown, goal: after.goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId }, {
-          settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now,
-        });
-        patch = { markdown: r.markdown, review: r.review };
+        const r = await reviewStep({
+          markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea,
+          goal: after.goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
+        }, { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now });
+        patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
+        check = r.step.check;
+        idea = r.step.illustrateIdea;
         usage = r.usage;
       } catch (err) {
         if (signal.aborted) throw err;
         console.error("Soát bài giảng lỗi:", (err as Error).message);
         patch = { review: { status: "failed", issues: [] } };
       }
-      s = { ...s, events: s.events.map((x) => (x.id === e.id ? ({ ...x, ...patch } as typeof x) : x)), usage: usage ? [...s.usage, usage] : s.usage };
+      s = {
+        ...s,
+        events: s.events.map((x) => (x.id === e.id ? ({ ...x, ...patch } as typeof x) : x.id === q.id ? { ...x, question: check } as typeof x : x)),
+        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => (x.id === check.id ? check : x)) },
+        usage: usage ? [...s.usage, usage] : s.usage,
+      };
     }
-    return s;
+    return { session: s, illustrateIdea: idea };
   }
+
 
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
@@ -976,7 +993,14 @@ export class Orchestrator {
         }
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
-      if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);
+      // Ý minh họa gia sư đề xuất cũng được soát cùng bài giảng: vẽ theo bản đã soát.
+      const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
+      let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
+      if (roleName === "teacher" && settings.reviewLectures) {
+        const reviewed = await this.reviewNew(s, result.session, settings, controller.signal, illustrateIdea);
+        result.session = reviewed.session;
+        if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
+      }
       // Bài giảng và câu hỏi mới hiện ra lúc lưu, sau khi soát xong: thời gian trả lời được tính từ mốc này
       // (gia sư dựa vào đó để nhận ra người học trả lời quá nhanh), nên event mới mang giờ lúc này.
       const shownAt = this.now();
@@ -1003,7 +1027,7 @@ export class Orchestrator {
         if ((a.kind === "explain" || a.kind === "reply") && a.illustrate) {
           const type = a.kind === "explain" ? "explanation" : "teacher_reply";
           const ev = s.events.findLast((e) => e.type === type && !before.has(e.id));
-          if (ev) void this.illustrate(id, ev.id, undefined, { ...a.illustrate, by: "teacher" }).catch((err) => console.error(`Vẽ minh họa tự đề xuất cho buổi ${id} lỗi:`, (err as Error)?.message ?? err));
+          if (ev) void this.illustrate(id, ev.id, undefined, { ...a.illustrate, idea: illustrateIdea ?? a.illustrate.idea, by: "teacher" }).catch((err) => console.error(`Vẽ minh họa tự đề xuất cho buổi ${id} lỗi:`, (err as Error)?.message ?? err));
         }
       }
       return nxt;

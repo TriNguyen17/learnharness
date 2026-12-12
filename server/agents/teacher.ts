@@ -16,7 +16,7 @@ export function nextNodeId(s: Session): string | null {
   return topoOrder(s.plan.nodes).find((id) => id !== s.currentNodeId && !s.completedNodeIds.includes(id)) ?? null;
 }
 
-function checkQuestion(q: Parameters<typeof checkGradedChoice>[0], label: string): string[] {
+export function checkQuestion(q: Parameters<typeof checkGradedChoice>[0], label: string): string[] {
   return q.kind === "choice" ? checkGradedChoice(q, label) : checkOpen(q, label);
 }
 

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { checkLinks, isPrivateAddress, research } from "../server/researcher";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
@@ -113,7 +113,7 @@ test("research stops when cancelled while links are being checked, instead of re
 });
 
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
-async function setup(review: (req: EngineRequest) => unknown, on = true) {
+async function setup(review: (req: EngineRequest) => unknown, on = true, illustrate: { kind: "svg" | "demo"; idea: string } | null = null) {
   const dir = await mkdtemp(join(tmpdir(), "lh-ver-"));
   await saveSettings(dir, { ...DEFAULT_SETTINGS, reviewLectures: on });
   const engine = new FakeEngine((req) => {
@@ -126,7 +126,12 @@ async function setup(review: (req: EngineRequest) => unknown, on = true) {
     if (req.role === "prober") return { learnerModel: "m", action: { kind: "done", summary: "s", assessment: null } };
     if (req.role === "planner") return { learnerModel: "m", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes };
     if (req.expect === "predict") return { learnerModel: "m", questionUpdates: [], action: { kind: "predict", nodeId: "a", question: choiceQ() }, check: null };
-    return { learnerModel: "m", questionUpdates: [], action: { kind: "explain", nodeId: "a", markdown: "Đạo hàm của $x^2$ là $x$.", isRepair: false, stepSummary: "s", method: null }, check: choiceQ({ id: "k1" }) };
+    if (req.role === "illustrator") return { kind: "svg", title: "t", caption: "c", content: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" };
+    return {
+      learnerModel: "m", questionUpdates: [],
+      action: { kind: "explain", nodeId: "a", markdown: "Đạo hàm của $x^2$ là $x$.", isRepair: false, stepSummary: "Đạo hàm của $x^2$ là $x$.", method: null, illustrate },
+      check: choiceQ({ id: "k1", prompt: "Đạo hàm của $x^2$ tại $x = 3$?", options: ["3", "6", "9"], correctIndex: 0, explanation: "Vì đạo hàm là $x$." }),
+    };
   });
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
@@ -151,13 +156,54 @@ async function toExplanation(t: Awaited<ReturnType<typeof setup>>) {
   return { s, ex: s.events.findLast((e) => e.type === "explanation")! };
 }
 
+/** Bước học đã sửa: cùng lỗi công thức được sửa ở bài giảng, tóm tắt, câu kiểm tra và đáp án. */
+const fixedStep = {
+  markdown: "Đạo hàm của $x^2$ là $2x$.",
+  stepSummary: "Đạo hàm của $x^2$ là $2x$.",
+  check: { prompt: "Đạo hàm của $x^2$ tại $x = 3$?", options: ["3", "6", "9"], correctIndex: 1, explanation: "Vì đạo hàm là $2x$." },
+  illustrateIdea: null,
+};
+
 test("a lecture with an error is corrected by the reviewer before the learner sees it; usage is recorded", async () => {
-  const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "Đạo hàm của $x^2$ là $2x$." }], corrected: "Đạo hàm của $x^2$ là $2x$." }));
+  const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "Đạo hàm của $x^2$ là $2x$." }], corrected: fixedStep }));
   const { s, ex } = await toExplanation(t);
   expect(ex).toMatchObject({ markdown: "Đạo hàm của $x^2$ là $2x$.", review: { status: "fixed", issues: [{ quote: "là $x$" }] } });
   expect(s.usage.some((u) => u.role === "reviewer")).toBe(true);
   const rv = t.engine.calls.find((c) => c.role === "reviewer")!;
   expect(rv.prompt).toContain("Đạo hàm của $x^2$ là $x$.");
+});
+
+test("the reviewer checks the whole step: a wrong formula is fixed in the summary, the check question and its answer too", async () => {
+  const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "Đạo hàm của $x^2$ là $2x$." }], corrected: fixedStep }));
+  const { s, ex } = await toExplanation(t);
+  const rv = t.engine.calls.find((c) => c.role === "reviewer")!;
+  // Reviewer thấy cả tóm tắt, câu kiểm tra, các lựa chọn và đáp án đang coi là đúng.
+  expect(rv.prompt).toContain("Đạo hàm của $x^2$ tại $x = 3$?");
+  expect(rv.prompt).toContain("Vì đạo hàm là $x$.");
+  expect(ex).toMatchObject({ stepSummary: "Đạo hàm của $x^2$ là $2x$." });
+  const q = s.events.findLast((e) => e.type === "question" && e.role === "check")!;
+  expect(q.type === "question" && q.question).toMatchObject({ id: expect.any(String), kind: "choice", options: ["3", "6", "9"], correctIndex: 1, explanation: "Vì đạo hàm là $2x$." });
+  // Câu đang chờ trả lời là đúng câu đã sửa (cùng id), nên chấm theo đáp án đã sửa.
+  expect(s.pending?.questions[0]).toEqual(q.type === "question" ? q.question : null);
+});
+
+test("a correction that would break the check question (answer out of range, kind changed) is refused: the step stays as written, marked unchecked", async () => {
+  const bad = { ...fixedStep, check: { ...fixedStep.check, correctIndex: 7 } };
+  const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "sai" }], corrected: bad }));
+  const { s, ex } = await toExplanation(t);
+  expect(ex).toMatchObject({ markdown: "Đạo hàm của $x^2$ là $x$.", review: { status: "failed" } });
+  const q = s.events.findLast((e) => e.type === "question" && e.role === "check")!;
+  expect(q.type === "question" && q.question.correctIndex).toBe(0);
+});
+
+test("an illustration the teacher proposed is drawn from the reviewed idea, not the wrong one", async () => {
+  const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "sai" }], corrected: { ...fixedStep, illustrateIdea: "Vẽ $y = x^2$ và tiếp tuyến hệ số góc $2x$" } }), true, { kind: "svg", idea: "Vẽ $y = x^2$ và tiếp tuyến hệ số góc $x$" });
+  await toExplanation(t);
+  expect(t.engine.calls.find((c) => c.role === "reviewer")!.prompt).toContain("tiếp tuyến hệ số góc $x$");
+  await vi.waitFor(() => expect(t.engine.calls.some((c) => c.role === "illustrator")).toBe(true));
+  const ill = t.engine.calls.find((c) => c.role === "illustrator")!;
+  expect(ill.prompt).toContain("tiếp tuyến hệ số góc $2x$");
+  expect(ill.prompt).not.toContain("hệ số góc $x$");
 });
 
 test("reviewer failure keeps the original lecture marked as unchecked; turning reviews off skips the reviewer", async () => {
