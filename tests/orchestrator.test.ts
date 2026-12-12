@@ -948,3 +948,28 @@ test("a mid-session graph write whose session save failed is not counted again w
   expect(A.evidence.total).toBeLessThanOrEqual(1);
   expect(g.claims.some((c) => c.text === "Mệnh đề B")).toBe(true);
 });
+
+test("a graph read error at the start of a graph write does not leave the session stuck running; writing again works", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  while (!s.completedNodeIds.includes("a")) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const graph = (t.orch as unknown as { graph: GraphStore }).graph;
+  const realLoad = graph.load.bind(graph);
+  let fail = true;
+  graph.load = (async () => { if (fail) { fail = false; throw Object.assign(new Error("EIO: graph.json"), { code: "EIO" }); } return realLoad(); }) as typeof graph.load;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  // Lượt ghi đồ thị lỗi: buổi về trạng thái rảnh kèm ghi chú, bấm "Ghi vào đồ thị" lại được (không kẹt "đang chạy").
+  expect(s.turn.status).toBe("idle");
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedThrough).not.toBeNull();
+});

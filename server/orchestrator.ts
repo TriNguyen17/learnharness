@@ -894,11 +894,15 @@ export class Orchestrator {
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
   private async turn(id: string, roleName: RoleName, expect: Expect, controller: AbortController): Promise<{ role: RoleName; expect: Expect } | null> {
     let s = await this.get(id);
-    if (expect === "extract") s = skipApplied(s, (await this.graph.load()).ops ?? []);
     // Phiên trước khi áp dụng kết quả lượt này: lưu lỗi thì lưu dựa trên bản này, để Thử lại chạy lại đúng lượt hỏng.
-    const prior = s;
+    let prior = s;
     let draft: ReturnType<typeof draftSink> | null = null;
     try {
+      // Đọc đồ thị trong phạm vi bắt lỗi của lượt: đọc lỗi thì lượt báo lỗi (có Thử lại), không kẹt ở "đang chạy".
+      if (expect === "extract") {
+        s = skipApplied(s, (await this.graph.load()).ops ?? []);
+        prior = s;
+      }
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
       const calibration = computeCalibration(all);
