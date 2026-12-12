@@ -242,3 +242,34 @@ test("a practice session from the learner's own problem starts with that problem
   expect(done.events.some((e) => e.type === "exercise")).toBe(true);
   expect(done.turn.status).not.toBe("error");
 });
+
+test("Luyện tiếp keeps what the practice was about: the learner's own problem area, the picked claims and the focus", async () => {
+  const t = await setup();
+  const own = "Tính tích phân đường của 1/z quanh đường tròn đơn vị.";
+  t.queue.push({ action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=1} \\frac{dz}{z}$.", claimIds: [] } });
+  const first = await t.orch.createPracticeSession({ ownProblem: own, focus: "thiên về chứng minh", subjectId: t.sub.id });
+  await t.orch.idle(first.id);
+  // Bài tự đưa không gắn mệnh đề nào: trước đây "Luyện tiếp" gửi claimIds rỗng nên app chọn mệnh đề yếu khác.
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return { action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=2} \\frac{dz}{z-1}$.", claimIds: [] } }; });
+  const next = await t.orch.createPracticeSession({ continueOf: first.id });
+  await t.orch.idle(next.id);
+  const n = (await t.sessions.load(next.id))!;
+  expect(n.practice).toMatchObject({ claimIds: [], ownProblem: own, focus: "thiên về chứng minh" });
+  expect(n.title).toContain("Bài của tôi");
+  expect((await new SubjectStore(t.dir).load()).assignments[next.id]).toBe(t.sub.id);
+  // Đề đã làm ở buổi trước: buổi tiếp ra bài mới cùng mảng, không trình bày lại đúng đề cũ.
+  expect(prompt).toContain("cùng mảng kiến thức với bài người học tự đưa");
+  expect(prompt).not.toContain("Trình bày lại **đúng**");
+
+  t.queue.push(exercise());
+  const picked = await t.orch.createPracticeSession({ claimIds: ["c1", "c3"], focus: "chỉ bài tính" });
+  await t.orch.idle(picked.id);
+  t.queue.push(exercise());
+  const again = await t.orch.createPracticeSession({ continueOf: picked.id });
+  await t.orch.idle(again.id);
+  expect((await t.sessions.load(again.id))!.practice).toMatchObject({ claimIds: ["c1", "c3"], focus: "chỉ bài tính", ownProblem: null });
+
+  const profile = await t.orch.createProfileSession().catch(() => null);
+  if (profile) await expect(t.orch.createPracticeSession({ continueOf: profile.id })).rejects.toBeInstanceOf(InputError);
+});

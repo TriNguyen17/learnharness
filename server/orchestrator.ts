@@ -253,9 +253,10 @@ export class Orchestrator {
 
   /**
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
-   * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
+   * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn. continueOf: "Luyện tiếp" một buổi luyện, giữ đúng thứ buổi đó luyện.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null; continueOf?: string }): Promise<Session> {
+    if (i.continueOf) return this.continuePractice(i.continueOf);
     const g = await this.graph.load();
     const focus = i.focus?.trim() || null;
     const own = i.ownProblem?.trim() || null;
@@ -288,21 +289,34 @@ export class Orchestrator {
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
       goal: picked.map((c) => c.text).join("\n"), phase: "practice", modelOverride: i.model ?? null,
-      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave, focus, ownProblem: null },
+      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave, focus, ownProblem: null, ownShown: false },
     });
     if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
     return this.start(s, "coach", "exercise");
   }
 
+  /**
+   * Luyện tiếp một buổi luyện: cùng mệnh đề, trọng tâm, môn và model. Buổi của bài tự đưa (có thể không gắn mệnh đề nào)
+   * thì luyện tiếp mảng kiến thức của đề đó, bắt đầu bằng một bài mới thay vì lặp lại đề đã làm.
+   */
+  private async continuePractice(id: string): Promise<Session> {
+    const src = await this.get(id);
+    const p = src.practice;
+    if (src.kind !== "practice" || !p) throw new InputError("Chỉ luyện tiếp được một buổi luyện.");
+    const subjectId = (await this.subjects.resolver())(src);
+    if (p.ownProblem) return this.createOwnProblemSession(p.ownProblem, p.focus, p.claimIds, subjectId, src.modelOverride, true);
+    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), model: src.modelOverride });
+  }
+
   /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */
-  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null, model: SessionModel | null): Promise<Session> {
+  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null, model: SessionModel | null, ownShown = false): Promise<Session> {
     const g = await this.graph.load();
     const picked = g.claims.filter((c) => claimIds.includes(c.id)).slice(0, 10);
     const head = own.replace(/[$#*_`>\s]+/g, " ").trim();
     const title = `Bài của tôi: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}`;
     const s = this.blank("practice", title, this.now(), {
       goal: own.slice(0, 2_000), phase: "practice", modelOverride: model,
-      practice: { claimIds: picked.map((c) => c.id), level: 3, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus, ownProblem: own },
+      practice: { claimIds: picked.map((c) => c.id), level: 3, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus, ownProblem: own, ownShown },
     });
     const sid = subjectId ?? (new Set(picked.map((c) => c.subjectId)).size === 1 ? picked[0]?.subjectId ?? null : null);
     if (sid && (await this.subjects.load()).subjects.some((x) => x.id === sid)) await this.subjects.assign(s.id, sid);

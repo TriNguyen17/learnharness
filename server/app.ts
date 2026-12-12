@@ -322,7 +322,7 @@ export function createApp(d: AppDeps): Hono {
     const i = await body(c, z.strictObject({
       claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional(),
       focus: z.string().max(MAX_PRACTICE_FOCUS).optional(), ownProblem: z.string().max(MAX_OWN_PROBLEM).optional(),
-      model: SessionModel.nullable().default(null),
+      model: SessionModel.nullable().default(null), continueOf: z.string().optional(),
     }));
     await validateModel(i.model, "practice");
     return c.json(await d.orch.createPracticeSession(i), 201);

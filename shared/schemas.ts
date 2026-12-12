@@ -155,6 +155,8 @@ export const PracticeState = z.strictObject({
   focus: z.string().max(MAX_PRACTICE_FOCUS).nullable().default(null),
   /** Đề bài người học tự đưa (dán hoặc chép từ file); bài đầu tiên của buổi là đúng đề này. */
   ownProblem: z.string().max(MAX_OWN_PROBLEM).nullable().default(null),
+  /** Buổi "Luyện tiếp" của bài tự đưa: đề đã làm ở buổi trước, nên bài đầu là bài mới cùng mảng, không lặp lại đề. */
+  ownShown: z.boolean().default(false),
 });
 export type PracticeState = z.infer<typeof PracticeState>;
 

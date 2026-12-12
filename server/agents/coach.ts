@@ -53,7 +53,7 @@ export const coach: Role<CoachTurn> = {
     }
     if (closed && cur) done.push(`- ${cur.kind}, level ${cur.level}: ${cur.verdict}`);
     const lastAttempt = after.findLast((e) => e.type === "attempt");
-    const firstOwn = ctx.expect === "exercise" && !!p.ownProblem && !s.events.some((e) => e.type === "exercise");
+    const firstOwn = ctx.expect === "exercise" && !!p.ownProblem && !p.ownShown && !s.events.some((e) => e.type === "exercise");
     const task =
       firstOwn
         ? "Trình bày lại **đúng** bài người học tự đưa ở trên thành `markdown`: giữ nguyên đề, số liệu và yêu cầu; chỉ sửa định dạng (Markdown, công thức `$...$`), bỏ phần thừa như số trang hay lời giải có sẵn. Không thêm gợi ý hay lời giải. `exerciseKind` theo dạng bài; `claimIds` là các mệnh đề đang luyện mà bài dùng tới (để rỗng nếu không có)."

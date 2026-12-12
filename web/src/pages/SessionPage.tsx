@@ -166,7 +166,7 @@ function DonePanel({ s }: { s: Session }) {
   if (s.kind === "practice") {
     return <div className="flex items-center justify-between gap-4"><p className="text-[13.5px] text-muted">Đã xong buổi luyện. Kết quả đã cập nhật vào mức hiểu trong đồ thị.</p><Button variant="primary" disabled={busy} onClick={async () => {
       setBusy(true);
-      try { go(`/s/${(await api.practice({ claimIds: s.practice?.claimIds })).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
+      try { go(`/s/${(await api.practice({ continueOf: s.id })).id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
     }}><Dumbbell />Luyện tiếp</Button><ErrorNote message={error} /></div>;
   }
   if (s.kind === "profile") {
