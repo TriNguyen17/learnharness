@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
-import { topoOrder } from "../shared/plan";
+import { graphWindow, topoOrder } from "../shared/plan";
 import type {
   Calibration, EngineId, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
@@ -350,8 +350,13 @@ export class Orchestrator {
       if (s.phase !== "done") {
         // Giữa buổi: cần có bài giảng mới từ lần ghi trước, và không đè lên một lượt đang báo lỗi (người học cần nút Thử lại).
         if (s.turn.status === "error") throw new InputError("Lượt trước đang lỗi; bấm Thử lại trước khi ghi vào đồ thị.");
-        const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
-        if (!s.events.slice(i + 1).some((e) => e.type === "explanation")) throw new InputError("Chưa có bài giảng mới kể từ lần ghi trước.");
+        // Chỉ ghi các bước đã học xong; bước đang học dở chờ lần sau, cùng câu trả lời câu kiểm tra của nó.
+        const w = graphWindow(s);
+        if (!s.events.slice(w.start, w.end).some((e) => e.type === "explanation")) {
+          throw new InputError(s.events.slice(w.end).some((e) => e.type === "explanation")
+            ? "Học xong bước này rồi mới ghi được: câu kiểm tra của bước đang học được tính khi bạn trả lời."
+            : "Chưa có bài giảng mới kể từ lần ghi trước.");
+        }
       }
       return await this.start(s, "extractor", "extract");
     } finally {

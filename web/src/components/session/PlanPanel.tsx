@@ -1,6 +1,6 @@
 import { Check, FileText, Loader2, Network, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { plainMath, topoOrder } from "../../../../shared/plan";
+import { graphWindow, plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
 import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION, isMediaFile } from "../../../../shared/filetypes";
 import { api } from "../../api";
@@ -21,8 +21,10 @@ function GraphSoFar({ s }: { s: Session }) {
   const [err, setErr] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   if (s.kind !== "learn" || (s.phase !== "teach" && s.phase !== "wrapup")) return null;
-  const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
-  const fresh = s.events.slice(i + 1).filter((e) => e.type === "explanation").length;
+  // Cùng cửa sổ với server: chỉ các bước đã học xong; bước đang học dở ghi được khi xong.
+  const w = graphWindow(s);
+  const fresh = s.events.slice(w.start, w.end).filter((e) => e.type === "explanation").length;
+  const inProgress = s.events.slice(w.end).some((e) => e.type === "explanation");
   const running = s.turn.status === "running" && s.turn.role === "extractor";
   return (
     <div className="mt-3 flex flex-col gap-1.5">
@@ -32,7 +34,11 @@ function GraphSoFar({ s }: { s: Session }) {
         {running || asked ? <Loader2 className="size-3.5 animate-spin" /> : <Network className="size-3.5" />}
         {running ? "Đang rút mệnh đề phần đã học…" : "Ghi phần đã học vào đồ thị"}
       </button>
-      <p className="text-[11px] text-faint">{s.graphedThrough ? (fresh ? `${fresh} bài giảng mới chưa ghi.` : "Đã ghi hết phần đã học.") : "Cuối buổi app tự ghi; bấm để ghi sớm và luyện ngay phần này."}</p>
+      <p className="text-[11px] text-faint">
+        {fresh
+          ? s.graphedThrough ? `${fresh} bài giảng mới chưa ghi.` : "Cuối buổi app tự ghi; bấm để ghi sớm các bước đã học xong và luyện ngay."
+          : inProgress ? "Bước đang học sẽ ghi được khi bạn học xong bước đó." : s.graphedThrough ? "Đã ghi hết phần đã học." : "Cuối buổi app tự ghi vào đồ thị."}
+      </p>
       {err && <p className="text-[11px] text-bad">{err}</p>}
     </div>
   );

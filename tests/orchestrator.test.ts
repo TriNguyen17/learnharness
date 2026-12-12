@@ -691,7 +691,9 @@ test("part of a session can be written to the graph mid-lesson; the final write 
   s = (await t.sessions.load(s.id))!;
   expect(s.phase).toBe("teach");
   expect(s.graphedAt).toBeNull();
-  expect(s.graphedThrough).toBe(s.events.at(-1)!.id);
+  // Chỉ ghi các bước đã xong: mốc dừng ngay trước sự kiện đầu tiên của nút b đang học (câu đoán của b).
+  const firstB = s.events.findIndex((e) => e.type === "question" && e.nodeId === "b");
+  expect(s.graphedThrough).toBe(s.events[firstB - 1].id);
   expect(s.pending).toEqual(pendingBefore);
   expect(prompts[0]).toContain("Buổi đang học dở");
   let g = await new GraphStore(t.dir).load();
@@ -780,4 +782,38 @@ test("a lecture the teacher marks for illustration is drawn in the background an
   expect(s.events.find((e) => e.type === "illustration")).toMatchObject({ forEventId: lecture.id, kind: "svg" });
   expect(idea).toContain("Gia sư đề xuất");
   expect(s.pending?.role).toBe("check");
+});
+
+test("writing to the graph mid-lesson leaves the step in progress for later, so its pending check still counts once answered", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const prompts: string[] = [];
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Nút a đã giảng, câu kiểm tra a đang chờ, chưa nút nào xong: chưa có gì để ghi.
+  expect(s.pending?.role).toBe("check");
+  await expect(t.orch.extract(s.id)).rejects.toThrow("Học xong bước này rồi mới ghi được");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Nút a xong; nút b đã giảng và câu kiểm tra b đang chờ.
+  expect(s.currentNodeId).toBe("b");
+  expect(s.pending?.role).toBe("check");
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect(prompts[0]).toContain("Học a");
+  expect(prompts[0]).not.toContain("Học b");
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [] }; });
+  s = (await t.sessions.load(s.id))!;
+  // Trả lời câu kiểm tra b (đúng), rồi phần tổng kết.
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(prompts[1]).toContain("Học b");
+  const g = await new GraphStore(t.dir).load();
+  expect(g.claims.find((c) => c.text === "Mệnh đề B")!.evidence).toMatchObject({ correct: 1, total: 1 });
 });

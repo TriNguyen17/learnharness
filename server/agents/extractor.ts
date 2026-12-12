@@ -1,6 +1,7 @@
 // Vai extractor: sau khi buổi học xong, rút mệnh đề nguyên tử và chuỗi suy luận để nối vào đồ thị tri thức chung.
 import { claimLine } from "../../shared/graph";
-import { ExtractTurn } from "../../shared/schemas";
+import { graphWindow } from "../../shared/plan";
+import { ExtractTurn, type Session } from "../../shared/schemas";
 import type { Extraction } from "../graph";
 import { join, questionAnswers, type Role } from "./role";
 
@@ -36,10 +37,10 @@ export function extractionErrors(out: ExtractTurn, oldIds: Set<string>): string[
   return errs;
 }
 
-/** Các event sau lần rút giữa buổi gần nhất (cả buổi nếu chưa rút lần nào). */
-function freshEvents<S extends { events: { id: string }[]; graphedThrough?: string | null }>(s: S): S {
-  const i = s.graphedThrough ? s.events.findIndex((e) => e.id === s.graphedThrough) : -1;
-  return i < 0 ? s : { ...s, events: s.events.slice(i + 1) };
+/** Các event ghi ở lần này: sau lần rút giữa buổi gần nhất, tới trước bước đang học dở (xem graphWindow). */
+function freshEvents<S extends Session>(s: S): S {
+  const w = graphWindow(s);
+  return { ...s, events: s.events.slice(w.start, w.end) };
 }
 
 /** Câu kiểm tra của từng bước: số đúng / tổng (chỉ câu đã chấm). */
@@ -109,7 +110,8 @@ export const extractor: Role<ExtractTurn> = {
       same: out.same,
       inferences: out.inferences,
     };
-    const through = s.events.at(-1)?.id ?? null;
+    // Mốc mới: sự kiện cuối của phần vừa ghi; bước đang học dở (nếu có) nằm sau mốc, để lần ghi sau.
+    const through = s.events[graphWindow(s).end - 1]?.id ?? s.graphedThrough ?? null;
     // Giữa buổi chỉ ghi mốc; buổi đã xong thì đánh dấu đã ghi xong.
     return { session: { ...s, graphedThrough: through, ...(s.phase === "done" ? { graphedAt: ctx.now } : {}), updatedAt: ctx.now }, next: null, extraction };
   },
