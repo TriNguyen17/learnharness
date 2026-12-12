@@ -61,13 +61,41 @@ function processStart(pid: number): string | null {
   }
 }
 
-/** Tiến trình có phải một server LearnHarness đang chạy không (đọc dòng lệnh trong /proc). */
+/** Tùy chọn của node nhận giá trị ở đối số kế tiếp. */
+const NODE_VALUE_OPTS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"]);
+
+/**
+ * Tiến trình có phải một server LearnHarness đang chạy không: một tiến trình node mà script nó chạy (đối số đầu tiên không
+ * phải tùy chọn của node) là server/main.ts. Vỏ tsx và tsx watch (script là tsx), trình soạn thảo đang mở file (không phải
+ * node) thì không.
+ */
 function isServerProcess(pid: number): boolean {
+  let argv: string[];
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("server/main.ts");
+    argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
   } catch {
     return false;
   }
+  if (!/^node(js)?(\d+)?$/.test(argv[0]?.split("/").pop() ?? "")) return false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (NODE_VALUE_OPTS.has(a)) i++;
+    else if (!a.startsWith("-")) return a === "server/main.ts" || a.endsWith("/server/main.ts");
+  }
+  return false;
+}
+
+/** Tên socket mỗi server đời mới nghe suốt đời nó, để server khác biết nó không phải server cũ chưa có khóa. */
+const markerName = (pid: number) => `\0learnharness-server-${pid}`;
+let marker: Promise<void> | null = null;
+/** Đánh dấu tiến trình này là server đời mới (một lần mỗi tiến trình; nhân tự nhả khi tiến trình chết). */
+function markSelf(): Promise<void> {
+  marker ??= new Promise<void>((ok) => {
+    const m = createServer((c) => c.end(`${process.pid}\n`));
+    m.once("error", () => ok());
+    m.listen({ path: markerName(process.pid) }, () => { m.unref(); ok(); });
+  });
+  return marker;
 }
 
 /**
@@ -115,7 +143,7 @@ function processEnv(pid: number): Record<string, string> | null {
  * LearnHarness khởi động trước tiến trình này mà thư mục dữ liệu (suy từ biến môi trường và thư mục làm việc của nó, theo
  * cùng quy tắc dataDir) là chính thư mục này (cùng thiết bị và inode, nên mọi đường dẫn tới nó đều khớp). Bỏ qua tổ tiên
  * của tiến trình này (vỏ tsx, tsx watch đang chạy lại nó). Chỉ xét tiến trình cũ hơn: hai server mới khởi động cùng lúc
- * do khóa socket ở trên phân xử, không chặn nhau ở đây.
+ * do khóa socket ở trên phân xử, không chặn nhau ở đây; server đời mới tự đánh dấu (markSelf) nên không bị coi là server cũ.
  */
 async function olderServerOn(dir: string): Promise<number | null> {
   const mine = Number(processStart(process.pid));
@@ -128,6 +156,8 @@ async function olderServerOn(dir: string): Promise<number | null> {
     const pid = Number(name);
     if (!Number.isInteger(pid) || pid <= 0 || ancestors.has(pid) || !isServerProcess(pid)) continue;
     if (!(Number(processStart(pid)) < mine)) continue;
+    // Server đời mới (đang tranh khóa, hay vừa thua và đang thoát): khóa socket ở trên đã phân xử, không phải server cũ.
+    if ((await holderPid(markerName(pid))) !== false) continue;
     const env = processEnv(pid);
     if (!env) continue;
     try {
@@ -149,6 +179,8 @@ async function olderServerOn(dir: string): Promise<number | null> {
  * thúc; không làm tiến trình chạy tiếp chỉ vì nó.
  */
 export async function lockDataDir(dir: string, opts: { isServer?: (pid: number) => boolean } = {}): Promise<() => void> {
+  // Đánh dấu trước khi tranh khóa: server mới khác thắng khóa thì nhận ra tiến trình này là đời mới, không nhường nó.
+  await markSelf();
   const name = `\0learnharness-data-${await storeId(dir)}`;
   const server = createServer((c) => c.end(`${process.pid}\n`));
   await new Promise<void>((ok, fail) => {

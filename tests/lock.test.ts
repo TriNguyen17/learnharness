@@ -231,3 +231,49 @@ test("a real server whose port is taken by another program exits before touching
     other.close();
   }
 }, 60_000);
+
+/** Chạy một tiến trình sống tới khi bị dừng, với dòng lệnh cho trước (argv sau node) và LH_DATA_DIR = dir. */
+async function longLived(cmd: string, args: string[], dir: string) {
+  const child = spawn(cmd, args, { cwd: process.cwd(), env: { ...process.env, LH_DATA_DIR: dir }, stdio: "ignore" });
+  await new Promise((ok) => setTimeout(ok, 300));
+  return { pid: child.pid!, stop: async () => { child.kill("SIGKILL"); await new Promise((ok) => child.on("exit", ok)); } };
+}
+
+test("a launcher or watcher still waiting (tsx, tsx watch) or an editor with server/main.ts open is not taken for a server", async () => {
+  const dir = await fresh();
+  const bin = join(await fresh(), "node_modules", ".bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "tsx"), "setInterval(() => {}, 1000);\n");
+  const watcher = await longLived(process.execPath, [join(bin, "tsx"), "watch", "server/main.ts"], dir);
+  const editor = await longLived("sh", ["-c", "sleep 60", "server/main.ts"], dir);
+  try {
+    expect(await lockInChild(dir)).toBe("da-khoa");
+  } finally {
+    await watcher.stop();
+    await editor.stop();
+  }
+}, 60_000);
+
+test("two new servers racing from two processes: the younger one winning the lock is not blocked by the older one that lost", async () => {
+  const dir = await fresh();
+  // Server mới A (cũ hơn) thử khóa khi khóa đang bị giữ: thua, nhưng còn sống thêm một lúc (đang thoát).
+  const root = await fresh();
+  await mkdir(join(root, "server"));
+  await writeFile(join(root, "package.json"), '{ "type": "module" }\n');
+  const entry = join(root, "server", "main.ts");
+  await writeFile(entry, `import { lockDataDir } from ${JSON.stringify(join(process.cwd(), "server/store/lock.ts"))};\ntry { await lockDataDir(process.argv[2]); console.log("thang"); } catch { console.log("thua"); }\nsetInterval(() => {}, 1000);\n`);
+  const held = await lockDataDir(dir);
+  const a = spawn(process.execPath, ["--import", "tsx", entry, dir], { cwd: process.cwd(), env: { ...process.env, LH_DATA_DIR: dir }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise<void>((ok, fail) => {
+      a.stdout.on("data", (b: Buffer) => { if (b.toString().includes("thua")) ok(); });
+      a.on("exit", (c) => fail(new Error(`A thoát (${c})`)));
+    });
+    held();
+    // Server mới B (trẻ hơn) lấy được khóa: A đang thoát là server đời mới, không phải server cũ chưa có khóa.
+    expect(await lockInChild(dir)).toBe("da-khoa");
+  } finally {
+    a.kill("SIGKILL");
+    await new Promise((ok) => a.on("exit", ok));
+  }
+}, 60_000);
