@@ -228,12 +228,26 @@ test("finishing a cut-off rename never replaces a file the learner put back at t
   expect(await readFile(tmp, "utf8")).toContain("Ghi chú riêng của tôi.");
 });
 
+test("both the old name and the temp copy of a cut-off rename are app notes: the rename stops and neither copy is lost", async () => {
+  const t = await renameSetup();
+  const { rename: mv } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const tmp = join(t.sdir, `.${t.file}.doi-ten.tmp`);
+  // Bản tạm giữ ghi chú riêng; người học khôi phục một bản khác của cùng note (cũng là note của app) ở tên cũ.
+  const original = await readFile(join(t.sdir, t.file), "utf8");
+  await mv(join(t.sdir, t.file), tmp);
+  await writeFile(join(t.sdir, t.file), original.replace("Ghi chú riêng của tôi.", "Bản tôi khôi phục."));
+  await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});
+  expect(await readFile(tmp, "utf8")).toContain("Ghi chú riêng của tôi.");
+  const all = await Promise.all((await readdir(t.sdir)).map((f) => readFile(join(t.sdir, f), "utf8")));
+  expect(all.some((x) => x.includes("Bản tôi khôi phục."))).toBe(true);
+});
+
 test("a file that appears at the new name in the middle of a rename is not replaced", async () => {
   const t = await renameSetup();
   const target = join(t.sdir, t.newFile);
   fault((fn, args) => {
     // Đúng lúc note vừa được dời sang tên tạm, người học tạo một file ở tên mới.
-    if (fn === "rename" && String(args[1]).endsWith(".doi-ten.tmp")) writeFileSync(target, "File mới của tôi.\n");
+    if (fn === "copyFile" && String(args[1]).endsWith(".doi-ten.tmp")) writeFileSync(target, "File mới của tôi.\n");
   });
   try {
     await t.sync.exportSession({ ...t.s, title: "Toán cao cấp" }).catch(() => {});

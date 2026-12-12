@@ -4,7 +4,7 @@
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash } from "node:crypto";
-import { constants, copyFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
+import { constants, copyFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
@@ -238,7 +238,8 @@ async function writeRenamed(dir: string, file: string, prevFile: string | undefi
     return { file: name, text, mtime: (await stat(path)).mtimeMs };
   };
   if (!prevFile || prevFile === file) return write(file);
-  await finishRename(dir, prevFile);
+  // Lần dời trước còn dở mà không hoàn tất được (có cả hai bản): không dời nữa, ghi vào tên cũ, để yên bản tạm.
+  if (!(await finishRename(dir, prevFile))) return write(prevFile);
   const from = join(dir, prevFile);
   const old = await readOrNull(from);
   // Note cũ không còn (người học đã xóa) hay không phải của app: ghi tên mới như một note mới, không đụng file cũ.
@@ -273,7 +274,8 @@ const renameTmp = (dir: string, prevFile: string) => join(dir, `.${prevFile}.doi
  */
 async function moveNote(dir: string, prevFile: string, file: string): Promise<boolean> {
   const tmp = renameTmp(dir, prevFile);
-  await rename(join(dir, prevFile), tmp);
+  // Bước một cũng không thay thế: một bản tạm còn sót ở đó (của lần dời dở) có thể là bản duy nhất giữ ghi chú của người học.
+  if (!(await moveNoClobber(join(dir, prevFile), tmp))) return false;
   let moved: boolean;
   try {
     moved = await moveNoClobber(tmp, join(dir, file));
@@ -287,20 +289,23 @@ async function moveNote(dir: string, prevFile: string, file: string): Promise<bo
 
 /**
  * Lần dời trước bị cắt giữa hai bước (app tắt): note nằm ở tên tạm mà tên cũ trống thì đưa về tên cũ. Chỉ "không có file"
- * (ENOENT) mới là trống; lỗi khác thì dừng. Có cả hai bản thì giữ nguyên cả hai (không ghi đè bản nào), báo trong log.
+ * (ENOENT) mới là trống; lỗi khác thì dừng. Có cả hai bản thì giữ nguyên cả hai (không ghi đè bản nào), báo trong log, và
+ * trả false: nơi gọi không được dời note lần này (dời sẽ đi qua đúng tên tạm đang giữ bản kia).
  */
-async function finishRename(dir: string, prevFile: string): Promise<void> {
+async function finishRename(dir: string, prevFile: string): Promise<boolean> {
   const tmp = renameTmp(dir, prevFile);
   const exists = (p: string) => stat(p).then(() => true, (e: NodeJS.ErrnoException) => {
     if (e.code === "ENOENT") return false;
     throw e;
   });
-  if (!(await exists(tmp))) return;
+  if (!(await exists(tmp))) return true;
   if (await exists(join(dir, prevFile))) {
     console.warn(`Obsidian: có cả "${prevFile}" và bản tạm của một lần đổi tên dở; giữ nguyên cả hai, hãy gộp tay nếu cần.`);
-    return;
+    return false;
   }
-  if (!(await moveNoClobber(tmp, join(dir, prevFile)))) console.warn(`Obsidian: không đưa được bản tạm về "${prevFile}" vì tên đó vừa có file.`);
+  if (await moveNoClobber(tmp, join(dir, prevFile))) return true;
+  console.warn(`Obsidian: không đưa được bản tạm về "${prevFile}" vì tên đó vừa có file.`);
+  return false;
 }
 
 /**
