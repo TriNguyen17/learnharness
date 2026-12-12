@@ -450,7 +450,13 @@ export class ObsidianSync implements Exporter {
       const note = userNotesOf(w.text);
       if (note) st.sessionNotes[s.id] = note;
       else delete st.sessionNotes[s.id];
+      const before = st.sessions[s.id]?.file;
       st.sessions[s.id] = { file: w.file, hash: hash(w.text), mtime: w.mtime, pre: [], post: [] };
+      // Note buổi đổi tên: các note mệnh đề có nguồn từ buổi này đang link tên cũ, đưa vào danh sách ghi lại ở lượt sau.
+      if (before && before !== w.file) {
+        const from = (await this.d.graph.load()).claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id);
+        st.dirty = [...new Set([...st.dirty, ...from.filter((id) => st.claims[id])])];
+      }
       await this.save(st);
     });
   }

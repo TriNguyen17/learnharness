@@ -543,3 +543,19 @@ test("undoing a note edit is applied even when writing the note back failed afte
   await t.sync.pull();
   expect(await keys()).toEqual([inferenceKey([A.id, B.id], C.id)]);
 });
+
+test("renaming a session rewrites the links in the claim notes that came from it", async () => {
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  const A2 = { ...A, sources: [{ sessionId: s.id, nodeId: null, eventId: null }] };
+  const t = await setup({ version: 1, claims: [A2, B, C], edges: [], notes: {} });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  await t.sync.exportSession(s);
+  await t.sync.exportClaims([A.id]);
+  expect(await readFile(await t.pathOf(A.id), "utf8")).toContain("Hiểu đạo hàm");
+  t.sessions.set(s.id, { title: "Đổi tên", createdAt: s.createdAt });
+  await t.sync.exportSession({ ...s, title: "Đổi tên" });
+  await t.sync.pull();
+  const note = await readFile(await t.pathOf(A.id), "utf8");
+  expect(note).toContain("Đổi tên");
+  expect(note).not.toContain("Hiểu đạo hàm");
+});
