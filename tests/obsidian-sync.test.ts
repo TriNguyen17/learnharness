@@ -257,6 +257,46 @@ test.each(["trailing slash", "symlink"])("the same vault keeps its last sync wit
   expect((await sync2.status()).lastSync).toBe(lastSync);
 });
 
+test("a link that now points to another vault does not carry the old vault's sync over to that vault's own path", async () => {
+  const t = await setup();
+  await t.sync.pull();
+  // Vault cũ được mở qua link; sau đó link trỏ sang vault khác, và cài đặt đổi sang đường dẫn thật của vault đó.
+  const link = join(t.dir, "link");
+  await symlink(t.vault, link, "dir");
+  const viaLink = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => link, sessions: async () => t.sessions, now: () => "2026-12-12T00:00:00.000Z" });
+  expect((await viaLink.pull()).lastSync).toBe("2026-12-12T00:00:00.000Z");
+  const other = await mkdtemp(join(tmpdir(), "lh-vault2-"));
+  await mkdir(join(other, "LearnHarness"));
+  await rm(link);
+  await symlink(other, link, "dir");
+  const moved = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => other, sessions: async () => t.sessions });
+  expect((await moved.status()).lastSync).toBeNull();
+});
+
+test("a vault path with a link followed by .. is the folder the notes would be written to, not the folder the link leads up to", async () => {
+  const t = await setup();
+  await t.sync.pull();
+  // "link/.." với link → vault/sub: stat đi theo link rồi lên cha (chính vault), còn note ghi theo đường dẫn bỏ "link/.." theo chữ.
+  await mkdir(join(t.vault, "sub"));
+  const link = join(t.dir, "link");
+  await symlink(join(t.vault, "sub"), link, "dir");
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => `${link}/..`, sessions: async () => t.sessions });
+  expect((await sync2.status()).lastSync).toBeNull();
+});
+
+test("a new vault path that cannot be checked right now keeps the old vault's sync state for when it can", async () => {
+  const t = await setup();
+  await t.sync.pull();
+  const loop = join(t.dir, "loop");
+  await symlink(join(t.dir, "loop2"), loop);
+  await symlink(loop, join(t.dir, "loop2"));
+  let vault = loop;
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => vault, sessions: async () => t.sessions });
+  await expect(sync2.pull()).rejects.toThrow(/vault/);
+  vault = t.vault + "/";
+  expect((await sync2.status()).lastSync).toBe("2026-12-11T00:00:00.000Z");
+});
+
 test("switching to another vault does not report the old vault's notes as deleted, nor the old vault's last sync", async () => {
   const t = await setup();
   await t.sync.pull();
@@ -1012,6 +1052,18 @@ test("a session note renamed only in letter case and unreadable for a moment is 
   } finally {
     await chmod(join(t.sdir, lower), 0o644);
   }
+});
+
+test("a session waiting for its note still counts while its own file cannot be read, and stops counting once it is deleted", async () => {
+  const t = await setup();
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  t.full.set(s.id, s);
+  await mkdir(join(t.vault, "LearnHarness", "Buổi học", "x.md"), { recursive: true });
+  await t.sync.exportSession(s);
+  const withLoader = (session: (id: string) => Promise<Session | null>) =>
+    new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => t.vault, sessions: async () => new Map(), session });
+  expect((await withLoader(async () => { throw new Error("EBUSY: sessions/x.json"); }).status()).waitingSessions).toBe(1);
+  expect((await withLoader(async () => null).status()).waitingSessions).toBe(0);
 });
 
 test("a new session waits until the next scan can read every note", async () => {

@@ -30,6 +30,8 @@ const StateFile = z.strictObject({
   version: z.literal(1),
   /** Vault ứng với các mục dưới đây; đổi vault thì các mục cũ không còn nghĩa. */
   vaultPath: z.string().nullable().default(null),
+  /** Định danh thư mục note của vault đó ở lần lưu gần nhất (folderId): đường dẫn mới viết khác mà cùng định danh thì vẫn vault này. */
+  vaultId: z.string().nullable().default(null),
   /** Note app đã ghi hoặc đã đọc: tên file, mã băm nội dung, mtime lúc đó. */
   claims: z.record(z.string(), Entry).default({}),
   sessions: z.record(z.string(), Entry).default({}),
@@ -422,14 +424,19 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   return { same, changed, unreadable };
 }
 
-/** Cùng một thư mục dù viết khác (dấu / cuối, hoa thường trên ổ Windows, symlink) thì không phải đổi vault. */
-async function sameVault(oldPath: string, newPath: string): Promise<boolean> {
-  if (resolve(oldPath) === resolve(newPath)) return true;
+/**
+ * Định danh (thiết bị:inode) của thư mục note của app trong vault, theo đúng đường dẫn mọi lần đọc ghi dùng (join bỏ ".." theo
+ * chữ): cùng thư mục dù đường dẫn viết khác (hoa thường trên ổ Windows, symlink). Chưa có thư mục, hay ổ không cho inode thật
+ * (0), thì null. Lỗi khác (ổ mạng chập chờn, vòng symlink) thì ném: chưa biết đó là thư mục nào.
+ */
+async function folderId(vault: string): Promise<string | null> {
   try {
-    const [a, b] = await Promise.all([stat(oldPath, { bigint: true }), stat(newPath, { bigint: true })]);
-    return a.dev === b.dev && a.ino === b.ino;
-  } catch {
-    return false;
+    const s = await stat(join(vault, DIR), { bigint: true });
+    return s.ino ? `${s.dev}:${s.ino}` : null;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw e;
   }
 }
 
@@ -465,12 +472,24 @@ export class ObsidianSync implements Exporter {
   /** Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa), kể cả giờ quét cuối. */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
+    if (st.vaultPath === null || resolve(st.vaultPath) === resolve(vault)) return { ...st, vaultPath: vault };
+    // Đường dẫn khác mà thư mục note ở đó chính là thư mục đã lưu lần trước (viết khác, qua symlink): vẫn vault này. So với định
+    // danh đã lưu, không so hai đường dẫn lúc này: link cũ có thể đã trỏ sang vault khác.
+    let id: string | null;
+    try {
+      id = await folderId(vault);
+    } catch (e) {
+      // Chưa biết là vault nào: không đổi gì, kẻo bỏ mất việc còn dở của vault cũ (note chờ ghi, chờ xóa).
+      throw new Error(`Chưa kiểm được thư mục vault "${vault}" (${(e as Error).message}); giữ nguyên trạng thái đồng bộ, sẽ thử lại.`);
+    }
+    if (id !== null && id === st.vaultId) return { ...st, vaultPath: vault };
     // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc dọn đồ thị và thẻ còn dở (không thuộc vault nào).
-    if (st.vaultPath !== null && !(await sameVault(st.vaultPath, vault))) return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
-    return { ...st, vaultPath: vault };
+    return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
   }
 
-  private save(st: State): Promise<void> {
+  private async save(st: State): Promise<void> {
+    // Kèm định danh thư mục note lúc này, để lần sau nhận ra cùng vault dù đường dẫn viết khác; chưa đọc được thì giữ cái cũ.
+    if (st.vaultPath) st.vaultId = (await folderId(st.vaultPath).catch(() => null)) ?? st.vaultId;
     return writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
   }
 
@@ -609,10 +628,11 @@ export class ObsidianSync implements Exporter {
   private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {
     const g = await this.d.graph.load();
     const byId = new Map(g.claims.map((c) => [c.id, c.text]));
-    const sessions = st.sessionExports.length ? await this.d.sessions() : null;
+    // Buổi đã bị xóa (hay không phải buổi học) thì thôi chờ; buổi đọc lỗi vẫn đang chờ, lượt sau ghi lại.
+    const waiting = await Promise.all(st.sessionExports.map((id) => this.d.session?.(id).then((s) => s?.kind === "learn", () => true) ?? true));
     return {
       enabled,
-      waitingSessions: sessions ? st.sessionExports.filter((id) => sessions.has(id)).length : 0,
+      waitingSessions: waiting.filter(Boolean).length,
       lastSync: st.lastSync,
       pendingDeletes: st.pendingDeletes.filter((id) => byId.has(id)).map((id) => ({ id, text: byId.get(id)! })),
       errors: st.errors,
