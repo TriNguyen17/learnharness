@@ -126,7 +126,7 @@ export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean;
         <button type="button" onClick={() => { setOpen(false); openSearch(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-raised/60 hover:text-text">
           <Search className="size-3.5" /><span className="flex-1 text-left">Tìm</span>
-          <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl K</kbd>
+          <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl F</kbd>
         </button>
       </div>
 

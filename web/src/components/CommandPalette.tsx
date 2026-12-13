@@ -17,7 +17,7 @@ type Item = { id: string; group: string; label: string; hint?: string; icon: Rea
 export const openSearch = () => window.dispatchEvent(new Event("lh:search"));
 
 /**
- * Ô tìm nhanh (Ctrl+K hoặc Ctrl+F): trang, môn học, buổi học, mệnh đề; gõ không dấu vẫn tìm được.
+ * Ô tìm nhanh (Ctrl+F theo lựa chọn của người dùng, Ctrl+K là phím phụ): trang, môn học, buổi học, mệnh đề; gõ không dấu vẫn tìm được.
  * cmdk lo bàn phím và chọn mục; việc lọc do app làm (bỏ dấu, giới hạn số mục mỗi nhóm), nên tắt bộ lọc của cmdk.
  */
 export function CommandPalette() {
@@ -101,7 +101,7 @@ export function CommandPalette() {
             ))}
           </CommandList>
           <div className="flex items-center gap-4 border-t border-line px-4 py-2 font-mono text-[10.5px] text-faint">
-            <span>↵ mở</span><span>↑ ↓ chọn</span><span className="ml-auto">Esc đóng · Ctrl K mở lại</span>
+            <span>↵ mở</span><span>↑ ↓ chọn</span><span className="ml-auto">Esc đóng · Ctrl F mở lại</span>
           </div>
         </Command>
       </DialogContent>
