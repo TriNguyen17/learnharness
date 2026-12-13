@@ -620,7 +620,7 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   expect(s.turn.status).toBe("idle");
   expect(s.graphedAt).toBeNull();
   expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
-  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }, { key: "k2", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: "b" }], same: [], inferences: [] });
   await t.orch.extract(s.id);
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
@@ -660,11 +660,11 @@ test("a subject deleted while a lesson's claims are being written is not left on
     }
     return r;
   };
-  t.queues.extractor.push(() => { armed = true; return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  t.queues.extractor.push(() => { armed = true; return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }, { key: "k2", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: "b" }], same: [], inferences: [] }; });
   await t.orch.extract(s.id);
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
-  expect((await t.orch.graph.load()).claims.map((c) => c.subjectId)).toEqual([null]);
+  expect((await t.orch.graph.load()).claims.map((c) => c.subjectId)).toEqual([null, null]);
 });
 
 test("stopping the graph extraction leaves the finished session idle with a note, not in an error state", async () => {
@@ -922,7 +922,7 @@ test("an extraction already written to the graph is not written again when the s
   t.queues.prober.push(probeDone());
   t.queues.planner.push(planOut());
   t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
-  const out = { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] };
+  const out = { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [] };
   t.queues.extractor.push(out, out);
   let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
   await t.orch.idle(s.id);
@@ -941,9 +941,7 @@ test("an extraction already written to the graph is not written again when the s
   s = (await t.sessions.load(s.id))!;
   expect(s.graphedAt).not.toBeNull();
   const g = await new GraphStore(t.dir).load();
-  expect(g.claims).toHaveLength(1);
-  expect(g.claims[0].sources).toHaveLength(1);
-  expect(g.claims[0].evidence.total).toBe(1);
+  expect(g.claims.map((c) => [c.sources.length, c.evidence.total])).toEqual([[1, 1], [1, 1]]);
 });
 
 test("a mid-session graph write whose session save failed is not counted again when more is learned before the next write", async () => {

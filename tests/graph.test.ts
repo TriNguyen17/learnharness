@@ -225,6 +225,19 @@ test("a mid-lesson extraction only accepts claims of the steps it covers, not of
   expect(extractor.check(ctx(s), out("c") as never).join()).toContain("c");
 });
 
+test("a step with graded check answers needs a claim of its own, or its results would reach no claim in the graph", () => {
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b"], plan: threeNodes,
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", false)],
+  });
+  const out = (...nodes: string[]) => ({ claims: nodes.map((nodeId, i) => ({ key: `k${i}`, text: `Mệnh đề ${nodeId}`, kind: "concept", nodeId })), same: [], inferences: [] });
+  expect(extractor.check(ctx(s), out("a") as never).join()).toMatch(/Bước b có câu kiểm tra/);
+  expect(extractor.check(ctx(s), out("a", "b") as never)).toEqual([]);
+  // Mệnh đề của bước b đã ghi từ trước (cùng buổi, cùng bước): kết quả của b cộng vào đó, không cần mệnh đề mới.
+  const written = claim("w1", "Mệnh đề b đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: null }] });
+  expect(extractor.check(ctx(s, [written]), out("a") as never)).toEqual([]);
+});
+
 test("an old mark left in the middle of a step still counts that step's check, on the claims already written for it", () => {
   // Bản trước ghi giữa buổi lúc câu kiểm tra b đang chờ: mốc nằm ngay tại câu hỏi đó, câu trả lời nằm sau mốc.
   const s = makeSession({
