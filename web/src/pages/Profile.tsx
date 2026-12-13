@@ -128,6 +128,13 @@ export function Profile() {
         {loaded && !profile && (
           <Card><CardContent className="pt-6 text-muted">Chưa có hồ sơ. Bấm "Bắt đầu phỏng vấn" để AI hỏi khoảng 10 phút về cách bạn học.</CardContent></Card>
         )}
+        {/* Độ tự tin tính từ các buổi đã học, không cần hồ sơ. */}
+        {loaded && !profile && !!calibration?.answered && (
+          <Card className="max-w-[500px]">
+            <CardHeader><CardTitle>Độ tự tin so với thực tế</CardTitle></CardHeader>
+            <CardContent><CalibrationCard c={calibration} /></CardContent>
+          </Card>
+        )}
         {profile && (
           <div className="grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-6">
             <div className="flex flex-col gap-6">

@@ -26,7 +26,8 @@ export function formatCalibration(c: Calibration): string {
   let largest = 15, detail = "";
   for (const b of c.bins ?? []) {
     if (b.answered < 5 || b.avgConfidence === null || b.accuracy === null) continue;
-    const gap = Math.abs(b.avgConfidence - b.accuracy);
+    // Làm tròn như số hiển thị: 71.4 − 56.4 ra 15.000000000000007, không được tính là lệch quá 15.
+    const gap = Math.round(Math.abs(b.avgConfidence - b.accuracy) * 10) / 10;
     if (gap <= largest) continue;
     largest = gap;
     detail = `Khoảng tự tin ${b.from}–${b.to}% (${b.answered} câu): tự tin trung bình ${b.avgConfidence}%, tỉ lệ đúng ${b.accuracy}%.`;

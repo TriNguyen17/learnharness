@@ -102,3 +102,8 @@ test("each teacher turn gets only the method cards that fit what it does, among 
   // Không nói lượt nào: như trước, mọi thẻ khớp vai.
   expect((await cards(undefined)).length).toBeGreaterThan(10);
 });
+
+test("formatCalibration: a band exactly 15 points off (after rounding) is not named", () => {
+  const cal = { answered: 10, avgConfidence: 57.5, accuracy: 60, gap: -2.5 };
+  expect(formatCalibration({ ...cal, bins: [{ from: 40, to: 69, answered: 7, avgConfidence: 56.4, accuracy: 71.4 }] })).toBe(formatCalibration(cal));
+});
