@@ -403,25 +403,35 @@ export function createApp(d: AppDeps): Hono {
   });
   app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
   app.delete("/api/cards/:id", async (c) => {
-    // Kết quả ôn còn chờ thì ghi vào đồ thị trước: xóa thẻ không làm mất lần ôn đó (đồ thị đang lỗi thì chưa xóa).
-    const card = (await cards.all()).find((x) => x.id === c.req.param("id"));
-    if (card) await settleReviews(card);
-    await cards.remove(c.req.param("id"));
+    // Kết quả ôn còn chờ thì ghi vào đồ thị trước: xóa thẻ không làm mất lần ôn đó (đồ thị đang lỗi thì chưa xóa). Thẻ được
+    // chấm thêm (tab khác) trong lúc đang ghi thì remove không xóa mà trả lại thẻ: ghi nốt lần chấm đó rồi xóa lại.
+    const id = c.req.param("id");
+    for (let left = await cards.remove(id); left; left = await cards.remove(id)) await settleReviews(left);
     return c.json({ ok: true });
   });
   /**
    * Ghi vào đồ thị các kết quả ôn đã lưu trong thẻ mà đồ thị chưa nhận. Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là
    * đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, nên ghi lại không cộng hai lần.
    */
-  const settleReviews = async (card: Card) => {
+  const settleReviews = async (card: Card, graphFailed?: (e: unknown) => void) => {
     for (const p of card.pending ?? []) {
-      await d.orch.recordEvidence([p.claimId], p.correct, p.op);
+      try {
+        // Theo lúc chấm, không phải lúc ghi nốt: ghi muộn vài ngày không biến lần ôn ngay sau khi học thành lần nhớ lại.
+        await d.orch.recordEvidence([p.claimId], p.correct, p.op, { source: "review", hintsUsed: 0, ...(p.at ? { at: p.at } : {}) });
+      } catch (e) {
+        if (!graphFailed) throw e;
+        return graphFailed(e);
+      }
       await cards.settled(card.id, p.op);
     }
   };
-  /** Ghi nốt mọi kết quả ôn còn chờ; một thẻ lỗi không chặn các thẻ khác. */
+  /**
+   * Ghi nốt mọi kết quả ôn còn chờ. Ghi đồ thị lỗi ở một thẻ không chặn thẻ khác; nhưng đồ thị đã nhận mà thẻ chưa bỏ được kết
+   * quả đó ra thì dừng cả lượt: các thẻ sau thêm mã thao tác, có thể đẩy mã của lần đó ra khỏi đồ thị (chỉ nhớ OPS_KEEP mã),
+   * và lần sau ghi lại thành cộng hai lần.
+   */
   const settleAll = () => cards.all()
-    .then(async (all) => { for (const x of all) await settleReviews(x).catch((e) => console.error(`Ghi nốt kết quả ôn của thẻ ${x.id} lỗi:`, e)); })
+    .then(async (all) => { for (const x of all) await settleReviews(x, (e) => console.error(`Ghi nốt kết quả ôn của thẻ ${x.id} lỗi:`, e)); })
     .catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
   // Kết quả ôn bị bỏ dở lần trước (ghi đồ thị lỗi, tắt server): ghi nốt khi server chạy.
   void settleAll();

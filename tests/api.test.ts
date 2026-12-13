@@ -8,6 +8,7 @@ import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
 import { getStatus } from "../server/status";
+import { CardStore } from "../server/store/cards";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings } from "../server/store/settings";
@@ -16,19 +17,20 @@ import { computeCalibration } from "../shared/grading";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
 
-async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })) {
+async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }), now?: () => string) {
   const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
   const engine = new FakeEngine(responder);
   const orch = new Orchestrator({
     dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
-    engineFor: () => engine, hub, exporter: null,
+    engineFor: () => engine, hub, exporter: null, now,
   });
-  const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "2.1.337", error: null } }) });
+  const cards = new CardStore(dir);
+  const app = createApp({ orch, dir, hub, cards, staticDir: null, status: async () => ({ claude: { ok: true, version: "2.1.337", error: null } }) });
   const json = (method: string, path: string, body?: unknown) =>
     app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { dir, app, orch, json, sessions, hub, engine };
+  return { dir, app, orch, json, sessions, hub, engine, cards };
 }
 const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
 
@@ -629,6 +631,82 @@ test("review results the graph missed are written when the due list is opened ag
   expect((await t.app.request(`/api/cards/${a.id}`, { method: "DELETE" })).status).toBe(200);
   expect(await total("cl1")).toBe(1);
   expect((await (await t.app.request("/api/cards")).json()).map((c: { id: string }) => c.id)).toEqual([b.id]);
+});
+
+const addClaims = (t: Awaited<ReturnType<typeof setup>>, ...ids: string[]) => t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, ...ids.map((id) => ({ id, text: id, kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }))] }, out: null }));
+
+test("a card graded again in another tab while it is being deleted is not deleted with that grade unwritten", async () => {
+  const t = await setup();
+  await addClaims(t, "cl1");
+  const card = await (await t.json("POST", "/api/cards", { front: "a", back: "a", kind: "basic", claimId: "cl1" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  let broken = true;
+  let regraded = false;
+  t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => {
+    if (broken) throw new Error("EBUSY: graph.json");
+    // Lần xóa đang ghi nốt lần ôn đầu thì tab khác chấm thẻ lần nữa, và lần ghi đồ thị của lần chấm đó lỗi.
+    if (x[2] === `review:${card.id}:1` && !regraded) {
+      regraded = true;
+      broken = true;
+      expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 1 })).status).toBeGreaterThanOrEqual(500);
+      broken = false;
+    }
+    return real(...x);
+  }) as typeof real;
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  broken = false;
+  expect((await t.app.request(`/api/cards/${card.id}`, { method: "DELETE" })).status).toBe(200);
+  expect(regraded).toBe(true);
+  expect((await t.orch.graph.load()).claims[0].evidence.total).toBe(2);
+  expect(await t.cards.all()).toEqual([]);
+});
+
+test("a review result written to the graph later keeps the time it was graded, not the time it was written", async () => {
+  let clock: string | null = null;
+  const t = await setup(undefined, () => clock ?? new Date().toISOString());
+  await addClaims(t, "cl1");
+  const card = await (await t.json("POST", "/api/cards", { front: "a", back: "a", kind: "basic", claimId: "cl1" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  let broken = true;
+  t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
+  const before = Date.now();
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  // Bốn ngày sau mới ghi được: lần ôn vẫn là lần ôn ngay hôm tạo mệnh đề, không thành lần nhớ lại sau nhiều ngày.
+  broken = false;
+  clock = new Date(before + 4 * 86_400_000).toISOString();
+  expect((await t.app.request("/api/cards/due")).status).toBe(200);
+  await vi.waitFor(async () => expect((await t.orch.graph.load()).claims[0].evidence.total).toBe(1));
+  const at = Date.parse((await t.orch.graph.load()).claims[0].evidence.log![0].at);
+  expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThan(before + 86_400_000);
+});
+
+test("when a card cannot drop a review the graph already took, the rest of that pass waits, so the graph's memory of that review is not pushed out", async () => {
+  const t = await setup();
+  await addClaims(t, "cl1", "cl2");
+  const total = async (id: string) => (await t.orch.graph.load()).claims.find((c) => c.id === id)!.evidence.total;
+  const a = await (await t.json("POST", "/api/cards", { front: "a", back: "a", kind: "basic", claimId: "cl1" })).json();
+  const b = await (await t.json("POST", "/api/cards", { front: "b", back: "b", kind: "basic", claimId: "cl2" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  let broken = true;
+  const calls: string[] = [];
+  t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { calls.push(x[0][0]); if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
+  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  broken = false;
+  calls.length = 0;
+  const settled = t.cards.settled.bind(t.cards);
+  let failed = false;
+  t.cards.settled = (async (id: string, op: string) => {
+    if (id === a.id && !failed) { failed = true; throw new Error("EBUSY: cards.json"); }
+    return settled(id, op);
+  }) as typeof settled;
+  expect((await t.app.request("/api/cards/due")).status).toBe(200);
+  await vi.waitFor(() => expect(failed).toBe(true));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(calls).toEqual(["cl1"]);
+  expect((await t.app.request("/api/cards/due")).status).toBe(200);
+  await vi.waitFor(async () => expect((await t.cards.all()).flatMap((c) => c.pending ?? [])).toEqual([]));
+  expect([await total("cl1"), await total("cl2")]).toEqual([1, 1]);
 });
 
 test("a tab that saw a demo server cannot write to a real server started on the same port, and the other way round", async () => {

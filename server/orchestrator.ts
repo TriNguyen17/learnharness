@@ -178,7 +178,7 @@ export class Orchestrator {
    * bỏ qua. Đã áp dụng kết quả ngược lại (lưu buổi lỗi, thử lại thì AI chấm khác) thì sửa lần đó cho khớp kết quả buổi lưu
    * được, không cộng thêm một lần kiểm tra.
    */
-  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed" | "mistake"> = { source: "review", hintsUsed: 0 }): Promise<void> {
+  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed" | "mistake"> & { at?: string } = { source: "review", hintsUsed: 0 }): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
     const tag = op ? `${op}=${correct ? 1 : 0}` : null;
@@ -192,7 +192,7 @@ export class Orchestrator {
       const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
         const result = correct ? "correct" : "incorrect";
         if (!flip) {
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: now, ...(mistake ? { mistake } : {}) }]) };
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: how.at ?? now, ...(mistake ? { mistake } : {}) }]) };
         }
         const recent = [...(ev.recent ?? [])];
         const i = recent.lastIndexOf(!correct);

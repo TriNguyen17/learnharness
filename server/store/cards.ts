@@ -30,9 +30,10 @@ const Card = z.strictObject({
   updatedAt: z.string(),
   /**
    * Kết quả ôn chưa ghi vào đồ thị: lưu cùng lần chấm, xóa khi đồ thị đã nhận. Ghi đồ thị lỗi (hay server tắt giữa chừng) thì
-   * lần chấm lại bị từ chối, hay lần khởi động sau, ghi nốt đúng kết quả này (mã thao tác op không cho cộng hai lần).
+   * lần chấm lại bị từ chối, hay lần khởi động sau, ghi nốt đúng kết quả này (mã thao tác op không cho cộng hai lần), theo lúc
+   * chấm at (bản cũ không có thì lấy lúc ghi).
    */
-  pending: z.array(z.strictObject({ op: z.string(), claimId: z.string(), correct: z.boolean() })).default([]),
+  pending: z.array(z.strictObject({ op: z.string(), claimId: z.string(), correct: z.boolean(), at: z.string().optional() })).default([]),
 });
 export type Card = z.infer<typeof Card> & { srs: Srs };
 const CardsFile = z.strictObject({ version: z.literal(1), cards: z.array(Card) });
@@ -89,11 +90,14 @@ export class CardStore {
     });
   }
 
-  remove(id: string): Promise<void> {
+  /** Xóa thẻ. Thẻ còn kết quả ôn chưa ghi vào đồ thị thì không xóa mà trả thẻ đó, để ghi nốt rồi xóa lại. */
+  remove(id: string): Promise<Card | null> {
     return this.change((cards) => {
       const i = cards.findIndex((x) => x.id === id);
       if (i < 0) throw new CardNotFound();
+      if (cards[i].pending?.length) return cards[i];
       cards.splice(i, 1);
+      return null;
     });
   }
 
@@ -108,7 +112,7 @@ export class CardStore {
       if (expectReps !== undefined && c.srs.reps !== expectReps) throw new ReviewConflict();
       c.srs = rateSrs(c.srs, rating, now);
       c.updatedAt = now.toISOString();
-      if (c.claimId) c.pending = [...(c.pending ?? []), { op: `review:${c.id}:${c.srs.reps}`, claimId: c.claimId, correct: rating >= 3 }];
+      if (c.claimId) c.pending = [...(c.pending ?? []), { op: `review:${c.id}:${c.srs.reps}`, claimId: c.claimId, correct: rating >= 3, at: now.toISOString() }];
       return c;
     });
   }
