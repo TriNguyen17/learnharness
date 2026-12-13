@@ -124,11 +124,13 @@ export type AdaptProposal = z.infer<typeof AdaptProposal>;
 const sample = (m?: MetricSample) => m ? `${m.value ?? "chưa có"} (n=${m.n})` : "chưa ghi nhận";
 
 // Kiểm tra cả lúc đề xuất lẫn lúc áp dụng, kể cả khi trình duyệt gửi lại dữ liệu đã sửa.
-function guardProposal(a: AdaptProposal, running: Experiment | undefined, current?: MetricSample): AdaptProposal {
+function guardProposal(a: AdaptProposal, running: Experiment | undefined, current: MetricSample | undefined, finished: number): AdaptProposal {
   if (!running) return { ...a, previousVerdict: null };
   const v = a.previousVerdict;
   if (v?.status === "inconclusive") return { ...a, experiment: null };
-  if (current && current.n < 3) {
+  // Đã thử hết số buổi mà chỉ số vẫn chưa đủ mẫu (không đo được): cho bỏ, kẻo thử nghiệm kẹt mãi và không mở được cái mới.
+  const unmeasurable = v?.status === "dropped" && finished - running.sessionsAtStart >= running.sessions;
+  if (current && current.n < 3 && !unmeasurable) {
     return { ...a, experiment: null, previousVerdict: { status: "inconclusive", reason: `Mới có ${current.n} mẫu, cần ít nhất 3 mẫu.` } };
   }
   return v ? a : { ...a, experiment: null };
@@ -156,13 +158,17 @@ export async function proposeAdaptation(
     model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, AdaptProposal, (o) => (!o.observations.length ? ["Cần ít nhất một quan sát từ số liệu."] : []));
-  return { proposal: guardProposal(res.output, running, current), usage: { at: new Date().toISOString(), role: "adapter", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage } };
+  return { proposal: guardProposal(res.output, running, current, b.finished), usage: { at: new Date().toISOString(), role: "adapter", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage } };
 }
 
 /** Áp đề xuất người học đã chọn: sửa danh sách chỉnh cách dạy, khép thử nghiệm cũ, mở thử nghiệm mới. */
 export function applyAdaptation(p: LearnerProfile, proposal: AdaptProposal, sessions: Session[], now = new Date().toISOString()): LearnerProfile {
   const running = p.experiments.find((x) => x.status === "running");
-  const a = guardProposal(proposal, running, currentMetric(running, sessions));
+  const start = Date.parse(now);
+  const before = metricsFor(sessions.filter((s) => Date.parse(s.createdAt) < start));
+  // Số buổi học đã xong (mẫu của số lần giảng lại mỗi buổi là các buổi học đã xong).
+  const finished = before.repairs_per_session.n;
+  const a = guardProposal(proposal, running, currentMetric(running, sessions), finished);
   let adj = [...p.teachingAdjustments];
   for (const c of a.changes) {
     const t = c.adjustment.trim();
@@ -176,11 +182,9 @@ export function applyAdaptation(p: LearnerProfile, proposal: AdaptProposal, sess
     return { ...x, status: verdict.status === "inconclusive" ? "running" : verdict.status, verdict: verdict.reason };
   });
   if (a.experiment) {
-    const start = Date.parse(now);
-    const before = metricsFor(sessions.filter((s) => Date.parse(s.createdAt) < start));
     experiments.push({
       id: randomUUID().slice(0, 8), ...a.experiment, baseline: before[a.experiment.metric],
-      startedAt: now, sessionsAtStart: before.repairs_per_session.n, status: "running", verdict: null,
+      startedAt: now, sessionsAtStart: finished, status: "running", verdict: null,
     });
   }
   return { ...p, teachingAdjustments: adj, experiments, adaptedAt: now, updatedAt: now };

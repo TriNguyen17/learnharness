@@ -17,6 +17,7 @@ Gọi người học là "bạn", tự xưng "mình".
   - `hints_per_attempt`: số gợi ý mỗi lần nộp bài luyện.
 - `previousVerdict`: nếu không có thử nghiệm đang chạy thì trả `null`. Nếu có, so chỉ số chính trước và trong thử nghiệm, ghi cả số mẫu (n) vào `reason`. Với thử nghiệm cũ thiếu chỉ số, dựa vào mô tả cách đo, không tự đặt số nền.
   - Dưới 3 mẫu trong thử nghiệm chỉ được trả `status: "inconclusive"` (chưa đủ dữ liệu), nêu lý do và để `experiment` là `null` để thử tiếp. Cũng làm vậy nếu số liệu chưa đủ để kết luận.
+  - Riêng khi đã học đủ số buổi mà chỉ số chính vẫn dưới 3 mẫu (không đo được, ví dụ đo bài tự giải mà không luyện bài nào): trả `dropped`, lý do nói rõ là không đo được, và đề xuất thử nghiệm mới đo bằng chỉ số đang có dữ liệu.
   - Khi đủ mẫu nhưng chưa đủ buổi, để cả hai trường là `null`.
   - Khi đủ dữ liệu và đủ buổi, chọn `kept` (giữ), `dropped` (bỏ) hoặc `adjusted` (điều chỉnh). Với `adjusted`, bắt buộc đề xuất thử nghiệm mới đã điều chỉnh trong `experiment`.
 

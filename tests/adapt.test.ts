@@ -152,6 +152,24 @@ test("compare only sessions created after start, continue below three samples an
   ]);
 });
 
+test("a metric that never gets three samples can be dropped once the planned sessions are used up, so a new experiment can start", async () => {
+  const t = await setup();
+  // Đo bằng bài tự giải nhưng không luyện bài nào: chỉ số không bao giờ có mẫu.
+  const running = { ...old, metric: "self_solved" as const, baseline: { value: null, n: 0 } };
+  await saveProfile(t.dir, { ...profile, experiments: [running] });
+  const accept = async (body: unknown) => (await t.json("POST", "/api/profile/adapt/accept", body)).json();
+  const verdict = (status: string, reason: string) => ({ ...adjustment, previousVerdict: { status, reason } });
+  const stillRunning = [{ ...running, verdict: expect.stringContaining("0 mẫu") }];
+  expect((await accept(verdict("dropped", "Không đo được"))).experiments).toEqual(stillRunning);
+  for (const id of ["b", "c", "d"]) await t.sessions.save({ ...learned(id, true, 0), createdAt: "2026-12-11T00:00:00.000Z" });
+  // Hết 3 buổi: vẫn không được kết luận giữ hay điều chỉnh khi chưa có mẫu, nhưng được bỏ.
+  expect((await accept(verdict("kept", "Tốt"))).experiments).toEqual(stillRunning);
+  expect((await accept(verdict("dropped", "Không đo được"))).experiments).toMatchObject([
+    { status: "dropped", verdict: "Không đo được" },
+    { status: "running", metric: "check_accuracy", sessionsAtStart: 4 },
+  ]);
+});
+
 test("adjusted requires a replacement experiment", () => {
   expect(AdaptProposal.safeParse({ ...adjustment, experiment: null }).success).toBe(false);
 });
