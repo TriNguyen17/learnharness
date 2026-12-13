@@ -1,5 +1,6 @@
 import { CalendarClock, CheckCircle2, ChevronDown, Dumbbell, Hand, Layers3, Library, Loader2, Map as MapIcon, Network, PencilLine, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { MIN_CALIBRATION } from "../../../shared/grading";
 import { hasLesson } from "../../../shared/graph";
 import type { ReviewItem } from "../../../shared/review";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -129,7 +130,7 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
         {calibration?.answered ? (
           <span className="normal-case tracking-normal" title="Độ tự tin trung bình so với tỉ lệ trả lời đúng">
             tự tin <span className="text-nebula">{calibration.avgConfidence}%</span> / đúng <span className="text-good">{calibration.accuracy}%</span>
-            {gap > 15 && <span className="ml-2 inline-flex items-center gap-1 text-star"><TriangleAlert className="size-3" />cảm giác hiểu chưa chắc là hiểu</span>}
+            {calibration.answered >= MIN_CALIBRATION && gap > 15 && <span className="ml-2 inline-flex items-center gap-1 text-star"><TriangleAlert className="size-3" />cảm giác hiểu chưa chắc là hiểu</span>}
           </span>
         ) : null}
         {s.kind !== "profile" && s.phase !== "done" && <span className="normal-case tracking-normal"><FocusTimer f={focus} /></span>}
@@ -213,9 +214,17 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   const [error, setError] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const answered = s?.events.filter((e) => e.type === "answer").length ?? 0;
+  // Câu mở có thể được chấm sau khi đã trả lời.
+  const graded = s?.events.filter((e) => e.type === "answer" && e.correct !== null).length ?? 0;
 
   useEffect(() => { api.methods().then((ms) => setMethods(new Map(ms.map((m) => [m.id, m])))).catch(() => {}); }, []);
-  useEffect(() => { api.profile().then((p) => setCalibration(p.calibration)).catch(() => {}); }, [answered]);
+  useEffect(() => {
+    let ignore = false;
+    api.profile().then((p) => {
+      if (!ignore) setCalibration(p.calibration);
+    }).catch(() => {});
+    return () => { ignore = true; };
+  }, [id, answered, graded]);
   // Mở từ đồ thị tri thức: cuộn tới đúng đoạn đã học thay vì xuống cuối.
   // Nhớ neo đã cuộn tới, để mở neo khác trong cùng buổi (cùng component) vẫn cuộn.
   // Trạng thái buổi đổi (AI bắt đầu hay xong lượt, có câu hỏi mới…): báo thanh bên tải lại dòng trạng thái ngay, không đợi.

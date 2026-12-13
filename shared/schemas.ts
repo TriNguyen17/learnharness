@@ -451,4 +451,5 @@ export const LearnerProfile = z.strictObject({
 });
 export type LearnerProfile = z.infer<typeof LearnerProfile>;
 
-export type Calibration = { answered: number; avgConfidence: number | null; accuracy: number | null; gap: number | null };
+export type CalibrationBin = { from: number; to: number; answered: number; avgConfidence: number | null; accuracy: number | null };
+export type Calibration = { answered: number; avgConfidence: number | null; accuracy: number | null; gap: number | null; bins?: CalibrationBin[] };
