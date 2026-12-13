@@ -9,7 +9,8 @@ export type ClaimSource = { sessionId: string | null; nodeId: string | null; eve
  * hintsUsed: số lần xin gợi ý ở bài đó (câu kiểm tra và ôn thẻ: 0). mistake: một câu nói người học sai hay kẹt ở đâu
  * (chỗ hiểu sai gia sư chấm ở câu kiểm tra, hay coach ghi khi xong bài), tối đa MAX_MISTAKE ký tự; không có thì bỏ trống.
  */
-export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "correct" | "partial" | "incorrect"; hintsUsed: number; at: string; mistake?: string };
+/** op: mã của lần ghi (bài luyện, lần ôn thẻ), để lần chấm lại sửa đúng mục của nó. */
+export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "correct" | "partial" | "incorrect"; hintsUsed: number; at: string; mistake?: string; op?: string };
 export const MAX_MISTAKE = 200;
 /** Số mục lịch sử bằng chứng giữ cho mỗi mệnh đề (mới nhất). */
 export const LOG_KEEP = 50;

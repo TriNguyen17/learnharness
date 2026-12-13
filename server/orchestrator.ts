@@ -192,13 +192,17 @@ export class Orchestrator {
       const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
         const result = correct ? "correct" : "incorrect";
         if (!flip) {
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: how.at ?? now, ...(mistake ? { mistake } : {}) }]) };
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: how.at ?? now, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
         }
+        // shortcut: recent không mang mã thao tác, nên đổi lần gần nhất có kết quả ngược lại; có lần khác cùng mệnh đề xen giữa (hai
+        // tab luyện cùng lúc) thì đổi nhầm vị trí, số lần đúng vẫn đúng. Cần chính xác thì lưu recent kèm mã.
         const recent = [...(ev.recent ?? [])];
         const i = recent.lastIndexOf(!correct);
         if (i >= 0) recent[i] = correct;
         const log = [...(ev.log ?? [])];
-        const j = log.findLastIndex((e) => e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
+        // Mục của chính lần ghi này; mục ghi trước khi có mã thì đoán là mục gần nhất cùng nguồn, chưa có mã, kết quả ngược lại.
+        let j = log.findLastIndex((e) => e.op === op);
+        if (j < 0) j = log.findLastIndex((e) => !e.op && e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
         if (j >= 0) {
           const { mistake: _old, ...rest } = log[j];
           log[j] = { ...rest, result, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };

@@ -366,6 +366,16 @@ test("practice and card results are logged with their source and the hints the l
   expect((await log()).at(-1)).toMatchObject({ source: "review", result: "correct", hintsUsed: 0 });
 });
 
+test("a re-graded exercise fixes its own history entry, even when another exercise on the same claim was logged in between", async () => {
+  const t = await setup();
+  const log = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence.log ?? [];
+  await t.orch.recordEvidence(["c2"], false, "practice:e1", { source: "practice", hintsUsed: 0, mistake: "nhầm dấu" });
+  // Bài khác cùng mệnh đề (tab khác) ghi xong trước khi bài e1 được chấm lại.
+  await t.orch.recordEvidence(["c2"], false, "practice:e2", { source: "practice", hintsUsed: 1, mistake: "quên hệ số" });
+  await t.orch.recordEvidence(["c2"], true, "practice:e1", { source: "practice", hintsUsed: 0 });
+  expect((await log()).map((e) => [e.result, e.mistake ?? null])).toEqual([["correct", null], ["incorrect", "quên hệ số"]]);
+});
+
 test("a finished exercise reports how many hints the learner asked for on it", () => {
   const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 2, hintsUsed: 3, exHints: 2, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
   const events = [
