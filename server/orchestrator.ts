@@ -6,7 +6,7 @@ import type {
   Calibration, EngineId, LectureReview, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
-import { prober, MAX_PROBE } from "./agents/prober";
+import { prober, proberExcerpts, MAX_PROBE } from "./agents/prober";
 import { profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
 import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
@@ -14,7 +14,7 @@ import { ContextBuilder } from "./context-builder";
 import { DRAFT_ROLES, draftSink } from "./draft-sink";
 
 export { draftSink };
-import { MATERIAL_BUDGET, nextNodeId, teacher } from "./agents/teacher";
+import { MATERIAL_BUDGET, nextNodeId, teacher, teacherExcerpts } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import { engineModels } from "./engines/models";
@@ -29,7 +29,7 @@ import { MAX_MISTAKE, OPS_KEEP, RECENT_KEEP, appendLog, claimLine, hasLesson, ma
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
-import { coach } from "./agents/coach";
+import { coach, coachExcerpts } from "./agents/coach";
 import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
@@ -911,7 +911,7 @@ export class Orchestrator {
    * minh họa, sửa ở mọi chỗ cùng lúc. Câu dò và câu đoán mới: soát chung một lô. Lời giải đầy đủ của coach. Reviewer lỗi thì
    * giữ nguyên bản gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
    */
-  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
+  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null, materials: RoleContext["materials"]): Promise<{ session: Session; illustrateIdea: string | null }> {
     const old = new Set(before.events.map((e) => e.id));
     let s = after;
     let idea = illustrateIdea;
@@ -923,11 +923,14 @@ export class Orchestrator {
       console.error(`Soát ${what} lỗi:`, (err as Error).message);
       return { status: "failed" as const, issues: [] };
     };
-    // Tài liệu người học tải lên: reviewer đối chiếu với các đoạn chọn theo cùng truy vấn người viết đã dùng (gia sư: bước
-    // đang dạy; câu dò: mục tiêu và bối cảnh), để không "sửa" quy ước của tài liệu và bắt được chỗ nói ngược tài liệu.
-    // Đọc tài liệu lỗi thì vẫn soát, chỉ không có tài liệu (như trước khi reviewer nhận tài liệu), không bỏ cả lần soát.
-    let mats: ReturnType<ContextBuilder["materialsFor"]> | null = null;
-    const excerpts = async (query: string) => selectExcerpts(await (mats ??= this.context.materialsFor(after).catch(() => [])), query, MATERIAL_BUDGET);
+    // Tài liệu người học tải lên: reviewer đọc đúng các đoạn người viết đã đọc ở lượt này (để không "sửa" quy ước của tài
+    // liệu và bắt được chỗ nói ngược tài liệu), cộng các đoạn theo phần mới nó soát (bước kế tiếp, đề bài) nếu khác.
+    const ctx = { session: before, materials };
+    const writer = role === "prober" ? proberExcerpts(ctx) : role === "coach" ? coachExcerpts({ ...ctx, practice: await this.context.practiceFor(before).catch(() => undefined) }) : teacherExcerpts(ctx);
+    const excerpts = async (query: string) => {
+      const more = selectExcerpts(materials, query, MATERIAL_BUDGET);
+      return writer.includes(more) ? writer : [writer, more].filter(Boolean).join("\n\n[…]\n\n");
+    };
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
       // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
@@ -941,7 +944,7 @@ export class Orchestrator {
         const r = await reviewStep({
           markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
           goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
-          materials: await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
+          materials: e.nodeId === before.currentNodeId ? writer : await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
         }, deps);
         patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
         check = r.step.check;
@@ -966,8 +969,8 @@ export class Orchestrator {
       const context = role === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
       let fixed = list, reviews: LectureReview[], usage: UsageEntry | null = null;
       try {
-        const query = role === "prober" ? `${after.goal} ${after.context}` : s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title} ${n.summary}`).join(" ") || after.goal;
-        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context, materials: await excerpts(query) }, deps));
+        const query = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title} ${n.summary}`).join(" ") || after.goal;
+        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context, materials: role === "prober" ? writer : await excerpts(query) }, deps));
       } catch (err) {
         const f = failed(err, "câu hỏi");
         reviews = list.map(() => f);
@@ -1114,7 +1117,7 @@ export class Orchestrator {
       const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
       let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
       if ((roleName === "teacher" || roleName === "prober" || roleName === "coach") && settings.reviewLectures) {
-        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea);
+        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea, ctx.materials);
         result.session = reviewed.session;
         if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
       }

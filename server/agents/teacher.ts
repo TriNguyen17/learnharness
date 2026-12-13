@@ -9,6 +9,12 @@ import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role,
 
 export const MAX_MARKDOWN = 4000;
 export const MATERIAL_BUDGET = 8000;
+/** Đoạn tài liệu gia sư đọc ở lượt này (theo bước đang dạy); reviewer đối chiếu với đúng các đoạn đó. */
+export function teacherExcerpts(ctx: Pick<RoleContext, "session" | "materials">): string {
+  const s = ctx.session;
+  const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
+  return selectExcerpts(ctx.materials, node ? `${node.title} ${node.summary}` : s.goal, MATERIAL_BUDGET);
+}
 
 /** Nút kế tiếp: nút đầu tiên theo topoOrder chưa xong và khác nút hiện tại. */
 export function nextNodeId(s: Session): string | null {
@@ -211,12 +217,11 @@ export const teacher: Role<TeachTurn> = {
   prompt(ctx) {
     const s = ctx.session;
     const node = s.plan?.nodes.find((n) => n.id === s.currentNodeId) ?? null;
-    const query = node ? `${node.title} ${node.summary}` : s.goal;
     // Phần ít đổi đứng trước, phần đổi theo từng lượt đứng sau: Gemini tự dùng lại cache theo tiền tố của prompt, nên tài
     // liệu (dài nhất, giữ nguyên suốt một bước) không bị tính lại chỉ vì độ lệch tự tin hay mô hình người học vừa đổi.
     return join([
       goalSection(s),
-      formatMaterials(selectExcerpts(ctx.materials, query, MATERIAL_BUDGET)),
+      formatMaterials(teacherExcerpts(ctx)),
       formatSources(ctx.sources),
       node ? `# Nút hiện tại: ${node.id} — ${node.title}\n${node.summary}` : "",
       ctx.priorClaims?.length

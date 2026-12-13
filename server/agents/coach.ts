@@ -3,7 +3,14 @@ import { byTime, claimLine, type Claim, type EvidenceEntry } from "../../shared/
 import { CoachTurn, type CoachVerdict, type PracticeState, type Session } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatMaterials, formatProfile, formatSources } from "./context";
-import { join, withEvents, type Role } from "./role";
+import { join, withEvents, type Role, type RoleContext } from "./role";
+
+/** Đoạn tài liệu coach dựa vào (trọng tâm, bài tự đưa, mệnh đề đang luyện); reviewer lời giải đối chiếu với đúng các đoạn đó. */
+export function coachExcerpts(ctx: Pick<RoleContext, "session" | "materials" | "practice">): string {
+  const p = ctx.session.practice;
+  const claims = ctx.practice?.claims ?? [];
+  return selectExcerpts(ctx.materials, [p?.focus ?? "", p?.ownProblem ?? "", ...claims.map((c) => c.text)].join(" "), 8_000);
+}
 
 const KIND_VI = { apply: "vận dụng", find_bug: "tìm lỗi", counterexample: "đổi giả thiết, tìm phản ví dụ", reinvent: "phát minh lại" } as const;
 const VERDICT_VI = { solved: "giải được", progress: "đang tiến", off_track: "lệch hướng", gave_up: "xem lời giải" } as const;
@@ -107,7 +114,7 @@ export const coach: Role<CoachTurn> = {
         : "",
       ctx.practice?.premises.length ? `# Tiền đề người học đã học\n${ctx.practice.premises.map((c) => `- ${c.text}`).join("\n")}` : "",
       formatProfile(ctx.profile, ctx.calibration),
-      formatMaterials(selectExcerpts(ctx.materials, [p.focus ?? "", p.ownProblem ?? "", ...claims.map((c) => c.text)].join(" "), 8_000)),
+      formatMaterials(coachExcerpts(ctx)),
       formatSources(ctx.sources),
       done.length ? `# Các bài trước\n${done.join("\n")}` : "",
       ex?.type === "exercise"

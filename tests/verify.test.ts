@@ -318,6 +318,15 @@ test("probe questions and lessons are reviewed against the excerpts of the learn
   expect(t2.engine.calls.find((c) => c.role === "reviewer" && c.expect === "review")!.prompt).toContain("Giáo trình dùng ký hiệu");
 });
 
+test("in a long material, the probe reviewer still gets the convention the prober read, not a shorter pick of its own", async () => {
+  // Quy ước nằm ở đoạn không khớp từ nào của mục tiêu: người viết (24.000 ký tự) vẫn đọc được, bản chọn 8.000 ký tự thì không.
+  const filler = Array.from({ length: 40 }, (_, i) => `Phép cộng ví dụ ${i}: ${"phép cộng hai số ".repeat(12)}`).join("\n\n");
+  const long: MaterialInput = { ...material, text: `${filler}\n\nQuy ước: log là logarit cơ số 10.` };
+  const { t } = await probed(() => ({ ok: true, issues: [], corrected: null }), "", [long]);
+  expect(t.engine.calls.find((c) => c.role === "prober")!.prompt).toContain("logarit cơ số 10");
+  expect(t.engine.calls.find((c) => c.expect === "review_questions")!.prompt).toContain("logarit cơ số 10");
+});
+
 test("a coach's full solution is reviewed against the learner's material", async () => {
   const engine = new FakeEngine(() => ({ ok: true, issues: [], corrected: null }));
   const deps = { settings: DEFAULT_SETTINGS, engineFor: () => engine, signal: new AbortController().signal, sessionId: "x", now: () => "t", author: { engine: "fake", model: null } };
