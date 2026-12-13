@@ -907,8 +907,9 @@ export class Orchestrator {
     };
     // Tài liệu người học tải lên: reviewer đối chiếu với các đoạn chọn theo cùng truy vấn người viết đã dùng (gia sư: bước
     // đang dạy; câu dò: mục tiêu và bối cảnh), để không "sửa" quy ước của tài liệu và bắt được chỗ nói ngược tài liệu.
+    // Đọc tài liệu lỗi thì vẫn soát, chỉ không có tài liệu (như trước khi reviewer nhận tài liệu), không bỏ cả lần soát.
     let mats: ReturnType<ContextBuilder["materialsFor"]> | null = null;
-    const excerpts = async (query: string) => selectExcerpts(await (mats ??= this.context.materialsFor(after)), query, MATERIAL_BUDGET);
+    const excerpts = async (query: string) => selectExcerpts(await (mats ??= this.context.materialsFor(after).catch(() => [])), query, MATERIAL_BUDGET);
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
       // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
