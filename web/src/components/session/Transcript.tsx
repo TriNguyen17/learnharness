@@ -27,14 +27,13 @@ function useClaimTexts(s: Session): ClaimTexts {
     if (!key) return;
     let live = true;
     const ids = new Set(key.split(","));
-    setT(lookupStart);
     api.graph().then(
       (g) => { if (live) setT({ status: "ready", texts: new Map(g.claims.filter((c) => ids.has(c.id)).map((c) => [c.id, c.text])), looked: ids }); },
-      () => { if (live) setT((old) => (old.status === "ready" ? { ...old, failed: true } : { status: "error" })); },
+      () => { if (live) setT((old) => (old.status === "ready" ? { ...old, failedKey: key } : { status: "error", failedKey: key })); },
     );
     return () => { live = false; };
   }, [key]);
-  return t;
+  return lookupStart(t, key);
 }
 
 /** Các mệnh đề một bài luyện nhắm tới; bấm để mở trên đồ thị. */

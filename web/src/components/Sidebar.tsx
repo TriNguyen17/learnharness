@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { Layers3, LayoutDashboard, Library, Menu, Plus, Power, Search, Settings2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Status } from "../../../server/status";
 import type { SessionSummary } from "../../../shared/summary";
 import { api, serverModeChanged } from "@/api";
@@ -119,7 +120,12 @@ export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean;
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
       </a>
       <div className="flex flex-col gap-1 px-2.5">
-        <button type="button" onClick={() => { setOpen(false); go("/"); focusGoal(); }}
+        <button type="button" onClick={() => {
+          // Ô mục tiêu chỉ nhận focus khi main đã hết inert.
+          flushSync(() => setOpen(false));
+          go("/");
+          focusGoal();
+        }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md border border-line px-2 text-[12.5px] text-text transition-colors hover:border-line-strong hover:text-bright">
           <Plus className="size-3.5" />Buổi học mới
         </button>

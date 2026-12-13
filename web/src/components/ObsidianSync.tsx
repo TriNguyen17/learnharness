@@ -23,7 +23,8 @@ function useSyncStatus(dep?: unknown) {
     return () => { gen.current++; };
   }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {
-    const g = gen.current;
+    // Trạng thái tải lúc mở trang có thể về sau kết quả thao tác.
+    const g = ++gen.current;
     setBusy(true);
     setError(null);
     try {

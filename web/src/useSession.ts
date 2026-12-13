@@ -54,6 +54,7 @@ export function useSession(id: string): { session: Session | null; connected: bo
     let wait = 1_000;
     let failures = 0;
     let stopped = false;
+    let generation = 0;
     const show = (s: Session) => {
       if (current && s.updatedAt < current.updatedAt) return;
       current = s;
@@ -76,14 +77,26 @@ export function useSession(id: string): { session: Session | null; connected: bo
         const d: Draft = JSON.parse((e as MessageEvent).data);
         if (current && stillRunning(current, d)) setDraft(d);
       });
-      src.onopen = () => { wait = 1_000; failures = 0; setConnected(true); };
+      src.onopen = () => {
+        // Khi luồng đã nối lại, GET cũ không còn phản ánh tình trạng buổi học.
+        generation++;
+        wait = 1_000;
+        failures = 0;
+        setConnected(true);
+      };
       src.onerror = () => {
         setConnected(false);
         // Mất luồng thì không còn biết hình nào đang vẽ; nối lại thì server gửi lại danh sách.
         setDrawing([]);
         // Hỏi thẳng buổi học: server báo lỗi không thử lại được (không có buổi này, file hỏng) thì dừng và báo; lấy được thì
         // hiện ngay, không đợi luồng nối lại.
-        api.session(id).then((s) => { failures = 0; show(s); }, (e) => {
+        const g = ++generation;
+        api.session(id).then((s) => {
+          if (stopped || g !== generation) return;
+          failures = 0;
+          show(s);
+        }, (e) => {
+          if (stopped || g !== generation) return;
           // Chỉ đếm lỗi máy chủ trả lời được: lúc mất mạng thì chưa biết gì về file buổi học.
           if (loadFailure(e)) failures++;
           const msg = stopReason(e, current !== null, failures);
