@@ -1,6 +1,6 @@
 import { Check, Flag, MessageCircleQuestion, Paperclip, Sparkles, Star, X } from "lucide-react";
 import type { MethodCard } from "../../../../server/methods/catalog";
-import type { Question, QuestionRole, Session, SessionEvent } from "../../../../shared/schemas";
+import type { Question, Session, SessionEvent } from "../../../../shared/schemas";
 import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
@@ -74,12 +74,12 @@ function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; ch
 
 const VERDICT_LABEL = { correct: "Đúng", partial: "Đúng một phần", incorrect: "Chưa đúng", unclear: "Chưa rõ ý" } as const;
 
-function QA({ q, role, a, methods, review = null }: { q: Question; role: QuestionRole; a: AnswerEv | null; methods: Methods; review?: LectureReview | null }) {
+function QA({ q, label, a, methods, review = null }: { q: Question; label: string; a: AnswerEv | null; methods: Methods; review?: LectureReview | null }) {
   const ans = a?.answer;
   return (
     <div className="rounded-lg border border-line bg-surface p-5">
       <div className="mb-2 flex items-center gap-2">
-        <span className="label-mono">{ROLE_LABEL[role]}</span>
+        <span className="label-mono">{label}</span>
         <MethodBadge id={q.method} methods={methods} />
         <ReviewBadge review={review} />
       </div>
@@ -278,7 +278,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
         return <Divider key={e.id} icon={<Paperclip />}>Đã đính kèm {e.material.name}</Divider>;
       case "question":
         if (pendingIds.has(e.question.id) && !answers.has(e.question.id)) return null;
-        return <QA key={e.id} q={e.question} role={e.role} a={answers.get(e.question.id) ?? null} methods={methods} review={e.review ?? null} />;
+        return <QA key={e.id} q={e.question} label={e.transfer ? "Câu vận dụng" : ROLE_LABEL[e.role]} a={answers.get(e.question.id) ?? null} methods={methods} review={e.review ?? null} />;
       case "agent_note":
         // Suy nghĩ của AI về người học sau lượt này (như "AGENT'S THINKING" trong video): đóng sẵn, mở khi cần.
         return (

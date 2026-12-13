@@ -145,7 +145,7 @@ const toAnswer = (q: Question, d: Draft, text?: string): Answer => ({
 });
 
 /** onSubmit trả true khi server đã nhận: lúc đó mới xóa bản nháp. */
-export function QuestionDock({ role, questions, onSubmit, busy }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => Promise<boolean>; busy: boolean }) {
+export function QuestionDock({ role, questions, onSubmit, busy, label }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => Promise<boolean>; busy: boolean; label?: string }) {
   const key = questions.map((q) => q.id).join(",");
   // Bản nháp lưu theo bộ câu hỏi: lỡ rời trang vẫn còn; tới câu hỏi mới thì bản cũ được xóa.
   const [drafts, setDrafts, clearDrafts] = useStoredState<Record<string, Draft>>(`lh.draft.q.${key}`, {});
@@ -160,7 +160,7 @@ export function QuestionDock({ role, questions, onSubmit, busy }: { role: Questi
   };
   return (
     <div className="flex flex-col gap-6">
-      <p className="label-mono text-muted">{ROLE_LABEL[role]}{questions.length > 1 ? ` · ${questions.length} câu` : ""}</p>
+      <p className="label-mono text-muted">{label ?? ROLE_LABEL[role]}{questions.length > 1 ? ` · ${questions.length} câu` : ""}</p>
       {questions.map((q, i) => (
         <div key={q.id} className={cn(i > 0 && "border-t border-line pt-6")}>
           <QuestionCard q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => void submit()} />

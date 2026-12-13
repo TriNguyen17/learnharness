@@ -300,7 +300,8 @@ const ev = <T extends z.ZodRawShape>(shape: T) => z.strictObject({ id: z.string(
 export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("goal"), goal: z.string(), context: z.string(), goalType: GoalType }),
   // review: kết quả soát câu dò, câu đoán (câu kiểm tra được soát cùng bài giảng, kết quả nằm ở bài giảng).
-  ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question, review: LectureReview.nullable().optional() }),
+  // transfer: câu vận dụng trong tình huống mới (app đặt, ở câu kiểm tra của nút thứ 2, 4, 6…).
+  ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question, review: LectureReview.nullable().optional(), transfer: z.boolean().optional() }),
   // assessment: mức gia sư chấm và chỗ hiểu sai, ở câu kiểm tra chưa đúng hẳn (câu cũ không có). correct vẫn là đúng hẳn hay không.
   ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable(), assessment: CheckAssessment.nullable().optional() }),
   ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),

@@ -52,8 +52,8 @@ const probeDone = (assessment: Assessment | null = null) => ({ learnerModel: "lm
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
 const planOut = (ns = nodes) => ({ learnerModel: "lm-plan", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: ns });
 const predict = (nodeId: string) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "predict", nodeId, question: choiceQ() }, check: null });
-const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null }, check: choiceQ() });
-const advance = (from: string, to: string | null) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null }, check: null });
+const explain = (nodeId: string, isRepair = false) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "explain", nodeId, markdown: `Giảng ${nodeId}`, isRepair, stepSummary: `Học ${nodeId}`, method: null }, check: nodeId === "b" && !isRepair ? openQ() : choiceQ() });
+const advance = (from: string, to: string | null) => ({ learnerModel: "lm", questionUpdates: [], action: { kind: "advance", completedNodeId: from, feedback: "Tốt", nextNodeId: to, nextPredict: to ? choiceQ() : null }, check: null, checkAssessment: from === "b" ? { verdict: "correct", misconception: null } : null });
 const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) }, check: null };
 const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] }, check: null };
 const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
@@ -176,6 +176,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
   expect(s.currentNodeId).toBe("b");
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.events.at(-1)).toMatchObject({ type: "question", role: "check", transfer: true, question: { kind: "open" } });
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
   expect(s.phase).toBe("wrapup");
   expect(s.pending?.role).toBe("explain_back");

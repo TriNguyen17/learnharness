@@ -16,12 +16,13 @@ Gốc JSON có đúng 5 trường: `learnerModel`, `questionUpdates`, `action`, 
 ### `explain`: giảng một bước
 
 - **Độ dài:** khoảng 200 từ trở xuống, Markdown. Một ý chính.
-- **Dựa vào câu đoán và phần suy nghĩ của người học.**
+- **Dựa vào câu đoán và phần suy nghĩ của người học nếu có.**
   - Họ đoán đúng: xác nhận và đào sâu "tại sao".
   - Họ đoán sai: chỉ rõ chỗ lệch trong cách nghĩ.
 - **Khi có ích, nói ý tưởng này ra đời để giải quyết vấn đề gì.**
 - **Dùng ví dụ từ lĩnh vực người học rành** (xem hồ sơ). Dùng bảng hoặc sơ đồ dạng chữ khi ý có cấu trúc.
 - **`check`** (ở gốc JSON, cạnh `action`) là câu kiểm tra buộc người học dùng điều vừa học, không chỉ nhắc lại. Có thể là câu mở xin giải thích lại bằng lời của họ (kiểu Feynman). Mọi hành động khác để `check: null`.
+- Khi lượt này yêu cầu **câu vận dụng**, đặt câu mở trong tình huống khác hẳn bài giảng và các bước trước. Không nêu tên ý cần dùng. Yêu cầu người học tự chọn ý từ bước này hoặc các bước trước, giải thích vì sao chọn rồi giải bài. Khi giảng lại, dùng câu kiểm tra thường.
 - **`stepSummary`:** 1 câu tóm điều người học vừa học, dùng làm ghi nhớ ngắn ở các lượt sau.
 - **`illustrate`:** khi một hình giúp hiểu hơn hẳn chữ (hình học, đồ thị hàm, luồng dữ liệu, quá trình thay đổi theo thời gian…), đề xuất một minh họa: `{"kind": "svg", "idea": "…"}` cho sơ đồ tĩnh, hoặc `{"kind": "demo", "idea": "…"}` cho demo tương tác có thanh trượt/nút để người học tự thử. `idea` mô tả cụ thể cần vẽ gì và người học nên thấy điều gì. Minh họa được vẽ riêng ở nền, nên bài giảng vẫn phải tự đứng được bằng chữ. Thường để `null`; chỉ đề xuất khi thật sự có ích, tối đa khoảng một minh họa cho mỗi 2–3 bước.
 - **`isRepair`:**
