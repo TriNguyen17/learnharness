@@ -32,7 +32,7 @@ export function HoverCard({ claim, x, y, places, boxW, boxH }: { claim: Claim; x
       <p className="line-clamp-4 text-[13px] leading-snug text-bright"><InlineMarkdown>{claim.text}</InlineMarkdown></p>
       {places.length > 0 && (
         <>
-          <p className="label-mono mt-2 mb-1">Buổi học</p>
+          <p className="label-caption mt-2 mb-1">Buổi học</p>
           <ul className="flex flex-col gap-0.5">
             {places.slice(0, 4).map((p) => <li key={p} className="truncate rounded bg-raised/70 px-2 py-0.5 text-[12px] text-text">{p}</li>)}
             {places.length > 4 && <li className="px-2 text-[11px] text-faint">và {places.length - 4} nơi khác</li>}

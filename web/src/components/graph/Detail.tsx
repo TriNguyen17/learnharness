@@ -28,7 +28,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
   const [err, setErr] = useState<string | null>(null);
   const List = ({ title, items }: { title: string; items: Claim[] }) => items.length ? (
     <div>
-      {title && <p className="label-mono mb-1.5">{title}</p>}
+      {title && <p className="label-caption mb-1.5">{title}</p>}
       <ul className="flex flex-col gap-1">
         {items.map((x) => (
           <li key={x.id}>
@@ -65,7 +65,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
       <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); libraryChanged(); }} />
       {steps.length > 0 && (
         <div>
-          <p className="label-mono mb-1.5">Tiền đề (cần hiểu trước)</p>
+          <p className="label-caption mb-1.5">Tiền đề (cần hiểu trước)</p>
           <div className="flex flex-col gap-2">
             {steps.map((xs, i) => (
               <div key={i} className={cn(xs.length > 1 && "rounded-md border border-line px-1 py-1")}>
@@ -78,7 +78,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
       )}
       <List title="Dẫn tới" items={post} />
       <div>
-        <p className="label-mono mb-1.5">Nguồn</p>
+        <p className="label-caption mb-1.5">Nguồn</p>
         <ul className="flex flex-col gap-1">
           {c.sources.map((s, i) => s.note ? (
             <li key={`note-${s.note}-${i}`}>

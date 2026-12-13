@@ -27,7 +27,7 @@ function ConfidenceSlider({ value, onChange }: { value: number | null; onChange:
   const color = confidenceColor(value);
   return (
     <div className="flex items-center gap-3">
-      <span className="label-mono shrink-0">Độ tự tin</span>
+      <span className="label-caption shrink-0">Độ tự tin</span>
       <Slider aria-label="Độ tự tin" min={0} max={100} step={5} value={[value ?? 50]} onValueChange={([v]) => onChange(v)}
         className={cn("flex-1 cursor-pointer [&_[data-slot=slider-range]]:bg-(--conf) [&_[data-slot=slider-thumb]]:border-(--conf)", value === null && "opacity-40")}
         style={{ "--conf": color } as React.CSSProperties} />
@@ -42,7 +42,7 @@ function Field({ label, value, onChange, rows = 2, placeholder, onEnter }: { lab
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <label htmlFor={id} className="label-mono">{label}</label>
+        <label htmlFor={id} className="label-caption">{label}</label>
         <MicButton onText={(t) => onChange(appendText(value, t))} />
       </div>
       <Textarea id={id} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm"
@@ -187,7 +187,7 @@ export function QuestionDock({ role, questions, onSubmit, busy, label }: { role:
   const next = () => { if (answered(q)) setAt(i + 1); };
   return (
     <div className="flex flex-col gap-6">
-      <p className="label-mono text-muted">{label ?? ROLE_LABEL[role]}{questions.length > 1 ? ` · Câu ${i + 1} / ${questions.length}` : ""}</p>
+      <p className="label-caption text-muted">{label ?? ROLE_LABEL[role]}{questions.length > 1 ? ` · Câu ${i + 1} / ${questions.length}` : ""}</p>
       <QuestionCard key={q.id} q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => (last ? void submit() : next())} />
       <div className="flex items-center gap-2">
         {i > 0 && <Button variant="ghost" onClick={() => setAt(i - 1)}><ArrowLeft />Câu trước</Button>}

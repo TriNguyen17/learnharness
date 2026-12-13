@@ -99,7 +99,7 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
 function Section({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
   return (
     <details open={open} className="group border-b border-line px-4 py-3">
-      <summary className="label-mono flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
+      <summary className="label-caption flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
         <span className="inline-block transition-transform group-open:rotate-90">›</span>{title}
       </summary>
       <div className="mt-2.5">{children}</div>

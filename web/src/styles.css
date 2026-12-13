@@ -54,13 +54,13 @@
   --radius: 0.5rem;
 }
 
-/* Nhãn nhỏ viết hoa kiểu kỹ thuật (PROBE, CONFIDENCE… trong video). */
-.label-mono {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+/* Nhãn phụ ("Độ tự tin", "Bài luyện"…). Nhãn tiếng Việt nhiều dấu viết hoa toàn bộ bằng mono thì khó đọc: dùng Be Vietnam Pro,
+   viết hoa đầu câu. Mono chỉ giữ cho token, model, thời gian và nhãn rất ngắn. */
+.label-caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.01em;
   color: var(--color-faint);
 }
 

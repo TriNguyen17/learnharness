@@ -79,7 +79,7 @@ function QA({ q, label, a, methods, review = null }: { q: Question; label: strin
   return (
     <div className="rounded-lg border border-line bg-surface p-5">
       <div className="mb-2 flex items-center gap-2">
-        <span className="label-mono">{label}</span>
+        <span className="label-caption">{label}</span>
         <MethodBadge id={q.method} methods={methods} />
         <ReviewBadge review={review} />
       </div>
@@ -250,7 +250,7 @@ const DRAFT_LABEL: Partial<Record<string, string>> = {
 function DraftCard({ text, coach, label }: { text: string; coach: boolean; label: string }) {
   return (
     <article id="draft" aria-live="off" aria-busy="true" className="relative scroll-mb-32 rounded-lg border border-line bg-surface/60 p-6">
-      <p className={cn("label-mono mb-2 flex items-center gap-2", coach ? "text-star" : "text-muted")}>
+      <p className={cn("label-caption mb-2 flex items-center gap-2", coach ? "text-star" : "text-muted")}>
         <Loader2 className="size-3.5 animate-spin" />{label}
       </p>
       <Markdown className="draft-caret">{text}</Markdown>
@@ -285,7 +285,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
         // Suy nghĩ của AI về người học sau lượt này (như "AGENT'S THINKING" trong video): đóng sẵn, mở khi cần.
         return (
           <details key={e.id} className="group px-1">
-            <summary className="label-mono flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
+            <summary className="label-caption flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
               Suy nghĩ của AI<span className="inline-block transition-transform group-open:rotate-180">⌄</span>
             </summary>
             <p className="mt-2 border-l border-line pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{e.text}</p>
@@ -294,14 +294,14 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
       case "learner_message":
         return (
           <div key={e.id} className="ml-auto max-w-[80%] rounded-lg rounded-br-sm border border-line-strong bg-raised px-4 py-2.5 text-[14px] whitespace-pre-wrap">
-            <span className="label-mono mb-0.5 block">Bạn nhắn</span>{e.text}
+            <span className="label-caption mb-0.5 block">Bạn nhắn</span>{e.text}
           </div>
         );
       case "teacher_reply":
         return (
           <article key={e.id} className="rounded-lg border border-line bg-surface/60 p-5">
             <div className="mb-2 flex items-center gap-2">
-              <span className="label-mono text-muted">Trả lời</span>
+              <span className="label-caption text-muted">Trả lời</span>
               <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
@@ -312,7 +312,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
         return (
           <article key={e.id} className="rounded-lg border border-line bg-surface/60 p-6">
             <div className="mb-2 flex items-center gap-2">
-              <span className="label-mono text-muted">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
+              <span className="label-caption text-muted">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
               <MethodBadge id={e.method} methods={methods} />
               <ReviewBadge review={e.review ?? null} />
               <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
@@ -362,7 +362,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
       case "exercise":
         return (
           <article key={e.id} className="rounded-lg border border-line bg-surface/60 p-6">
-            <p className="label-mono mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
+            <p className="label-caption mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} />
             {exerciseTried(s.events, e.id)

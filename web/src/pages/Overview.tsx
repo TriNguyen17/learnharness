@@ -276,7 +276,7 @@ export function Overview() {
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4 px-10 pt-6 pb-6">
       <header className="animate-rise flex items-end justify-between gap-6">
         <div>
-          <p className="label-mono">{greeting()}</p>
+          <p className="label-caption">{greeting()}</p>
           <h1 className="mt-1 font-serif text-[28px] leading-tight tracking-[-0.01em]">Tổng quan</h1>
         </div>
         <p className="pb-1 font-mono text-[11px] text-faint first-letter:uppercase">{today}</p>

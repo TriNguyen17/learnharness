@@ -89,7 +89,7 @@ export function CommandPalette() {
           <CommandList className="max-h-[420px]">
             <CommandEmpty className="py-8 text-center text-[13px] text-muted">Không tìm thấy "{q}".</CommandEmpty>
             {groups.map(([group, items]) => (
-              <CommandGroup key={group} heading={group} className="[&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-faint [&_[cmdk-group-heading]]:uppercase">
+              <CommandGroup key={group} heading={group} className="[&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:text-faint">
                 {items.map((i) => (
                   <CommandItem key={i.id} value={i.id} onSelect={() => pick(i)} className="h-9 gap-3 text-[13px] text-text data-[selected=true]:bg-raised data-[selected=true]:text-bright [&_svg]:text-faint">
                     {i.icon}

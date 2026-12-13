@@ -42,7 +42,7 @@ export function TurnStatus({ turn, onAbort, onRetry, busy }: { turn: TurnState; 
   const secs = turn.startedAt ? Math.max(0, Math.floor((now - Date.parse(turn.startedAt)) / 1000)) : 0;
   return (
     <div className="flex items-center gap-3 rounded-md border border-line bg-surface/60 px-4 py-3">
-      <span className="label-mono shrink-0">AI</span>
+      <span className="label-caption shrink-0">AI</span>
       {/* Trình đọc màn hình đọc khi việc AI đang làm đổi; đồng hồ nằm ngoài vùng này để không bị đọc lại mỗi giây. */}
       <span role="status" className="flex-1"><AnimatedShinyText className="font-mono text-[12px]">{DOING[turn.expect ?? ""] ?? "AI đang suy nghĩ"}…</AnimatedShinyText></span>
       <span className="tabular text-[11px] text-faint">{String(Math.floor(secs / 60)).padStart(2, "0")}:{String(secs % 60).padStart(2, "0")}</span>

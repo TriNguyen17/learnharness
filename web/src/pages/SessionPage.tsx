@@ -103,12 +103,12 @@ function TitleEdit({ s }: { s: Session }) {
 function ResearchLine({ s }: { s: Session }) {
   if (s.kind !== "learn") return null;
   if (s.researchStartedAt) {
-    return <p className="flex items-center gap-2"><span className="label-mono">Tìm nguồn</span><AnimatedShinyText className="font-mono text-[11px]">đang tìm và kiểm link…</AnimatedShinyText></p>;
+    return <p className="flex items-center gap-2"><span className="label-caption">Tìm nguồn</span><AnimatedShinyText className="font-mono text-[11px]">đang tìm và kiểm link…</AnimatedShinyText></p>;
   }
   if (!s.sources.length) return null;
   return (
     <p className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
-      <span className="label-mono text-good">Tìm nguồn xong</span>· {s.sources.length} nguồn ·
+      <span className="label-caption text-good">Tìm nguồn xong</span>· {s.sources.length} nguồn ·
       <Popover>
         <PopoverTrigger asChild><button type="button" className="cursor-pointer text-muted underline decoration-faint underline-offset-2 hover:text-text">xem</button></PopoverTrigger>
         <PopoverContent align="start" className="max-h-[440px] w-[440px] overflow-y-auto border-line-strong bg-surface p-3"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} /></PopoverContent>
@@ -121,7 +121,7 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
   const gap = calibration?.gap ?? 0;
   return (
     <header className="flex flex-col gap-2 pt-8 pb-1">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-faint uppercase">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-faint">
         <span className={s.phase === "done" ? "text-good" : "text-star"}>{PHASE[s.phase]}</span>
         {s.kind === "learn" && <span>· {GOAL_TYPE[s.goalType].label}</span>}
         {s.kind !== "profile" && <span className="normal-case tracking-normal"><SubjectSelect s={s} /></span>}
