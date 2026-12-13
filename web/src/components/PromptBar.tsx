@@ -156,7 +156,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
           <div role="radiogroup" aria-label="Chế độ" className="flex h-6 rounded-md border border-line bg-surface/90 p-0.5 backdrop-blur-md">
             {([["learn", "Học"], ["practice", "Luyện"]] as const).map(([m, label]) => (
               <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
-                className={cn("relative cursor-pointer rounded px-2.5 font-mono text-[10.5px] tracking-wide uppercase transition-colors", mode === m ? "text-bright" : "text-faint hover:text-muted")}>
+                className={cn("relative cursor-pointer rounded px-2.5 text-[12px] transition-colors", mode === m ? "text-bright" : "text-faint hover:text-muted")}>
                 {mode === m && <motion.span layoutId="mode-pill" className="absolute inset-0 rounded bg-raised" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
                 <span className="relative">{label}</span>
               </button>

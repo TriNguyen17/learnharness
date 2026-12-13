@@ -131,7 +131,7 @@ export function Sidebar({ route }: { route: Route }) {
       <div role="tablist" aria-label="Loại buổi" className="mx-2.5 mt-3 flex rounded-md border border-line p-0.5">
         {TABS.map(([t, label]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => pickTab(t)}
-            className={cn("relative h-6 flex-1 cursor-pointer rounded font-mono text-[10.5px] tracking-wide uppercase transition-colors", tab === t ? "text-bright" : "text-faint hover:text-muted")}>
+            className={cn("relative h-6 flex-1 cursor-pointer rounded text-[12px] transition-colors", tab === t ? "text-bright" : "text-faint hover:text-muted")}>
             {tab === t && <motion.span layoutId="sidebar-tab" className="absolute inset-0 rounded bg-raised" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
             <span className="relative">{label}</span>
           </button>
@@ -149,8 +149,8 @@ export function Sidebar({ route }: { route: Route }) {
                 <li key={s.id}>
                   <a href={`#/s/${s.id}`} title={s.title} aria-current={active ? "page" : undefined}
                     className={cn("block rounded-md px-2.5 py-1.5 transition-colors", active ? "bg-raised" : "hover:bg-raised/50")}>
-                    <span className={cn("block truncate text-[12.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
-                    <span className={cn("block truncate font-mono text-[10.5px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
+                    <span className={cn("block truncate text-[13.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
+                    <span className={cn("block truncate text-[12px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
                       {sessionStatusLine(s, now, reviewNo.get(s.id))}
                     </span>
                   </a>
