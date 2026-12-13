@@ -147,13 +147,15 @@ export function Sidebar({ route }: { route: Route }) {
           <ul className="flex flex-col">
             {list.map((s) => {
               const active = route.name === "session" && route.id === s.id;
+              const line = sessionStatusLine(s, now, reviewNo.get(s.id));
               return (
                 <li key={s.id}>
-                  <a href={`#/s/${s.id}`} title={s.title} aria-current={active ? "page" : undefined}
+                  {/* Dòng trạng thái có thể bị cắt ở thanh bên hẹp: chú thích khi rê chuột hiện đủ. */}
+                  <a href={`#/s/${s.id}`} title={`${s.title}\n${line}`} aria-current={active ? "page" : undefined}
                     className={cn("block rounded-md px-2.5 py-1.5 transition-colors", active ? "bg-raised" : "hover:bg-raised/50")}>
                     <span className={cn("block truncate text-[13.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
                     <span className={cn("block truncate text-[12px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
-                      {sessionStatusLine(s, now, reviewNo.get(s.id))}
+                      {line}
                     </span>
                   </a>
                 </li>

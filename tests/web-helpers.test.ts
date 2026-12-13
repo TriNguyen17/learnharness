@@ -27,6 +27,15 @@ test("sessionStatusLine tells same-titled sessions apart: step progress, which r
   expect(sessionStatusLine({ ...base, kind: "practice", nodes: 0, done: 0, status: "idle", phase: "practice" }, now)).toBe("Luyện tập · 1 ngày trước");
 });
 
+test("the step shows only while teaching; a finished session counts from when it was completed, not from a later rename", () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const base = { kind: "learn" as const, reviewOf: null, nodes: 6, updatedAt: "2026-12-10T12:00:00Z" };
+  expect(sessionStatusLine({ ...base, done: 0, status: "waiting", phase: "plan" }, now)).toBe("Chờ bạn duyệt lộ trình · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, done: 6, status: "waiting", phase: "wrapup" }, now)).toBe("Chờ bạn trả lời · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, done: 6, status: "running", phase: "wrapup" }, now)).toBe("AI đang làm…");
+  expect(sessionStatusLine({ ...base, done: 6, status: "idle", phase: "done", completedAt: "2026-12-08T12:00:00Z" }, now)).toBe("Đã xong · 3 ngày trước");
+});
+
 test("promptAction turns the bar text into the right request", () => {
   expect(promptAction("learn", "  Hiểu attention ", [])).toEqual({ kind: "learn", goal: "Hiểu attention" });
   expect(promptAction("learn", "  ", [])).toEqual({ kind: "empty" });
