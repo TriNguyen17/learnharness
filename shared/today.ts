@@ -10,19 +10,18 @@ export type TodayItem =
   | { kind: "explain"; claimId: string; text: string; mistake: string; minutes: number };
 export type TodayPlan = { minutes: number; items: TodayItem[] };
 
-/** Chỉ xét lịch sử trong chừng này ngày: lỗi từ lâu đã có lịch ôn thẻ lo. */
+/** Chỉ mời tự giải lại những lần luyện trong chừng này ngày. Chỗ hiểu sai thì không giới hạn: chưa sửa thì vẫn cần sửa. */
 const WINDOW_DAYS = 14;
 const MAX_CARD_MINUTES = 10, REVIEW_MINUTES = 10, CLAIM_MINUTES = 5, MAX_RESOLVE = 2;
 
 /** Tự làm đúng không cần gợi ý (không tính câu kiểm tra ngay sau bài giảng), như level(). */
 const own = (e: EvidenceEntry) => e.result === "correct" && e.hintsUsed === 0 && e.source !== "check";
 
-/** Mục lịch sử gần nhất thỏa `pick` mà sau nó chưa có lần tự làm đúng; null nếu không có hay đã quá WINDOW_DAYS. */
-function openSince(c: Claim, pick: (e: EvidenceEntry) => boolean, since: number): EvidenceEntry | null {
+/** Chỗ hiểu sai gần nhất (mục lịch sử có `mistake`) mà sau đó chưa tự làm đúng; null nếu không có. */
+function openMistake(c: Claim): EvidenceEntry | null {
   const log = byTime(c.evidence.log ?? []);
-  const i = log.findLastIndex(pick);
-  if (i < 0 || Date.parse(log[i].at) < since || log.slice(i + 1).some(own)) return null;
-  return log[i];
+  const i = log.findLastIndex((e) => !!e.mistake);
+  return i < 0 || log.slice(i + 1).some(own) ? null : log[i];
 }
 
 export function todayPlan(i: { now: string; cards: { claimId: string | null; srs: { due: string } }[]; reviews: ReviewItem[]; claims: Claim[] }): TodayPlan {
@@ -39,13 +38,14 @@ export function todayPlan(i: { now: string; cards: { claimId: string | null; srs
   const free = i.claims.filter((c) => !taken.has(c.id));
   const newest = <T extends { at: string }>(xs: T[]) => xs.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const explain = newest(free.flatMap((c) => {
-    const e = openSince(c, (x) => !!x.mistake, since);
+    const e = openMistake(c);
     return e?.mistake ? [{ c, at: e.at, mistake: e.mistake }] : [];
   }))[0];
   if (explain) taken.add(explain.c.id);
   const resolve = newest(i.claims.filter((c) => !taken.has(c.id)).flatMap((c) => {
-    const e = openSince(c, (x) => x.source === "practice" && !own(x), since);
-    return e ? [{ c, at: e.at }] : [];
+    // Lần luyện gần nhất chưa tự giải được. Ôn thẻ hay câu kiểm tra đúng sau đó không thay cho việc tự giải lại bài.
+    const e = byTime(c.evidence.log ?? []).findLast((x) => x.source === "practice");
+    return e && !own(e) && Date.parse(e.at) >= since ? [{ c, at: e.at }] : [];
   })).slice(0, MAX_RESOLVE);
   if (resolve.length) items.push({ kind: "resolve", claimIds: resolve.map((x) => x.c.id), texts: resolve.map((x) => x.c.text), minutes: CLAIM_MINUTES * resolve.length });
   if (explain) items.push({ kind: "explain", claimId: explain.c.id, text: explain.c.text, mistake: explain.mistake, minutes: CLAIM_MINUTES });
