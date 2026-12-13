@@ -29,13 +29,14 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string; autoRe
   const hub = new SessionHub();
   const published: Session[] = [];
   hub.subscribe("*", (s) => published.push(s));
-  const exported: { sessions: Session[]; profiles: LearnerProfile[] } = { sessions: [], profiles: [] };
+  const exported: { sessions: Session[]; profiles: LearnerProfile[]; claims: string[] } = { sessions: [], profiles: [], claims: [] };
   const exporter: Exporter = {
     async exportSession(s) {
       exported.sessions.push(s);
       if (opts.exporterFails) throw new Error("vault hỏng");
     },
     async exportProfile(p) { exported.profiles.push(p); },
+    async exportClaims(ids) { exported.claims.push(...ids); },
   };
   let id = 0;
   const sessions = new SessionStore(dir);
@@ -665,6 +666,50 @@ test("a subject deleted while a lesson's claims are being written is not left on
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
   expect((await t.orch.graph.load()).claims.map((c) => c.subjectId)).toEqual([null, null]);
+});
+
+test("a lesson write whose cleanup of a just-deleted subject failed clears that subject and writes the claims' notes when retried", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push(() => { throw new EngineError("Hết hạn mức", true); });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 5; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const sub = await t.orch.subjects.create({ name: "Giải tích", field: "Toán" });
+  await t.orch.subjects.assign(s.id, sub.id);
+  // Môn bị xóa hẳn ngay sau khi lượt ghi đọc môn của buổi; lượt ghi gắn môn đó vào mệnh đề, rồi lần dọn của nó ghi đồ thị lỗi.
+  let armed = false;
+  let failNext = 0;
+  const resolver = t.orch.subjects.resolver.bind(t.orch.subjects);
+  t.orch.subjects.resolver = async () => {
+    const r = await resolver();
+    if (armed) {
+      armed = false;
+      await t.orch.subjects.remove(sub.id);
+      await t.orch.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === sub.id ? { ...c, subjectId: null } : c)) }, out: null }));
+      await t.orch.subjects.finishRemove(sub.id);
+      failNext = 2;
+    }
+    return r;
+  };
+  const change = t.orch.graph.change.bind(t.orch.graph);
+  t.orch.graph.change = (<T>(fn: Parameters<typeof change<T>>[0]) => (failNext && --failNext === 0 ? Promise.reject(new Error("EIO: graph.json")) : change(fn))) as typeof change;
+  const out = { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }, { key: "k2", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: "b" }], same: [], inferences: [] };
+  t.queues.extractor.push(() => { armed = true; return out; }, out);
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.graphedAt).toBeNull();
+  expect((await t.orch.graph.load()).claims.map((c) => c.subjectId)).toEqual([sub.id, sub.id]);
+  t.exported.claims.length = 0;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
+  const claims = (await t.orch.graph.load()).claims;
+  expect(claims.map((c) => c.subjectId)).toEqual([null, null]);
+  await vi.waitFor(() => expect(new Set(t.exported.claims)).toEqual(new Set(claims.map((c) => c.id))));
 });
 
 test("stopping the graph extraction leaves the finished session idle with a note, not in an error state", async () => {

@@ -616,7 +616,7 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
-    await this.dropIfDeleted(liveSubjectId);
+    await this.dropDeletedSubjects();
     this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
@@ -976,22 +976,29 @@ export class Orchestrator {
   private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[], op?: string): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
     const { touched } = await this.graph.change((g) => {
-      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong nhưng lưu buổi lỗi): không ghi lần nữa.
-      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: [] as string[] } };
+      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong rồi hỏng ở bước sau): không ghi lần nữa, chỉ xuất lại note các
+      // mệnh đề của buổi (lần trước có thể hỏng trước khi kịp xuất).
+      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: g.claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id) } };
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
       return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
-    await this.dropIfDeleted(subjectId);
+    await this.dropDeletedSubjects();
     this.exportClaimIds(touched);
   }
 
   /**
    * Môn bị xóa sau lần đọc môn để ghi đồ thị (lần xóa đã dọn đồ thị xong trước khi lần ghi này tới): bỏ môn khỏi các mệnh đề.
-   * Xóa môn gỡ nó khỏi danh sách trước khi dọn đồ thị, nên môn còn ở lần kiểm này thì lần dọn của nó chạy sau lần ghi.
+   * Xét mọi môn mệnh đề còn trỏ tới, không chỉ môn vừa đọc: lần dọn trước lỗi thì lần thử lại (môn đã mất, không đọc ra nữa)
+   * vẫn dọn được. Đọc đồ thị trước danh sách môn: môn có mệnh đề trong bản đồ thị đã có trước lần đọc danh sách, nên vắng mặt
+   * là đã bị xóa (mã môn không dùng lại), không phải môn vừa tạo.
    */
-  private async dropIfDeleted(subjectId: string | null): Promise<void> {
-    if (!subjectId || (await this.subjects.exists(subjectId))) return;
-    await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === subjectId ? { ...c, subjectId: null } : c)) }, out: null }));
+  private async dropDeletedSubjects(): Promise<void> {
+    const used = new Set((await this.graph.load()).claims.flatMap((c) => (c.subjectId ? [c.subjectId] : [])));
+    if (!used.size) return;
+    const live = new Set((await this.subjects.load()).subjects.map((x) => x.id));
+    const gone = new Set([...used].filter((id) => !live.has(id)));
+    if (!gone.size) return;
+    await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId && gone.has(c.subjectId) ? { ...c, subjectId: null } : c)) }, out: null }));
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
