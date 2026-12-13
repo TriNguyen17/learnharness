@@ -1,7 +1,7 @@
 import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -605,6 +605,30 @@ test("a card review is graded once: a repeated or second-tab grade from the same
   expect((await evidence()).total).toBe(1);
   const card2 = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === linked.id);
   expect(card2.srs.reps).toBe(1);
+});
+
+test("review results the graph missed are written when the due list is opened again, one card's failure not blocking another, and before a card is deleted", async () => {
+  const t = await setup();
+  for (const id of ["cl1", "cl2"]) await t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, { id, text: id, kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  const total = async (id: string) => (await t.orch.graph.load()).claims.find((c) => c.id === id)!.evidence.total;
+  const a = await (await t.json("POST", "/api/cards", { front: "a", back: "a", kind: "basic", claimId: "cl1" })).json();
+  const b = await (await t.json("POST", "/api/cards", { front: "b", back: "b", kind: "basic", claimId: "cl2" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  const broken = new Set(["cl1", "cl2"]);
+  t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken.has(x[0][0])) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
+  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  // Ghi cl2 được lại, cl1 vẫn lỗi (thẻ a đứng trước b): mở danh sách đến hạn thì b được ghi nốt, không chờ khởi động lại.
+  broken.delete("cl2");
+  expect((await t.app.request("/api/cards/due")).status).toBe(200);
+  await vi.waitFor(async () => expect(await total("cl2")).toBe(1));
+  expect(await total("cl1")).toBe(0);
+  // Xóa thẻ a khi kết quả ôn của nó chưa vào được đồ thị: chưa xóa; đồ thị ghi được thì ghi nốt rồi mới xóa.
+  expect((await t.app.request(`/api/cards/${a.id}`, { method: "DELETE" })).status).toBeGreaterThanOrEqual(500);
+  expect((await (await t.app.request("/api/cards")).json()).map((c: { id: string }) => c.id)).toContain(a.id);
+  broken.delete("cl1");
+  expect((await t.app.request(`/api/cards/${a.id}`, { method: "DELETE" })).status).toBe(200);
+  expect(await total("cl1")).toBe(1);
+  expect((await (await t.app.request("/api/cards")).json()).map((c: { id: string }) => c.id)).toEqual([b.id]);
 });
 
 test("a tab that saw a demo server cannot write to a real server started on the same port, and the other way round", async () => {

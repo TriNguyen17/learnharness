@@ -376,6 +376,8 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/cards", async (c) => c.json(await cards.all()));
   /** Thẻ đến hạn, sớm nhất trước, kèm lần ôn tới cho từng mức chấm và tiền đề của mệnh đề (cho thẻ phát minh lại). */
   app.get("/api/cards/due", async (c) => {
+    // Mở danh sách ôn là lúc người học cần số liệu đúng: ghi nốt các kết quả ôn còn chờ (không bắt danh sách chờ theo).
+    void settleAll();
     const now = new Date();
     const g = await graphStore.load();
     const byId = new Map(g.claims.map((x) => [x.id, x]));
@@ -401,6 +403,9 @@ export function createApp(d: AppDeps): Hono {
   });
   app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
   app.delete("/api/cards/:id", async (c) => {
+    // Kết quả ôn còn chờ thì ghi vào đồ thị trước: xóa thẻ không làm mất lần ôn đó (đồ thị đang lỗi thì chưa xóa).
+    const card = (await cards.all()).find((x) => x.id === c.req.param("id"));
+    if (card) await settleReviews(card);
     await cards.remove(c.req.param("id"));
     return c.json({ ok: true });
   });
@@ -414,8 +419,12 @@ export function createApp(d: AppDeps): Hono {
       await cards.settled(card.id, p.op);
     }
   };
+  /** Ghi nốt mọi kết quả ôn còn chờ; một thẻ lỗi không chặn các thẻ khác. */
+  const settleAll = () => cards.all()
+    .then(async (all) => { for (const x of all) await settleReviews(x).catch((e) => console.error(`Ghi nốt kết quả ôn của thẻ ${x.id} lỗi:`, e)); })
+    .catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
   // Kết quả ôn bị bỏ dở lần trước (ghi đồ thị lỗi, tắt server): ghi nốt khi server chạy.
-  void cards.all().then(async (all) => { for (const x of all) await settleReviews(x); }).catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
+  void settleAll();
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
     const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
