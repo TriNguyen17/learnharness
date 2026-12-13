@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { coach, nextLevel } from "../server/agents/coach";
+import { claimHistory, coach, nextLevel } from "../server/agents/coach";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
@@ -379,4 +379,30 @@ test("a finished exercise reports how many hints the learner asked for on it", (
   const out = respond("solved") as { action: Record<string, unknown> };
   const r2 = coach.apply(ctx, { ...out, action: { ...out.action, mistake: "  quên nhân đạo hàm hàm trong  " } } as never);
   expect(r2.practiceResult!.mistake).toBe("quên nhân đạo hàm hàm trong");
+});
+
+test("the coach sees each practised claim's recent history: source, result, hints and where the learner went wrong", () => {
+  const now = "2026-12-13T09:00:00.000Z";
+  const e = (day: number, source: "check" | "practice" | "review", result: "correct" | "partial" | "incorrect", hintsUsed = 0, mistake?: string) =>
+    ({ source, result, hintsUsed, at: `2026-12-${String(day).padStart(2, "0")}T09:00:00.000Z`, ...(mistake ? { mistake } : {}) });
+  const claim = (log?: ReturnType<typeof e>[]) => ({ id: "c2", text: "Quy tắc dây chuyền", kind: "procedure" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0, ...(log ? { log } : {}) }, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "t" });
+  const h = claimHistory(claim([e(10, "check", "incorrect", 0, "quên nhân đạo hàm hàm trong"), e(11, "practice", "correct", 2), e(12, "review", "correct")]) as never, now);
+  expect(h).toContain("Quy tắc dây chuyền");
+  expect(h).toContain("quên nhân đạo hàm hàm trong");
+  expect(h).toContain("đúng sau 2 gợi ý");
+  expect(h).toContain("3 ngày trước");
+  expect(h).toMatch(/Lần cuối tự giải đúng không cần gợi ý: 1 ngày trước/);
+  // Chỉ 5 mục mới nhất.
+  const seven = claimHistory(claim([1, 2, 3, 4, 5, 6, 7].map((d) => e(d, "practice", "incorrect", 0, `lỗi ngày ${d}`))) as never, now);
+  expect(seven).not.toContain("lỗi ngày 2");
+  expect(seven).toContain("lỗi ngày 3");
+  expect(seven).toContain("Lần cuối tự giải đúng không cần gợi ý: chưa có");
+  // Mệnh đề chưa có lịch sử (dữ liệu cũ): không có gì để nói.
+  expect(claimHistory(claim() as never, now)).toBe("");
+  expect(claimHistory(claim([]) as never, now)).toBe("");
+
+  const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
+  const ctx = (claims: unknown[]) => ({ session: { events: [], practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null }, settings: {} as never, expect: "exercise" as const, now, newId: () => "i", materials: [], practice: { claims: claims as never, premises: [] } });
+  expect(coach.prompt(ctx([claim([e(12, "practice", "incorrect", 1, "nhầm dấu")])]))).toContain("# Lịch sử theo mệnh đề");
+  expect(coach.prompt(ctx([claim()]))).not.toContain("# Lịch sử theo mệnh đề");
 });
