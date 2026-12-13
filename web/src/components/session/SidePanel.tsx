@@ -20,8 +20,8 @@ export function SidePanel({ label, children }: { label: string; children: ReactN
       </button>
       <aside className={cn(
         "flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]",
-        "max-[1279px]:fixed max-[1279px]:top-0 max-[1279px]:right-0 max-[1279px]:z-40 max-[1279px]:pt-12 max-[1279px]:shadow-[-20px_0_40px_-20px_#000]",
-        !open && "max-[1279px]:hidden",
+        "max-[1280px]:fixed max-[1280px]:top-0 max-[1280px]:right-0 max-[1280px]:z-40 max-[1280px]:pt-12 max-[1280px]:shadow-[-20px_0_40px_-20px_#000]",
+        !open && "max-[1280px]:hidden",
       )}>
         {children}
       </aside>

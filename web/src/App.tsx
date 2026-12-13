@@ -26,7 +26,7 @@ export function App() {
     <div className="flex min-h-screen">
       <Sidebar route={route} />
       {/* Dưới 1100px thanh bên thành lớp phủ: chừa chỗ cho nút mở nó ở góc trên trái. */}
-      <main className="relative min-w-0 flex-1 max-[1099px]:pt-10">
+      <main className="relative min-w-0 flex-1 max-[1100px]:pt-10">
         <ErrorBoundary resetKey={JSON.stringify(route)}>
           <Suspense fallback={<div className="flex h-screen items-center justify-center font-mono text-[12px] text-faint">Đang mở…</div>}>
             {/* Một phần tử cho cả "/" và "/graph?c=…": bấm một mệnh đề không dựng lại đồ thị (giữ vị trí, mệnh đề đang chọn). */}

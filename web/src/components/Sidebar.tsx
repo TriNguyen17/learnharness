@@ -111,8 +111,8 @@ export function Sidebar({ route }: { route: Route }) {
     {open && <div className="fixed inset-0 z-40 bg-black/50 min-[1100px]:hidden" onClick={() => setOpen(false)} />}
     <aside className={cn(
       "sticky top-0 flex h-screen w-[220px] shrink-0 flex-col border-r border-line bg-[#0b0b0c]",
-      "max-[1099px]:fixed max-[1099px]:left-0 max-[1099px]:z-50 max-[1099px]:pt-10",
-      !open && "max-[1099px]:hidden",
+      "max-[1100px]:fixed max-[1100px]:left-0 max-[1100px]:z-50 max-[1100px]:pt-10",
+      !open && "max-[1100px]:hidden",
     )}>
       <a href="#/" className="flex h-12 items-center gap-2 px-4">
         <Logo className="size-5" />
