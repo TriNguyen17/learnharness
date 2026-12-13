@@ -18,6 +18,9 @@ soát giao diện). Rà lại thì phần lớn đã được sửa ở các vò
 | UI | Thanh bên phủ lên trang ở cửa sổ hẹp mà Tab vẫn đi vào trang phía sau. | App giữ trạng thái mở thanh bên và đặt `inert` cho `<main>`. Bảng bên không có nền mờ, vẫn không chặn. |
 | C5 (a) | Bước có câu kiểm tra đã chấm mà extractor không trả mệnh đề nào cho bước đó thì kết quả (kể cả chỗ hiểu sai) không vào mệnh đề nào. | `extractor.check` đòi ít nhất một mệnh đề cho mỗi bước như vậy, trừ khi mệnh đề của bước đó đã ghi từ trước trong buổi (nhận kết quả qua `nodeEvidence`). |
 | C5 (b) | AI chấm lại bài luyện theo kết quả khác thì sửa mục lịch sử gần nhất cùng nguồn, có thể là bài khác cùng mệnh đề. | Mục lịch sử lưu mã thao tác `op`; chấm lại sửa đúng mục đó. Mục cũ chưa có mã thì đoán như trước. `recent` vẫn đoán (ghi chú `shortcut:`). |
+| C5.5/7 | Reviewer chỉ thấy mục tiêu và bối cảnh, không thấy tài liệu người học tải lên: có thể "sửa" quy ước của giáo trình, hay bỏ sót chỗ nói ngược nó. | Mọi lần soát nhận các đoạn trích chọn theo cùng truy vấn người viết đã dùng; `reviewer.md` dặn giữ quy ước của tài liệu. |
+| C5.3 | Lịch sử bằng chứng không hiện ở đâu: nhãn "nhớ lâu 7/10" không giải thích được. | Khung chi tiết mệnh đề có "Các lần kiểm tra" (mới nhất trước, 8 lần, bấm xem hết). |
+| Demo | Adapter demo luôn nói "tự tin hơn mức đúng"; câu vận dụng luôn đúng; coach không ghi chỗ sai, và sau một lần xin gợi ý thì không chấm nữa. | Đọc số liệu trong prompt; chấm theo câu trả lời; ghi chỗ kẹt; nhận yêu cầu gợi ý theo câu lệnh, không theo tiêu đề cũ. |
 
 ## Không làm
 
@@ -40,5 +43,9 @@ soát giao diện). Rà lại thì phần lớn đã được sửa ở các vò
 
 - Mỗi lỗi một commit, có test hồi quy (R4-16 tái hiện bằng cách xóa môn đúng sau lần đọc môn của lượt ghi). R8-03 và R9 do
   Codex làm trong worktree riêng, Claude soát và ghép (thêm `waitingSessions: 0` vào trạng thái "chưa bật" của API).
+- Vòng soát thứ hai của Codex không chạy xong (hết hạn mức lúc 10:08, có lại sau 13:42). Claude tự soát các commit mới và sửa
+  thêm một chỗ: đọc tài liệu lỗi thì reviewer vẫn soát, chỉ không có tài liệu.
+- Đã chạy thử bản demo qua API: buổi học trả lời sai câu vận dụng vẫn đi trọn, câu đó ghi chỗ hiểu sai; bài luyện xin gợi ý
+  rồi giải đúng thì được chấm, lịch sử mệnh đề ghi 1 gợi ý và chỗ kẹt. Màn đồ thị hiện lịch sử kiểm tra (chụp ở 1280px).
 - `inert` đã thử trên bản demo ở 900px: thanh bên mở thì Tab không vào trang; Esc hay bấm nền mờ vẫn đóng. "Buổi học mới" từ
   thanh bên (đang ở `#/`, `#/overview`, `#/cards`) đưa con trỏ vào ô mục tiêu.
