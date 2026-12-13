@@ -1,7 +1,7 @@
 import { CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MIN_CALIBRATION } from "../../../shared/grading";
-import type { Calibration, LearnerProfile, ProfileDimension } from "../../../shared/schemas";
+import type { Calibration, LearnerProfile, MetricSample, ProfileDimension } from "../../../shared/schemas";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
 import { PageHeader } from "../components/PageHeader";
@@ -63,6 +63,7 @@ function CalibrationCard({ c }: { c: Calibration }) {
 
 export function Profile() {
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
+  const [current, setCurrent] = useState<MetricSample>();
   const [calibration, setCalibration] = useState<Calibration | null>(null);
   const [summary, setSummary] = useState("");
   const [adjust, setAdjust] = useState("");
@@ -74,7 +75,8 @@ export function Profile() {
   const finished = sessions.filter((x) => x.kind === "learn" && x.phase === "done").length;
 
   useEffect(() => {
-    api.profile().then(({ profile: p, calibration: c }) => {
+    api.profile().then(({ profile: p, calibration: c, current }) => {
+      setCurrent(current);
       setProfile(p);
       setCalibration(c);
       setSummary(p?.summary ?? "");
@@ -170,7 +172,11 @@ export function Profile() {
                   <p className="mt-2 text-xs text-muted">Mỗi dòng một điều chỉnh.</p>
                 </CardContent>
               </Card>
-              <Experiments profile={profile} finished={finished} onChange={(np) => { setProfile(np); setAdjust(np.teachingAdjustments.join("\n")); }} />
+              <Experiments profile={profile} current={current} finished={finished} onChange={(np) => {
+                if (np.experiments.length !== profile.experiments.length) setCurrent(undefined);
+                setProfile(np);
+                setAdjust(np.teachingAdjustments.join("\n"));
+              }} />
               {calibration && (
                 <Card>
                   <CardHeader><CardTitle>Độ tự tin so với thực tế</CardTitle></CardHeader>

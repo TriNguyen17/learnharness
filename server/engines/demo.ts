@@ -38,7 +38,7 @@ export function demoResponder(req: EngineRequest): unknown {
       return {
         observations: ["(Demo) Tự tin trung bình cao hơn tỉ lệ đúng: cảm giác hiểu đang đi trước hiểu thật."],
         changes: [{ kind: "add", adjustment: "Trước câu kiểm tra, yêu cầu người học tự giải thích bước vừa học trong 1–2 câu" }],
-        experiment: { hypothesis: "Tự giải thích trước khi trả lời giúp độ tự tin sát thực tế hơn", try: "Viết 1–2 câu giải thích trước mỗi câu kiểm tra", measure: "Độ lệch tự tin", sessions: 3 },
+        experiment: { hypothesis: "Tự giải thích trước khi trả lời giúp độ tự tin sát thực tế hơn", try: "Viết 1–2 câu giải thích trước mỗi câu kiểm tra", measure: "Độ lệch tự tin", metric: "calibration_gap", sessions: 3 },
         previousVerdict: null,
       };
     case "illustrator":
