@@ -108,11 +108,11 @@ test("setModel publishes the saved session and the next turn uses it; clearing r
   await t.orch.idle(s.id);
   await t.orch.setModel(s.id, model);
   let next = await step(t, s.id, { type: "answers", answers: answersFor((await t.sessions.load(s.id))!) });
-  expect(t.engine.calls.at(-1)).toMatchObject(model);
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")).toMatchObject(model);
   await t.orch.setModel(s.id, null);
   next = await step(t, s.id, { type: "answers", answers: answersFor(next) });
   const ref = (await loadSettings(t.dir)).roles.prober;
-  expect(t.engine.calls.at(-1)).toMatchObject({ model: ref.model, effort: ref.effort });
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")).toMatchObject({ model: ref.model, effort: ref.effort });
   expect(next.modelOverride).toBeNull();
 });
 
@@ -319,7 +319,7 @@ test("plan_revise reruns planner with the feedback; plan_accept sets currentNode
   const s0 = await t.orch.createLearnSession({ goal: "G", context: "", goalType: "deep" });
   await t.orch.idle(s0.id);
   const s1 = await step(t, s0.id, { type: "plan_revise", feedback: "Ngắn hơn" });
-  expect(t.engine.calls.at(-1)?.prompt).toContain("Ngắn hơn");
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.prompt).toContain("Ngắn hơn");
   expect(s1.plan?.nodes.map((n) => n.id)).toEqual(["z", "y"]);
   const s2 = await step(t, s0.id, { type: "plan_accept" });
   expect(s2.currentNodeId).toBe("y");
@@ -367,7 +367,7 @@ test("two invalid outputs → turn error with Vietnamese message; retry reruns t
   s = await step(t, s.id, { type: "retry" });
   expect(s.turn.status).toBe("idle");
   expect(s.pending?.questions.length).toBe(1);
-  expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", expect: "ask_or_done" });
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")).toMatchObject({ role: "prober", expect: "ask_or_done" });
 });
 
 test("Stop works right after start and between chained turns: the next turn never calls the model", async () => {
@@ -460,7 +460,7 @@ test("profile flow: ask → answers → stop_interview → done; profile saved w
   s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
   expect(s.events.find((e) => e.type === "answer")).toMatchObject({ correct: null });
   s = await step(t, s.id, { type: "stop_interview" });
-  expect(t.engine.calls.at(-1)?.expect).toBe("done");
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.expect).toBe("done");
   expect(s.phase).toBe("done");
   const p = await loadProfile(t.dir);
   expect(p).toMatchObject({ version: 1, interviewSessionId: s.id, summary: "Bạn thích ví dụ" });
@@ -493,7 +493,7 @@ test("check flow: probe ask → answers → done with assessment → phase repor
   await expect(t.orch.submit(s.id, { type: "plan_accept" })).rejects.toBeInstanceOf(InputError);
   s = await step(t, s.id, { type: "continue_learning" });
   expect(s.phase).toBe("plan");
-  expect(t.engine.calls.at(-1)?.prompt).toContain("# Kết quả kiểm tra");
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.prompt).toContain("# Kết quả kiểm tra");
 
   t.queues.prober.push(probeDone(assessment));
   const s1 = await t.orch.createLearnSession({ goal: "Kiểm tra 2", context: "", goalType: "check" });
@@ -522,7 +522,7 @@ test("stop_probe in check mode runs prober with expect 'done' and lands in repor
   await t.orch.idle(s0.id);
   await step(t, s0.id, { type: "answers", answers: answersFor((await t.sessions.load(s0.id))!) });
   const s = await step(t, s0.id, { type: "stop_probe" });
-  expect(t.engine.calls.at(-1)?.expect).toBe("done");
+  expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.expect).toBe("done");
   expect(s.phase).toBe("report");
   expect(s.events.find((e) => e.type === "probe_done")).toMatchObject({ stoppedByLearner: true });
 });

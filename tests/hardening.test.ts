@@ -49,7 +49,7 @@ test("two submits at the same time: only one turn runs, the other gets ConflictE
   await t.orch.idle(s.id);
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   expect(results.find((r) => r.status === "rejected")?.reason).toBeInstanceOf(ConflictError);
-  expect(t.engine.calls).toHaveLength(2);
+  expect(t.engine.calls.filter((c) => c.role !== "reviewer")).toHaveLength(2);
   expect((await t.sessions.load(s.id))!.events.filter((e) => e.type === "answer")).toHaveLength(1);
 });
 

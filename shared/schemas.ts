@@ -113,9 +113,12 @@ export const CheckAssessment = z.strictObject({
   misconception: z.string().nullable(),
 });
 export type CheckAssessment = z.infer<typeof CheckAssessment>;
+/** by: engine · model đã soát; independent: khác engine hoặc model với vai viết ra nội dung. Bản soát cũ không có hai trường này. */
 export const LectureReview = z.strictObject({
   status: z.enum(["ok", "fixed", "failed"]),
   issues: z.array(z.strictObject({ quote: z.string(), problem: z.string() })),
+  by: z.string().optional(),
+  independent: z.boolean().optional(),
 });
 export type LectureReview = z.infer<typeof LectureReview>;
 /** Nguồn đọc thêm do vai researcher tìm trên web; link được server kiểm lại. */
@@ -282,7 +285,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "reply", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "reply", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "review_questions", "review_solution", "research", "roadmap", "notes", "illustrate", "adapt"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -296,7 +299,8 @@ export type OpenQuestion = z.infer<typeof OpenQuestion>;
 const ev = <T extends z.ZodRawShape>(shape: T) => z.strictObject({ id: z.string(), at: z.string(), ...shape });
 export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("goal"), goal: z.string(), context: z.string(), goalType: GoalType }),
-  ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question }),
+  // review: kết quả soát câu dò, câu đoán (câu kiểm tra được soát cùng bài giảng, kết quả nằm ở bài giảng).
+  ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question, review: LectureReview.nullable().optional() }),
   // assessment: mức gia sư chấm và chỗ hiểu sai, ở câu kiểm tra chưa đúng hẳn (câu cũ không có). correct vẫn là đúng hẳn hay không.
   ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable(), assessment: CheckAssessment.nullable().optional() }),
   ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),
@@ -322,7 +326,7 @@ export const SessionEvent = z.discriminatedUnion("type", [
   // Luyện tập
   ev({ type: z.literal("exercise"), exerciseKind: ExerciseKind, level: z.number().int(), markdown: z.string(), claimIds: z.array(z.string()) }),
   ev({ type: z.literal("attempt"), text: z.string(), wantHint: z.boolean(), solution: z.boolean() }),
-  ev({ type: z.literal("coach"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
+  ev({ type: z.literal("coach"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable(), review: LectureReview.nullable().optional() }),
   ev({ type: z.literal("practice_end"), summary: z.string(), project: z.string() }),
   // Minh họa cho một bài giảng hoặc bài luyện: SVG đã lọc, hoặc HTML chạy trong iframe sandbox.
   // Ý người học tự viết lại sau giờ nghỉ (chế độ lan tỏa).

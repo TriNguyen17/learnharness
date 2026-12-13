@@ -424,3 +424,19 @@ test("the coach sees each practised claim's recent history: source, result, hint
   ];
   expect(coach.prompt({ ...ctx([claim()]), session: { events, practice: p } as never })).toMatch(/# Các bài trước\n- \[c2\] vận dụng/);
 });
+
+test("the coach's full solution is reviewed before the learner reads it", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  let s = await t.orch.createPracticeSession({ subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  t.queue.push(respond("gave_up", "", "$(\\sin(x^2))' = \\cos(x^2)$"), (req: EngineRequest) => {
+    expect(req).toMatchObject({ role: "reviewer", expect: "review_solution" });
+    expect(req.prompt).toContain("Tính đạo hàm của $\\sin(x^2)$.");
+    return { ok: false, issues: [{ quote: "\\cos(x^2)", problem: "Thiếu nhân đạo hàm hàm trong $2x$." }], corrected: "$(\\sin(x^2))' = 2x\\cos(x^2)$" };
+  });
+  await t.orch.submit(s.id, { type: "practice_solution" });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.events.findLast((e) => e.type === "coach")).toMatchObject({ verdict: "gave_up", solution: "$(\\sin(x^2))' = 2x\\cos(x^2)$", review: { status: "fixed", issues: [{ quote: "\\cos(x^2)" }] } });
+});

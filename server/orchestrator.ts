@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { graphWindow, topoOrder } from "../shared/plan";
 import type {
-  Calibration, EngineId, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
+  Calibration, EngineId, LectureReview, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
@@ -30,7 +30,7 @@ import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
-import { reviewStep } from "./reviewer";
+import { reviewQuestions, reviewSolution, reviewStep } from "./reviewer";
 import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
@@ -869,13 +869,20 @@ export class Orchestrator {
   }
 
   /**
-   * Soát bước học mới của lượt này trước khi lưu: bài giảng, tóm tắt, câu kiểm tra (cả câu đang chờ trả lời) và ý minh họa,
-   * sửa ở mọi chỗ cùng lúc. Reviewer lỗi thì giữ nguyên bước gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
+   * Soát nội dung mới của lượt này trước khi lưu. Bước học: bài giảng, tóm tắt, câu kiểm tra (cả câu đang chờ trả lời) và ý
+   * minh họa, sửa ở mọi chỗ cùng lúc. Câu dò và câu đoán mới: soát chung một lô. Lời giải đầy đủ của coach. Reviewer lỗi thì
+   * giữ nguyên bản gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
    */
-  private async reviewNew(before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
+  private async reviewNew(author: RoleName, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
     const old = new Set(before.events.map((e) => e.id));
     let s = after;
     let idea = illustrateIdea;
+    const deps = { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now };
+    const failed = (err: unknown, what: string) => {
+      if (signal.aborted) throw err;
+      console.error(`Soát ${what} lỗi:`, (err as Error).message);
+      return { status: "failed" as const, issues: [] };
+    };
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
       // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
@@ -895,9 +902,7 @@ export class Orchestrator {
         idea = r.step.illustrateIdea;
         usage = r.usage;
       } catch (err) {
-        if (signal.aborted) throw err;
-        console.error("Soát bài giảng lỗi:", (err as Error).message);
-        patch = { review: { status: "failed", issues: [] } };
+        patch = { review: failed(err, "bài giảng") };
       }
       s = {
         ...s,
@@ -905,6 +910,44 @@ export class Orchestrator {
         pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => (x.id === check.id ? check : x)) },
         usage: usage ? [...s.usage, usage] : s.usage,
       };
+    }
+    // Câu dò, câu đoán mới (cả câu đoán đi kèm lượt sang bước): đáp án sai thì chấm sai người học ngay từ đầu.
+    const qs = s.events.filter((e) => e.type === "question" && !old.has(e.id) && (e.role === "probe" || e.role === "predict"));
+    if (qs.length) {
+      const list = qs.flatMap((e) => (e.type === "question" ? [e.question] : []));
+      const nodes = new Set(qs.flatMap((e) => ("nodeId" in e && e.nodeId ? [e.nodeId] : [])));
+      const steps = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title}: ${n.summary}`) ?? [];
+      const context = author === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
+      let fixed = list, review: LectureReview, usage: UsageEntry | null = null;
+      try {
+        const r = await reviewQuestions(list, { goal: after.goal, context, author }, deps);
+        ({ questions: fixed, review, usage } = r);
+      } catch (err) {
+        review = failed(err, "câu hỏi");
+      }
+      const byId = new Map(fixed.map((q) => [q.id, q]));
+      const ids = new Set(qs.map((e) => e.id));
+      s = {
+        ...s,
+        events: s.events.map((x) => (x.type === "question" && ids.has(x.id) ? { ...x, question: byId.get(x.question.id) ?? x.question, review } : x)),
+        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => byId.get(x.id) ?? x) },
+        usage: usage ? [...s.usage, usage] : s.usage,
+      };
+    }
+    // Lời giải đầy đủ của coach: người học chép theo, sai một bước là học sai.
+    const sol = s.events.find((e) => e.type === "coach" && !old.has(e.id) && !!e.solution);
+    const ex = s.events.findLast((e) => e.type === "exercise");
+    if (sol?.type === "coach" && sol.solution && ex?.type === "exercise") {
+      let patch: { solution: string; review: LectureReview } = { solution: sol.solution, review: { status: "failed", issues: [] } };
+      let usage: UsageEntry | null = null;
+      try {
+        const r = await reviewSolution({ goal: after.goal, exercise: ex.markdown, solution: sol.solution }, deps);
+        patch = { solution: r.solution, review: r.review };
+        usage = r.usage;
+      } catch (err) {
+        patch.review = failed(err, "lời giải");
+      }
+      s = { ...s, events: s.events.map((x) => (x.id === sol.id ? { ...x, ...patch } as typeof x : x)), usage: usage ? [...s.usage, usage] : s.usage };
     }
     return { session: s, illustrateIdea: idea };
   }
@@ -1006,8 +1049,8 @@ export class Orchestrator {
       // Ý minh họa gia sư đề xuất cũng được soát cùng bài giảng: vẽ theo bản đã soát.
       const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
       let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
-      if (roleName === "teacher" && settings.reviewLectures) {
-        const reviewed = await this.reviewNew(s, result.session, settings, controller.signal, illustrateIdea);
+      if ((roleName === "teacher" || roleName === "prober" || roleName === "coach") && settings.reviewLectures) {
+        const reviewed = await this.reviewNew(roleName, s, result.session, settings, controller.signal, illustrateIdea);
         result.session = reviewed.session;
         if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
       }

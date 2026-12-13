@@ -111,7 +111,7 @@ test("POST /api/sessions accepts a model in JSON and multipart and rejects malfo
     await t.orch.idle(s.id);
     expect(s.modelOverride).toEqual(model);
     expect((await t.sessions.load(s.id))?.modelOverride).toEqual(model);
-    expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", ...model });
+    expect(t.engine.calls.findLast((c) => c.role !== "reviewer")).toMatchObject({ role: "prober", ...model });
   }
   form.set("model", "{bad");
   const bad = await t.app.request("/api/sessions", { method: "POST", body: form });
@@ -153,7 +153,8 @@ test("POST /api/sessions/:id/input → 202; 409 while running; 400 for mismatche
   let entered!: () => void;
   const inEngine = new Promise<void>((r) => { entered = r; });
   let calls = 0;
-  const t = await setup(() => {
+  const t = await setup((req) => {
+    if (req.role === "reviewer") return { ok: true, issues: [], corrected: null };
     calls++;
     if (calls === 1) return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } };
     if (calls > 2) throw new Error("planner không có trong test này");
