@@ -10,6 +10,7 @@ import { requestShutdown } from "@/components/Shutdown";
 import { serverStatusLine, sessionStatusLine } from "@/labels";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
+import { useEscape } from "@/lib/keys";
 import { go, type Route } from "@/router";
 import { focusGoal } from "@/focusGoal";
 
@@ -42,6 +43,7 @@ export function Sidebar({ route }: { route: Route }) {
   const [open, setOpen] = useState(false);
   const where = JSON.stringify(route);
   useEffect(() => setOpen(false), [where]);
+  useEscape(open, setOpen);
   const [tab, setTab] = useState<Tab>(readTab);
   const [cardsDue, setCardsDue] = useState(0);
   const [now, setNow] = useState(Date.now());

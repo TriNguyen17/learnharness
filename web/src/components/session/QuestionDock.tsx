@@ -177,20 +177,26 @@ export function QuestionDock({ role, questions, onSubmit, busy, label }: { role:
   // Nhiều câu một lượt thì hiện từng câu một (như video): nút gửi luôn ở gần, đáp án tạm vẫn lưu theo từng câu.
   const [at, setAt] = useState(0);
   useEffect(() => setAt(0), [key]);
+  // Đổi câu bằng nút thì đưa focus về câu mới, để người dùng bàn phím không bị rơi về đầu trang.
+  const box = useRef<HTMLDivElement>(null);
+  const move = (n: number) => { setAt(n); box.current?.focus(); };
   const i = Math.min(at, questions.length - 1);
   const q = questions[i];
+  if (!q) return null;
   const last = i === questions.length - 1;
   const submit = async () => {
     if (!ready || busy) return;
     if (await onSubmit(questions.map((x) => toAnswer(x, get(x.id))))) clearDrafts();
   };
-  const next = () => { if (answered(q)) setAt(i + 1); };
+  const next = () => { if (answered(q)) move(i + 1); };
   return (
     <div className="flex flex-col gap-6">
       <p className="label-caption text-muted">{label ?? ROLE_LABEL[role]}{questions.length > 1 ? ` · Câu ${i + 1} / ${questions.length}` : ""}</p>
-      <QuestionCard key={q.id} q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => (last ? void submit() : next())} />
+      <div ref={box} tabIndex={-1} className="outline-none">
+        <QuestionCard key={q.id} q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => (last ? void submit() : next())} />
+      </div>
       <div className="flex items-center gap-2">
-        {i > 0 && <Button variant="ghost" onClick={() => setAt(i - 1)}><ArrowLeft />Câu trước</Button>}
+        {i > 0 && <Button variant="ghost" onClick={() => move(i - 1)}><ArrowLeft />Câu trước</Button>}
         <span className="flex-1" />
         {last ? (
           <Button variant="primary" disabled={!ready || busy} onClick={() => void submit()}>

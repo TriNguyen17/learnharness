@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 // Phím tắt toàn trang (ôn thẻ…) không được giành phím của ô nhập hay nút đang được focus.
 
 type KeyTarget = { tagName: string; isContentEditable?: boolean; getAttribute?: (name: string) => string | null } | null;
@@ -22,4 +24,14 @@ export function radioStep(key: string, index: number, count: number): number | n
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
   return null;
+}
+
+/** Lớp phủ đang mở (thanh bên, bảng bên ở cửa sổ hẹp) thì Esc đóng nó. */
+export function useEscape(open: boolean, setOpen: (open: boolean) => void): void {
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setOpen(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open, setOpen]);
 }
