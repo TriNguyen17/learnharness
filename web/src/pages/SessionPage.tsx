@@ -202,7 +202,7 @@ function DonePanel({ s }: { s: Session }) {
 }
 
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
-  const { session: s, connected, draft, error: loadError } = useSession(id);
+  const { session: s, connected, draft, error: loadError, drawing } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
   // Phần nào của bước tự tổng kết cuối buổi hiện ra, theo công tắc phương pháp. Chưa tải được Cài đặt thì hiện đủ cả hai.
   const [wrapup, setWrapup] = useState({ explain: true, reflect: true });
@@ -323,7 +323,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-8">
             <Header s={s} calibration={calibration} connected={connected} focus={focus} />
-            <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} />
+            <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} drawing={drawing} />
             {error && <ErrorNote message={error} />}
             <RecallPrompt f={focus} onSave={(text) => send({ type: "reflection", text })} />
             {dock && (

@@ -162,11 +162,12 @@ function Figure({ x }: { x: Extract<Session["events"][number], { type: "illustra
   );
 }
 
-function Illustrations({ items }: { items: Extract<Session["events"][number], { type: "illustration" }>[] }) {
-  if (!items.length) return null;
+function Illustrations({ items, drawing }: { items: Extract<Session["events"][number], { type: "illustration" }>[]; drawing?: boolean }) {
+  if (!items.length && !drawing) return null;
   return (
     <div className="mt-4 flex flex-col gap-4">
       {items.map((x) => <Figure key={x.id} x={x} />)}
+      {drawing && <p role="status" className="flex items-center gap-1.5 text-[12.5px] text-muted"><Loader2 className="size-3.5 animate-spin" />Đang vẽ minh họa cho đoạn này… bạn cứ học tiếp.</p>}
     </div>
   );
 }
@@ -258,7 +259,7 @@ function DraftCard({ text, coach, label }: { text: string; coach: boolean; label
   );
 }
 
-export function Transcript({ s, methods, highlight, draft }: { s: Session; methods: Methods; highlight?: string | null; draft?: string | null }) {
+export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: Session; methods: Methods; highlight?: string | null; draft?: string | null; drawing?: string[] }) {
   const answers = new Map<string, AnswerEv>();
   for (const e of s.events) if (e.type === "answer") answers.set(e.answer.questionId, e);
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
@@ -305,7 +306,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
               <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
-            <Illustrations items={pics.get(e.id) ?? []} />
+            <Illustrations items={pics.get(e.id) ?? []} drawing={drawing.includes(e.id)} />
           </article>
         );
       case "explanation":
@@ -318,7 +319,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
               <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
-            <Illustrations items={pics.get(e.id) ?? []} />
+            <Illustrations items={pics.get(e.id) ?? []} drawing={drawing.includes(e.id)} />
           </article>
         );
       case "feedback":
@@ -364,7 +365,7 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
           <article key={e.id} className="rounded-lg border border-line bg-surface/60 p-6">
             <p className="label-caption mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
-            <Illustrations items={pics.get(e.id) ?? []} />
+            <Illustrations items={pics.get(e.id) ?? []} drawing={drawing.includes(e.id)} />
             {exerciseTried(s.events, e.id)
               ? <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
               : e.claimIds.length > 0 && <p className="mt-4 border-t border-line pt-3 text-[11px] text-faint">Mệnh đề bài này luyện sẽ hiện sau khi bạn thử lần đầu.</p>}

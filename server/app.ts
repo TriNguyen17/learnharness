@@ -604,8 +604,10 @@ export function createApp(d: AppDeps): Hono {
       const off = d.hub.subscribe(id, sendSession);
       // Bản nháp tới trước session đầu tiên thì client tự bỏ qua (chưa biết lượt nào đang chạy).
       const offDraft = d.hub.subscribeDraft(id, (dr) => write("draft", dr));
+      const offDrawing = d.hub.subscribeDrawing(id, (ids) => write("drawing", ids));
       const first = await store.load(id);
       if (first) sendSession(first);
+      write("drawing", d.hub.drawingOf(id));
       const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
       const closed = new Promise<void>((resolve) => {
         stream.onAbort(resolve);
@@ -615,6 +617,7 @@ export function createApp(d: AppDeps): Hono {
       clearInterval(ping);
       off();
       offDraft();
+      offDrawing();
     });
   });
 
