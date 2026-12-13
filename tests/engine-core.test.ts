@@ -96,3 +96,10 @@ test("demoResponder output parses with the role schema for every (role, expect) 
   const done = ProbeTurn.parse(demoResponder({ ...base({ expect: "done" }), schema: {}, meta: { sessionId: "x", goalType: "check", currentNodeId: null, nextNodeId: null } }));
   expect(done.action.kind === "done" && done.action.assessment !== null).toBe(true);
 });
+
+test("demo coach grades only the learner's latest attempt, not numbers elsewhere in the prompt", () => {
+  const ask = (prompt: string) => (demoResponder({ ...base({ role: "coach", expect: "coach" }), prompt, schema: {}, meta: { sessionId: "x", goalType: "deep", currentNodeId: null, nextNodeId: null } }) as { action: { verdict: string } }).action.verdict;
+  const history = "# Lịch sử theo mệnh đề\n- Ý A\n  - 8 ngày trước, bài luyện: sai\n\n# Bài hiện tại (vận dụng, level 2)\nTính độ dốc tại $x=4$.\n\n";
+  expect(ask(`${history}## Người học\n5`)).toBe("off_track");
+  expect(ask(`${history}## Người học\n5\n\n## Bạn đã phản hồi (lệch hướng)\nf\n\n## Người học\nđộ dốc là 8`)).toBe("solved");
+});
