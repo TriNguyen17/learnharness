@@ -12,6 +12,7 @@ import { MicButton } from "./Voice";
 import { askConfirm } from "../ConfirmDialog";
 import { useStoredState } from "../../lib/stored";
 import { exerciseTried } from "../../sessionView";
+import { SidePanel } from "./SidePanel";
 
 /** Số ảnh bài làm chép vào ô suy nghĩ mỗi lần thả. */
 const MAX_PHOTOS = 3;
@@ -93,7 +94,7 @@ export function PracticePanel({ s }: { s: Session }) {
   const tried = !exercise || exerciseTried(s.events, exercise.id);
   if (!p) return null;
   return (
-    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
+    <SidePanel label="số liệu buổi luyện">
       <section className="border-b border-line px-5 py-4">
         <h3 className="label-mono mb-3">Độ khó</h3>
         <div className="flex gap-1">
@@ -118,6 +119,6 @@ export function PracticePanel({ s }: { s: Session }) {
           ))}
         </ul>}
       </section>
-    </aside>
+    </SidePanel>
   );
 }

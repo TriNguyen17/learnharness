@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Layers3, LayoutDashboard, Library, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
+import { Layers3, LayoutDashboard, Library, Menu, Plus, Power, Search, Settings2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Status } from "../../../server/status";
 import type { SessionSummary } from "../../../shared/summary";
@@ -38,6 +38,10 @@ export function Sidebar({ route }: { route: Route }) {
   const [status, setStatus] = useState<Status | null>(null);
   const key = route.name === "session" || route.name === "subject" ? route.id : route.name;
   const { sessions, reviews, reload } = useLibrary(key);
+  // Cửa sổ dưới 1100px: thanh bên là lớp phủ, mở bằng nút ở góc trên trái; đổi trang thì đóng.
+  const [open, setOpen] = useState(false);
+  const where = JSON.stringify(route);
+  useEffect(() => setOpen(false), [where]);
   const [tab, setTab] = useState<Tab>(readTab);
   const [cardsDue, setCardsDue] = useState(0);
   const [now, setNow] = useState(Date.now());
@@ -80,6 +84,14 @@ export function Sidebar({ route }: { route: Route }) {
     const keep = (s: SessionSummary) => (tab === "all" ? true : s.kind === tab);
     return sessions.filter(keep).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [sessions, tab]);
+  // Buổi ôn là lần ôn thứ mấy của buổi gốc (theo thứ tự tạo).
+  const reviewNo = useMemo(() => {
+    const m = new Map<string, number>();
+    const chains = new Map<string, SessionSummary[]>();
+    for (const s of sessions) if (s.reviewOf) chains.set(s.reviewOf, [...(chains.get(s.reviewOf) ?? []), s]);
+    for (const c of chains.values()) c.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((s, i) => m.set(s.id, i + 1));
+    return m;
+  }, [sessions]);
   const pickTab = (t: Tab) => {
     setTab(t);
     try { localStorage.setItem(TAB_KEY, t); } catch { /* không lưu được thì thôi */ }
@@ -87,7 +99,19 @@ export function Sidebar({ route }: { route: Route }) {
   const ok = status?.claude.ok;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-[220px] shrink-0 flex-col border-r border-line bg-[#0b0b0c]">
+    <>
+    <button
+      type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? "Đóng thanh bên" : "Mở thanh bên"}
+      className="fixed top-3 left-3 z-[60] flex size-8 cursor-pointer items-center justify-center rounded-md border border-line-strong bg-surface text-muted hover:text-bright min-[1100px]:hidden"
+    >
+      {open ? <X className="size-4" /> : <Menu className="size-4" />}
+    </button>
+    {open && <div className="fixed inset-0 z-40 bg-black/50 min-[1100px]:hidden" onClick={() => setOpen(false)} />}
+    <aside className={cn(
+      "sticky top-0 flex h-screen w-[220px] shrink-0 flex-col border-r border-line bg-[#0b0b0c]",
+      "max-[1099px]:fixed max-[1099px]:left-0 max-[1099px]:z-50 max-[1099px]:pt-10",
+      !open && "max-[1099px]:hidden",
+    )}>
       <a href="#/" className="flex h-12 items-center gap-2 px-4">
         <Logo className="size-5" />
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
@@ -127,7 +151,7 @@ export function Sidebar({ route }: { route: Route }) {
                     className={cn("block rounded-md px-2.5 py-1.5 transition-colors", active ? "bg-raised" : "hover:bg-raised/50")}>
                     <span className={cn("block truncate text-[12.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
                     <span className={cn("block truncate font-mono text-[10.5px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
-                      {sessionStatusLine(s, now)}
+                      {sessionStatusLine(s, now, reviewNo.get(s.id))}
                     </span>
                   </a>
                 </li>
@@ -162,5 +186,6 @@ export function Sidebar({ route }: { route: Route }) {
         </button>
       </div>
     </aside>
+    </>
   );
 }

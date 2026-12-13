@@ -11,8 +11,20 @@ test("sessionStatusLine says what the session is waiting for", () => {
   expect(sessionStatusLine({ status: "waiting", phase: "probe", updatedAt: at }, now)).toBe("Chờ bạn trả lời · 2 ngày trước");
   expect(sessionStatusLine({ status: "running", phase: "teach", updatedAt: at }, now)).toBe("AI đang làm…");
   expect(sessionStatusLine({ status: "error", phase: "teach", updatedAt: at }, now)).toBe("Lượt AI bị lỗi");
-  expect(sessionStatusLine({ status: "idle", phase: "done", updatedAt: at }, now)).toBe("Xong · 2 ngày trước");
+  expect(sessionStatusLine({ status: "idle", phase: "done", updatedAt: at }, now)).toBe("Đã xong · 2 ngày trước");
   expect(sessionStatusLine({ status: "idle", phase: "teach", updatedAt: at }, now)).toBe("Đang dạy · 2 ngày trước");
+});
+
+test("sessionStatusLine tells same-titled sessions apart: step progress, which review, finished when", () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const at = "2026-12-10T12:00:00Z";
+  const base = { kind: "learn" as const, reviewOf: null, nodes: 6, done: 2, updatedAt: at };
+  expect(sessionStatusLine({ ...base, status: "idle", phase: "teach" }, now)).toBe("Đang học · Bước 3/6 · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, status: "waiting", phase: "teach" }, now)).toBe("Chờ bạn trả lời · Bước 3/6 · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, status: "running", phase: "teach" }, now)).toBe("AI đang làm… · Bước 3/6");
+  expect(sessionStatusLine({ ...base, reviewOf: "root", status: "idle", phase: "done" }, now, 2)).toBe("Ôn lần 2 · Đã xong · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, status: "idle", phase: "done" }, now)).toBe("Đã xong · 1 ngày trước");
+  expect(sessionStatusLine({ ...base, kind: "practice", nodes: 0, done: 0, status: "idle", phase: "practice" }, now)).toBe("Luyện tập · 1 ngày trước");
 });
 
 test("promptAction turns the bar text into the right request", () => {

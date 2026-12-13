@@ -80,7 +80,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: 14.5px;
-  min-width: 1024px;
+  min-width: 760px;
   -webkit-font-smoothing: antialiased;
 }
 
