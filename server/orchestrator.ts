@@ -185,14 +185,32 @@ export class Orchestrator {
     const opposite = op ? `${op}=${correct ? 0 : 1}` : null;
     await this.graph.change((g) => {
       const ops = g.ops ?? [];
-      // Mã dạng cũ (không kèm kết quả) hay cùng kết quả: đã ghi rồi.
-      if (op && (ops.includes(op) || ops.includes(tag!))) return { graph: g, out: null };
+      // Mã dạng cũ (không kèm kết quả): đã ghi rồi.
+      if (op && ops.includes(op)) return { graph: g, out: null };
+      // Cùng kết quả: không cộng lại, nhưng lần thử lại có thể đã xin gợi ý hay sai chỗ khác: sửa mục lịch sử của nó.
+      const same = !!tag && ops.includes(tag);
+      const mistakeNow = how.mistake?.slice(0, MAX_MISTAKE);
+      // Thử lại không đổi gì (ghi nốt thẻ, lưu lại cùng bài): không ghi đồ thị.
+      if (same && !g.claims.some((c) => claimIds.includes(c.id) && c.evidence.log?.some((e) => e.op === op && (e.hintsUsed !== how.hintsUsed || (e.mistake ?? undefined) !== mistakeNow)))) return { graph: g, out: null };
       const flip = !!opposite && ops.includes(opposite);
-      const mistake = how.mistake?.slice(0, MAX_MISTAKE);
+      const mistake = mistakeNow;
+      const at = how.at ?? now;
       const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
         const result = correct ? "correct" : "incorrect";
+        if (same) {
+          const log = ev.log?.map((e) => {
+            if (e.op !== op) return e;
+            const { mistake: _old, ...rest } = e;
+            return { ...rest, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };
+          });
+          return { ...ev, ...(log ? { log } : {}) };
+        }
         if (!flip) {
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: how.at ?? now, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
+          // recent theo lúc làm: kết quả ghi muộn (ôn thẻ ghi nốt) đứng trước các lần luyện, ôn làm sau nó.
+          const later = (ev.log ?? []).filter((e) => e.source !== "check" && Date.parse(e.at) > Date.parse(at)).length;
+          const recent = [...(ev.recent ?? [])];
+          recent.splice(Math.max(0, recent.length - later), 0, correct);
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: recent.slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
         }
         // shortcut: recent không mang mã thao tác, nên đổi lần gần nhất có kết quả ngược lại; có lần khác cùng mệnh đề xen giữa (hai
         // tab luyện cùng lúc) thì đổi nhầm vị trí, số lần đúng vẫn đúng. Cần chính xác thì lưu recent kèm mã.
@@ -212,7 +230,7 @@ export class Orchestrator {
       return {
         graph: {
           ...g,
-          ...(tag ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          ...(tag && !same ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
           claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
         },
         out: null,

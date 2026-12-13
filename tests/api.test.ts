@@ -1,4 +1,4 @@
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -678,6 +678,31 @@ test("a review result written to the graph later keeps the time it was graded, n
   await vi.waitFor(async () => expect((await t.orch.graph.load()).claims[0].evidence.total).toBe(1));
   const at = Date.parse((await t.orch.graph.load()).claims[0].evidence.log![0].at);
   expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThan(before + 86_400_000);
+});
+
+test("a review result saved by an older version without its grading time takes the card's last review time", async () => {
+  let clock: string | null = null;
+  const t = await setup(undefined, () => clock ?? new Date().toISOString());
+  await addClaims(t, "cl1");
+  const card = await (await t.json("POST", "/api/cards", { front: "a", back: "a", kind: "basic", claimId: "cl1" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  let broken = true;
+  t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
+  const before = Date.now();
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  // Bản cũ: kết quả chờ không có at.
+  const file = join(t.dir, "cards.json");
+  const data = JSON.parse(await readFile(file, "utf8"));
+  for (const c of data.cards) for (const p of c.pending) delete p.at;
+  await writeFile(file, JSON.stringify(data));
+  broken = false;
+  clock = new Date(before + 4 * 86_400_000).toISOString();
+  const fresh = new CardStore(t.dir);
+  const app = createApp({ orch: t.orch, dir: t.dir, hub: t.hub, cards: fresh, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  expect((await app.request("/api/cards/due")).status).toBe(200);
+  await vi.waitFor(async () => expect((await t.orch.graph.load()).claims[0].evidence.total).toBe(1));
+  const at = Date.parse((await t.orch.graph.load()).claims[0].evidence.log![0].at);
   expect(at).toBeLessThan(before + 86_400_000);
 });
 

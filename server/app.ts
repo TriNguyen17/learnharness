@@ -417,7 +417,9 @@ export function createApp(d: AppDeps): Hono {
     for (const p of card.pending ?? []) {
       try {
         // Theo lúc chấm, không phải lúc ghi nốt: ghi muộn vài ngày không biến lần ôn ngay sau khi học thành lần nhớ lại.
-        await d.orch.recordEvidence([p.claimId], p.correct, p.op, { source: "review", hintsUsed: 0, ...(p.at ? { at: p.at } : {}) });
+        // Bản cũ không lưu lúc chấm: lần chấm cuối của thẻ là lúc ôn cuối của nó.
+        const at = p.at ?? (p === card.pending?.at(-1) ? card.srs.last_review : null);
+        await d.orch.recordEvidence([p.claimId], p.correct, p.op, { source: "review", hintsUsed: 0, ...(at ? { at } : {}) });
       } catch (e) {
         if (!graphFailed) throw e;
         return graphFailed(e);
