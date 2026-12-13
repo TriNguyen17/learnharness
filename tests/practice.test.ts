@@ -356,6 +356,9 @@ test("practice and card results are logged with their source and the hints the l
   await t.orch.recordEvidence(["c2"], false, "practice:e9", { source: "practice", hintsUsed: 2 });
   expect(await log()).toHaveLength(1);
   expect((await log()).at(-1)).toMatchObject({ result: "incorrect" });
+  // Chỗ sai coach ghi đi kèm mục lịch sử, cắt còn 200 ký tự.
+  await t.orch.recordEvidence(["c2"], false, "practice:e10", { source: "practice", hintsUsed: 1, mistake: "quên nhân đạo hàm hàm trong " + "x".repeat(300) });
+  expect((await log()).at(-1)!.mistake).toHaveLength(200);
   await t.orch.recordEvidence(["c2"], true, "card:x:1");
   expect((await log()).at(-1)).toMatchObject({ source: "review", result: "correct", hintsUsed: 0 });
 });
@@ -372,5 +375,8 @@ test("a finished exercise reports how many hints the learner asked for on it", (
   ];
   const ctx = { session: { events, practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: {} as never, expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
   const r = coach.apply(ctx, respond("solved") as never);
-  expect(r.practiceResult).toMatchObject({ claimIds: ["c2"], correct: true, hintsUsed: 2 });
+  expect(r.practiceResult).toMatchObject({ claimIds: ["c2"], correct: true, hintsUsed: 2, mistake: null });
+  const out = respond("solved") as { action: Record<string, unknown> };
+  const r2 = coach.apply(ctx, { ...out, action: { ...out.action, mistake: "  quên nhân đạo hàm hàm trong  " } } as never);
+  expect(r2.practiceResult!.mistake).toBe("quên nhân đạo hàm hàm trong");
 });

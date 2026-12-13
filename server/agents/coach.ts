@@ -136,6 +136,7 @@ export const coach: Role<CoachTurn> = {
     return { session, next: null, practiceResult: final && ex?.type === "exercise" ? {
       claimIds: ex.claimIds, correct: a.verdict === "solved", exerciseId: ex.id,
       hintsUsed: currentExercise(s).after.filter((e) => e.type === "attempt" && e.wantHint && !e.solution).length,
+      mistake: a.mistake?.trim() || null,
     } : undefined };
   },
 };

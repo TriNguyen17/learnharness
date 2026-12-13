@@ -140,7 +140,7 @@ export type CoachVerdict = z.infer<typeof CoachVerdict>;
 export const CoachTurn = z.strictObject({
   action: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("exercise"), exerciseKind: ExerciseKind, markdown: z.string(), claimIds: z.array(z.string()) }),
-    z.strictObject({ kind: z.literal("respond"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable() }),
+    z.strictObject({ kind: z.literal("respond"), verdict: CoachVerdict, hint: z.string(), feedback: z.string(), solution: z.string().nullable(), mistake: z.string().nullable().default(null) }),
     z.strictObject({ kind: z.literal("finish"), summary: z.string(), project: z.string() }),
   ]),
 });

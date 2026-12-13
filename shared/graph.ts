@@ -6,9 +6,11 @@ export type ClaimKind = "concept" | "fact" | "procedure";
 export type ClaimSource = { sessionId: string | null; nodeId: string | null; eventId: string | null; note?: string | null };
 /**
  * Một lần người học cho thấy (hay chưa) mình nắm mệnh đề: câu kiểm tra trong buổi học, bài luyện, hay ôn (thẻ, buổi ôn lại).
- * hintsUsed: số lần xin gợi ý ở bài đó (câu kiểm tra và ôn thẻ: 0).
+ * hintsUsed: số lần xin gợi ý ở bài đó (câu kiểm tra và ôn thẻ: 0). mistake: một câu nói người học sai hay kẹt ở đâu
+ * (chỗ hiểu sai gia sư chấm ở câu kiểm tra, hay coach ghi khi xong bài), tối đa MAX_MISTAKE ký tự; không có thì bỏ trống.
  */
-export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "correct" | "partial" | "incorrect"; hintsUsed: number; at: string };
+export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "correct" | "partial" | "incorrect"; hintsUsed: number; at: string; mistake?: string };
+export const MAX_MISTAKE = 200;
 /** Số mục lịch sử bằng chứng giữ cho mỗi mệnh đề (mới nhất). */
 export const LOG_KEEP = 50;
 /** Nối thêm mục vào lịch sử bằng chứng (mảng mới), chỉ giữ LOG_KEEP mục mới nhất. Không có gì thêm thì trả lịch sử cũ. */
