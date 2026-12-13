@@ -30,7 +30,7 @@ import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
-import { reviewQuestions, reviewSolution, reviewStep } from "./reviewer";
+import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
@@ -873,11 +873,13 @@ export class Orchestrator {
    * minh họa, sửa ở mọi chỗ cùng lúc. Câu dò và câu đoán mới: soát chung một lô. Lời giải đầy đủ của coach. Reviewer lỗi thì
    * giữ nguyên bản gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
    */
-  private async reviewNew(author: RoleName, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
+  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
     const old = new Set(before.events.map((e) => e.id));
     let s = after;
     let idea = illustrateIdea;
-    const deps = { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now };
+    const deps = { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now, author };
+    // Bối cảnh người học ghi (ngôn ngữ, phiên bản, quy ước…) có thể đổi đáp án đúng.
+    const goal = after.context ? `${after.goal}\n\nBối cảnh người học ghi: ${after.context}` : after.goal;
     const failed = (err: unknown, what: string) => {
       if (signal.aborted) throw err;
       console.error(`Soát ${what} lỗi:`, (err as Error).message);
@@ -894,9 +896,9 @@ export class Orchestrator {
       let usage: UsageEntry | null = null;
       try {
         const r = await reviewStep({
-          markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea,
-          goal: after.goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
-        }, { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now });
+          markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
+          goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
+        }, deps);
         patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
         check = r.step.check;
         idea = r.step.illustrateIdea;
@@ -917,20 +919,20 @@ export class Orchestrator {
       const list = qs.flatMap((e) => (e.type === "question" ? [e.question] : []));
       const nodes = new Set(qs.flatMap((e) => ("nodeId" in e && e.nodeId ? [e.nodeId] : [])));
       const steps = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title}: ${n.summary}`) ?? [];
-      const context = author === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
-      let fixed = list, review: LectureReview, usage: UsageEntry | null = null;
+      const context = role === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
+      let fixed = list, reviews: LectureReview[], usage: UsageEntry | null = null;
       try {
-        const r = await reviewQuestions(list, { goal: after.goal, context, author }, deps);
-        ({ questions: fixed, review, usage } = r);
+        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context }, deps));
       } catch (err) {
-        review = failed(err, "câu hỏi");
+        const f = failed(err, "câu hỏi");
+        reviews = list.map(() => f);
       }
-      const byId = new Map(fixed.map((q) => [q.id, q]));
+      const byId = new Map(fixed.map((q, i) => [q.id, { q, review: reviews[i] }]));
       const ids = new Set(qs.map((e) => e.id));
       s = {
         ...s,
-        events: s.events.map((x) => (x.type === "question" && ids.has(x.id) ? { ...x, question: byId.get(x.question.id) ?? x.question, review } : x)),
-        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => byId.get(x.id) ?? x) },
+        events: s.events.map((x) => (x.type === "question" && ids.has(x.id) ? { ...x, question: byId.get(x.question.id)?.q ?? x.question, review: byId.get(x.question.id)?.review ?? null } : x)),
+        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => byId.get(x.id)?.q ?? x) },
         usage: usage ? [...s.usage, usage] : s.usage,
       };
     }
@@ -941,7 +943,7 @@ export class Orchestrator {
       let patch: { solution: string; review: LectureReview } = { solution: sol.solution, review: { status: "failed", issues: [] } };
       let usage: UsageEntry | null = null;
       try {
-        const r = await reviewSolution({ goal: after.goal, exercise: ex.markdown, solution: sol.solution }, deps);
+        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution }, deps);
         patch = { solution: r.solution, review: r.review };
         usage = r.usage;
       } catch (err) {
@@ -1050,7 +1052,7 @@ export class Orchestrator {
       const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
       let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
       if ((roleName === "teacher" || roleName === "prober" || roleName === "coach") && settings.reviewLectures) {
-        const reviewed = await this.reviewNew(roleName, s, result.session, settings, controller.signal, illustrateIdea);
+        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea);
         result.session = reviewed.session;
         if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
       }

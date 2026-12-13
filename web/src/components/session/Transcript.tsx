@@ -226,7 +226,9 @@ function ReviewBadge({ review }: { review: LectureReview | null }) {
   const [open, setOpen] = useState(false);
   if (!review) return null;
   if (review.status === "failed") return <span className="text-[11px] whitespace-nowrap text-faint" title="Model soát gặp lỗi; nội dung giữ nguyên bản gốc.">chưa soát được</span>;
-  const same = review.independent === false ? " · cùng model" : "";
+  // Tên model hiện thẳng trên nhãn (không chỉ khi rê chuột): trên màn hình cảm ứng vẫn thấy ai soát.
+  const model = review.by ? ` · ${review.by.split(" · ").at(-1)}` : "";
+  const same = `${model}${review.independent === false ? ", cùng model" : ""}`;
   if (review.status === "ok") return <span className="flex items-center gap-1 text-[11px] whitespace-nowrap text-good/80" title={`${reviewer(review)}, không thấy lỗi kiến thức.`}><ShieldCheck className="size-3" />đã soát{same}</span>;
   return (
     <span className="relative">
