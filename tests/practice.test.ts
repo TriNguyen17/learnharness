@@ -145,13 +145,13 @@ test("a new exercise and the end of practice list the one just done under earlie
   });
   const solved = [ex, attempt("thử một"), reply("progress"), attempt("thử hai"), reply("solved")];
   const next = coach.prompt(ctx(solved, "exercise"));
-  expect(next).toContain("# Các bài trước\n- vận dụng, level 2: giải được");
+  expect(next).toContain("# Các bài trước\n- [c2] vận dụng, level 2: giải được");
   expect(next).toContain("Chọn loại bài khác các bài trước");
   expect(next).not.toContain("# Bài hiện tại");
   expect(next).not.toContain("BÀI MỘT");
   // Nút kết thúc buổi luyện chỉ hiện khi bài cuối đã xong: bài đó được tính như các bài khác.
   const end = coach.prompt(ctx(solved, "practice_finish"));
-  expect(end).toContain("# Các bài trước\n- vận dụng, level 2: giải được");
+  expect(end).toContain("# Các bài trước\n- [c2] vận dụng, level 2: giải được");
   expect(end).not.toContain("# Bài hiện tại");
   expect(end).not.toContain("thử hai");
   // Lượt phản hồi vẫn thấy bài đang làm; tranh minh họa hay ghi chú lúc nghỉ không chiếm chỗ của 4 vòng nộp–phản hồi gần nhất.
@@ -359,6 +359,9 @@ test("practice and card results are logged with their source and the hints the l
   // Chỗ sai coach ghi đi kèm mục lịch sử, cắt còn 200 ký tự.
   await t.orch.recordEvidence(["c2"], false, "practice:e10", { source: "practice", hintsUsed: 1, mistake: "quên nhân đạo hàm hàm trong " + "x".repeat(300) });
   expect((await log()).at(-1)!.mistake).toHaveLength(200);
+  // Thử lại, AI chấm khác: mục đó nhận cả số gợi ý và chỗ sai mới.
+  await t.orch.recordEvidence(["c2"], true, "practice:e10", { source: "practice", hintsUsed: 3, mistake: "nhầm dấu" });
+  expect((await log()).at(-1)).toMatchObject({ result: "correct", hintsUsed: 3, mistake: "nhầm dấu" });
   await t.orch.recordEvidence(["c2"], true, "card:x:1");
   expect((await log()).at(-1)).toMatchObject({ source: "review", result: "correct", hintsUsed: 0 });
 });
@@ -399,10 +402,25 @@ test("the coach sees each practised claim's recent history: source, result, hint
   expect(seven).toContain("Lần cuối tự giải đúng không cần gợi ý: chưa có");
   // Mệnh đề chưa có lịch sử (dữ liệu cũ): không có gì để nói.
   expect(claimHistory(claim() as never, now)).toBe("");
+  // Đúng ngay sau bài giảng chưa phải tự giải được (giống level()).
+  expect(claimHistory(claim([e(12, "check", "correct")]) as never, now)).toContain("Lần cuối tự giải đúng không cần gợi ý: chưa có");
+  // Lịch sử ghi không theo thứ tự thời gian (buổi cũ được ghi vào đồ thị muộn): vẫn lấy 5 lần mới nhất theo ngày.
+  const late = claimHistory(claim([...[8, 9, 10, 11].map((d) => e(d, "practice", "incorrect", 0, `lỗi ngày ${d}`)), e(12, "practice", "correct"), e(2, "review", "correct")]) as never, now);
+  expect(late).toContain("lỗi ngày 8");
+  expect(late).toContain("Lần cuối tự giải đúng không cần gợi ý: 1 ngày trước");
+  // Ngày theo lịch: hôm qua 8 giờ sáng, giờ là 7 giờ sáng hôm nay → 1 ngày trước, không phải "hôm nay".
+  const at = new Date(2026, 11, 12, 8).toISOString();
+  expect(claimHistory(claim([{ source: "practice", result: "correct", hintsUsed: 0, at }]) as never, new Date(2026, 11, 13, 7).toISOString())).toContain("1 ngày trước");
   expect(claimHistory(claim([]) as never, now)).toBe("");
 
   const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
   const ctx = (claims: unknown[]) => ({ session: { events: [], practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null }, settings: {} as never, expect: "exercise" as const, now, newId: () => "i", materials: [], practice: { claims: claims as never, premises: [] } });
   expect(coach.prompt(ctx([claim([e(12, "practice", "incorrect", 1, "nhầm dấu")])]))).toContain("# Lịch sử theo mệnh đề");
   expect(coach.prompt(ctx([claim()]))).not.toContain("# Lịch sử theo mệnh đề");
+  // Luyện xen kẽ: các bài trước ghi mệnh đề đã luyện, để bài sau đổi sang mệnh đề khác.
+  const events = [
+    { id: "x1", at: "t", type: "exercise", exerciseKind: "apply", level: 2, markdown: "bài", claimIds: ["c2"] },
+    { id: "k1", at: "t", type: "coach", verdict: "solved", hint: "", feedback: "f", solution: null },
+  ];
+  expect(coach.prompt({ ...ctx([claim()]), session: { events, practice: p } as never })).toMatch(/# Các bài trước\n- \[c2\] vận dụng/);
 });

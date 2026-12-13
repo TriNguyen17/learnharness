@@ -13,9 +13,11 @@ export type EvidenceEntry = { source: "check" | "practice" | "review"; result: "
 export const MAX_MISTAKE = 200;
 /** Số mục lịch sử bằng chứng giữ cho mỗi mệnh đề (mới nhất). */
 export const LOG_KEEP = 50;
-/** Nối thêm mục vào lịch sử bằng chứng (mảng mới), chỉ giữ LOG_KEEP mục mới nhất. Không có gì thêm thì trả lịch sử cũ. */
+/** Xếp lịch sử theo thời gian (giữ thứ tự ghi khi cùng lúc): một buổi cũ được ghi vào đồ thị muộn thì mục của nó không nằm cuối. */
+export const byTime = (log: EvidenceEntry[]): EvidenceEntry[] => [...log].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+/** Nối thêm mục vào lịch sử bằng chứng (mảng mới), chỉ giữ LOG_KEEP mục mới nhất theo thời gian. Không có gì thêm thì trả lịch sử cũ. */
 export const appendLog = (log: EvidenceEntry[] | undefined, add: EvidenceEntry[] | undefined): EvidenceEntry[] | undefined =>
-  add?.length ? [...(log ?? []), ...add].slice(-LOG_KEEP) : log;
+  add?.length ? byTime([...(log ?? []), ...add]).slice(-LOG_KEEP) : log;
 export type Claim = {
   id: string;
   text: string;

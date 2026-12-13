@@ -197,7 +197,10 @@ export class Orchestrator {
         if (i >= 0) recent[i] = correct;
         const log = [...(ev.log ?? [])];
         const j = log.findLastIndex((e) => e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
-        if (j >= 0) log[j] = { ...log[j], result };
+        if (j >= 0) {
+          const { mistake: _old, ...rest } = log[j];
+          log[j] = { ...rest, result, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };
+        }
         return { ...ev, correct: Math.max(0, ev.correct + (correct ? 1 : -1)), recent, ...(log.length ? { log } : {}) };
       };
       return {
