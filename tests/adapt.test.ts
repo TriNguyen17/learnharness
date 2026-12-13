@@ -170,6 +170,54 @@ test("a metric that never gets three samples can be dropped once the planned ses
   ]);
 });
 
+const checks = (id: string, phase: Session["phase"], n: number, kind: Session["kind"] = "learn", createdAt = "2026-12-11T00:00:00.000Z"): Session => makeSession({
+  id, kind, phase, createdAt,
+  events: Array.from({ length: n }, (_, i) => [
+    { id: `${id}q${i}`, at: "t", type: "question" as const, role: "check" as const, nodeId: "a", dimension: null, question: choiceQ({ id: `${id}c${i}` }) },
+    { id: `${id}a${i}`, at: "t", type: "answer" as const, answer: answer({ questionId: `${id}c${i}`, choiceIndex: 0, confidence: 80 }), correct: true },
+  ]).flat(),
+});
+
+test("a verdict waits for the planned sessions: three samples in one unfinished lesson are not enough", async () => {
+  const t = await setup();
+  const running = { ...old, metric: "check_accuracy" as const, baseline: { value: 0, n: 1 } };
+  await saveProfile(t.dir, { ...profile, experiments: [running] });
+  await t.sessions.save(checks("x", "teach", 3));
+  const accept = async (body: unknown) => (await t.json("POST", "/api/profile/adapt/accept", body)).json();
+  const kept = { ...adjustment, experiment: null, previousVerdict: { status: "kept", reason: "Tốt" } };
+  expect((await accept(kept)).experiments).toEqual([{ ...running, verdict: expect.stringContaining("0/3 buổi") }]);
+  for (const id of ["y", "z"]) await t.sessions.save(checks(id, "done", 0));
+  await t.sessions.save({ ...(await t.sessions.load("x"))!, phase: "done" });
+  expect((await accept(kept)).experiments).toEqual([{ ...running, status: "kept", verdict: "Tốt" }]);
+});
+
+test("progress counts lessons and practice sessions created after the start, not older ones finished later", async () => {
+  const t = await setup();
+  const running = { ...old, metric: "repairs_per_session" as const, baseline: { value: 2, n: 1 } };
+  await saveProfile(t.dir, { ...profile, experiments: [running] });
+  // Ba buổi mở trước khi bắt đầu, xong trong lúc thử: không phải buổi của thử nghiệm.
+  for (const id of ["p", "q", "r"]) await t.sessions.save(checks(id, "done", 0, "learn", "2026-12-10T07:00:00.000Z"));
+  const progress = async () => { const r = await (await t.json("GET", "/api/profile")).json(); return { elapsed: r.elapsed, current: r.current }; };
+  expect(await progress()).toEqual({ elapsed: 0, current: { value: null, n: 0 } });
+  const accept = async (body: unknown) => (await t.json("POST", "/api/profile/adapt/accept", body)).json();
+  const drop = { ...adjustment, previousVerdict: { status: "dropped", reason: "Không đo được" } };
+  expect((await accept(drop)).experiments).toEqual([{ ...running, verdict: expect.stringContaining("0/3 buổi") }]);
+  // Buổi luyện tạo sau khi bắt đầu cũng là một buổi của thử nghiệm.
+  for (const id of ["s", "u", "v"]) await t.sessions.save(checks(id, "done", 0, "practice"));
+  expect((await progress()).elapsed).toBe(3);
+});
+
+test("a proposal made for an experiment that has since changed is refused, not written onto the new one", async () => {
+  const t = await setup();
+  await saveProfile(t.dir, { ...profile, experiments: [old] });
+  const prop = await (await t.json("POST", "/api/profile/adapt")).json();
+  expect(prop.experimentId).toBe("old");
+  await saveProfile(t.dir, { ...profile, experiments: [{ ...old, status: "dropped", verdict: "x" }, { ...old, id: "new" }] });
+  const r = await t.json("POST", "/api/profile/adapt/accept", prop);
+  expect(r.status).toBe(409);
+  expect((await loadProfile(t.dir))!.experiments.map((x) => [x.id, x.status])).toEqual([["old", "dropped"], ["new", "running"]]);
+});
+
 test("adjusted requires a replacement experiment", () => {
   expect(AdaptProposal.safeParse({ ...adjustment, experiment: null }).success).toBe(false);
 });

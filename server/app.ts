@@ -28,7 +28,7 @@ import { KeyProvider, KeyStore } from "./store/keys";
 
 import { CardInput, CardNotFound, CardStore, ReviewConflict, type Card } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
-import { AdaptProposal, applyAdaptation, behaviorStats, currentMetric, proposeAdaptation } from "./adapt";
+import { AdaptProposal, applyAdaptation, behaviorStats, progressOf, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
 import { MAX_IMPORT, listVaultNotes } from "./importer";
@@ -217,8 +217,9 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/profile", async (c) => {
     const profile = await loadProfile(d.dir);
     const sessions = await store.all();
-    const current = currentMetric(profile?.experiments.find((x) => x.status === "running"), sessions);
-    return c.json({ profile, calibration: computeCalibration(sessions), current });
+    const running = profile?.experiments.find((x) => x.status === "running");
+    const progress = running && progressOf(running, sessions);
+    return c.json({ profile, calibration: computeCalibration(sessions), current: progress?.current, elapsed: progress?.elapsed });
   });
   app.put("/api/profile", async (c) => {
     const edit = await body(c, ProfileEdit);
@@ -234,17 +235,24 @@ export function createApp(d: AppDeps): Hono {
     const b = behaviorStats({ sessions, cards: await cards.all(), focus: await focus.all() });
     const { proposal, usage } = await proposeAdaptation(profile, b, sessions, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal });
     console.log(`Đề xuất chỉnh hồ sơ: ${usage.input + usage.output} token.`);
-    return c.json({ ...proposal, behavior: b });
+    // experimentId: thử nghiệm mà đề xuất này đánh giá, để lúc áp dụng biết đề xuất đã cũ hay chưa.
+    return c.json({ ...proposal, behavior: b, experimentId: profile.experiments.find((x) => x.status === "running")?.id ?? null });
   });
   app.post("/api/profile/adapt/accept", async (c) => {
     // Web gửi lại nguyên đề xuất đã nhận, kèm số liệu hành vi chỉ để hiện: bỏ phần đó rồi mới kiểm theo schema. Thân không
     // phải object (null, mảng…) thì looseObject báo lỗi 400 ngay, thay vì delete ném TypeError thành lỗi 500.
     const raw = z.looseObject({}).parse(await c.req.json());
+    const judged = raw.experimentId;
     delete raw.behavior;
+    delete raw.experimentId;
     const proposal = AdaptProposal.parse(raw);
     const sessions = await store.all();
     const next = await updateProfile(d.dir, (profile) => {
       if (!profile) throw new InputError("Chưa có hồ sơ.");
+      // Tab khác vừa khép hay mở thử nghiệm: không ghi kết luận của đề xuất cũ sang thử nghiệm khác.
+      if (judged !== undefined && judged !== (profile.experiments.find((x) => x.status === "running")?.id ?? null)) {
+        throw new ConflictError("Thử nghiệm đã đổi từ lúc AI đề xuất. Bấm hỏi AI lại nhé.");
+      }
       return applyAdaptation(profile, proposal, sessions);
     });
     await d.orch.exportProfile(next);

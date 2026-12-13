@@ -141,6 +141,8 @@ export class Orchestrator {
   private readonly running = new Map<string, Promise<void>>();
   /** Khóa theo session, lấy đồng bộ trước lần await đầu tiên để hai request cùng lúc không cùng lọt qua. */
   private readonly locked = new Set<string>();
+  /** Buổi ôn đang được mở, theo buổi gốc. */
+  private readonly openingReview = new Map<string, Promise<Session>>();
 
   constructor(private readonly d: OrchestratorDeps) {
     this.now = d.now ?? (() => new Date().toISOString());
@@ -285,7 +287,19 @@ export class Orchestrator {
   async createReviewSession(sourceId: string): Promise<Session> {
     const src = await this.get(sourceId);
     if (src.kind !== "learn" || src.phase !== "done") throw new InputError("Chỉ ôn lại được buổi học đã hoàn thành.");
-    const root = src.reviewOf ? await this.get(src.reviewOf) : src;
+    const rootId = src.reviewOf ?? src.id;
+    // Bấm "Ôn ngay" hai lần (hai nút, hai tab, kể cả cùng lúc): mở lại buổi ôn đang dở thay vì tạo buổi thứ hai.
+    const opening = this.openingReview.get(rootId);
+    if (opening) return opening;
+    const p = this.openReview(rootId).finally(() => this.openingReview.delete(rootId));
+    this.openingReview.set(rootId, p);
+    return p;
+  }
+
+  private async openReview(rootId: string): Promise<Session> {
+    const active = (await this.d.sessions.all()).filter((s) => s.reviewOf === rootId && s.phase !== "done").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (active) return active;
+    const root = await this.get(rootId);
     const goal = `Ôn lại: ${root.goal}`;
     const now = this.now();
     let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, {

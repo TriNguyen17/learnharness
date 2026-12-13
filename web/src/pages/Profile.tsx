@@ -11,7 +11,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Textarea } from "../components/ui/field";
 import { CONFIDENCE, DIMENSION } from "../labels";
 import { Experiments } from "../components/Experiments";
-import { useLibrary } from "../library";
 import { go } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
@@ -61,9 +60,17 @@ function CalibrationCard({ c }: { c: Calibration }) {
   );
 }
 
+/** Áp phần AI vừa thêm, bớt vào bản nháp "Cách AI sẽ dạy bạn", giữ nguyên chỗ người học đang sửa mà chưa lưu. */
+function mergeAdjustments(draft: string, before: string[], after: string[]): string {
+  const lines = draft.split("\n").map((x) => x.trim()).filter((x) => x && (!before.includes(x) || after.includes(x)));
+  for (const x of after) if (!before.includes(x) && !lines.includes(x)) lines.push(x);
+  return lines.join("\n");
+}
+
 export function Profile() {
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
-  const [current, setCurrent] = useState<MetricSample>();
+  // Tiến độ thử nghiệm đang chạy (server tính, chỉ các buổi tạo sau khi bắt đầu).
+  const [progress, setProgress] = useState<{ current?: MetricSample; elapsed?: number }>({});
   const [calibration, setCalibration] = useState<Calibration | null>(null);
   const [summary, setSummary] = useState("");
   const [adjust, setAdjust] = useState("");
@@ -71,12 +78,10 @@ export function Profile() {
   const [busy, setBusy] = useState<"save" | "interview" | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { sessions } = useLibrary();
-  const finished = sessions.filter((x) => x.kind === "learn" && x.phase === "done").length;
 
   useEffect(() => {
-    api.profile().then(({ profile: p, calibration: c, current }) => {
-      setCurrent(current);
+    api.profile().then(({ profile: p, calibration: c, current, elapsed }) => {
+      setProgress({ current, elapsed });
       setProfile(p);
       setCalibration(c);
       setSummary(p?.summary ?? "");
@@ -172,10 +177,11 @@ export function Profile() {
                   <p className="mt-2 text-xs text-muted">Mỗi dòng một điều chỉnh.</p>
                 </CardContent>
               </Card>
-              <Experiments profile={profile} current={current} finished={finished} onChange={(np) => {
-                if (np.experiments.length !== profile.experiments.length) setCurrent(undefined);
+              <Experiments profile={profile} current={progress.current} elapsed={progress.elapsed} onChange={(np) => {
+                setAdjust((draft) => mergeAdjustments(draft, profile.teachingAdjustments, np.teachingAdjustments));
                 setProfile(np);
-                setAdjust(np.teachingAdjustments.join("\n"));
+                // Thử nghiệm có thể vừa khép hay mở: lấy lại tiến độ.
+                api.profile().then(({ current, elapsed }) => setProgress({ current, elapsed })).catch(() => {});
               }} />
               {calibration && (
                 <Card>

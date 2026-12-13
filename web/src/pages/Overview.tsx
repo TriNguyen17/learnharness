@@ -234,7 +234,13 @@ function todayRow(x: TodayItem): { icon: React.ReactNode; what: React.ReactNode;
 function Today({ onError }: { onError: (m: string) => void }) {
   const [plan, setPlan] = useState<TodayPlan | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  useEffect(() => { api.today().then(setPlan).catch(() => {}); }, []);
+  useEffect(() => {
+    // Quay lại cửa sổ thì tải lại: trong lúc để đó có thể đã tới hạn ôn thẻ hay ôn buổi.
+    const load = () => { api.today().then(setPlan).catch(() => {}); };
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
   if (!plan?.items.length) return null;
   return (
     <Card className="animate-rise">

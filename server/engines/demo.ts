@@ -34,13 +34,18 @@ export function demoResponder(req: EngineRequest): unknown {
       const right = /8/.test(req.prompt.split("## Người học").at(-1)!.split("\n#")[0]);
       return { action: { kind: "respond", verdict: right ? "solved" : "off_track", hint: "", feedback: right ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
     }
-    case "adapter":
+    case "adapter": {
+      // Thử nghiệm đang chạy đã đủ buổi thì kết luận: đủ 3 mẫu thì giữ, không đo được thì bỏ. Chưa đủ buổi thì để chạy tiếp.
+      const m = /Đã xong (\d+)\/(\d+) buổi/.exec(req.prompt);
+      const n = Number(/Trong thử nghiệm: .*\(n=(\d+)\)/.exec(req.prompt)?.[1] ?? 0);
+      const done = !!m && Number(m[1]) >= Number(m[2]);
       return {
         observations: ["(Demo) Tự tin trung bình cao hơn tỉ lệ đúng: cảm giác hiểu đang đi trước hiểu thật."],
         changes: [{ kind: "add", adjustment: "Trước câu kiểm tra, yêu cầu người học tự giải thích bước vừa học trong 1–2 câu" }],
         experiment: { hypothesis: "Tự giải thích trước khi trả lời giúp độ tự tin sát thực tế hơn", try: "Viết 1–2 câu giải thích trước mỗi câu kiểm tra", measure: "Độ lệch tự tin", metric: "calibration_gap", sessions: 3 },
-        previousVerdict: null,
+        previousVerdict: !done ? null : n >= 3 ? { status: "kept", reason: `(Demo) Đủ ${m![2]} buổi, ${n} mẫu: giữ cách này.` } : { status: "dropped", reason: "(Demo) Đủ buổi mà chỉ số vẫn chưa đo được: bỏ." },
       };
+    }
     case "illustrator":
       return { kind: "svg", title: "(Demo) Cát tuyến tiến về tiếp tuyến", caption: "Khi $h$ nhỏ dần, đường vàng (cát tuyến) xoay về đường xanh (tiếp tuyến).",
         content: '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><path d="M20 180 Q 160 -40 300 180" fill="none" stroke="#bfc4cd" stroke-width="2"/><line x1="60" y1="160" x2="260" y2="20" stroke="#d2a85b" stroke-width="2"/><line x1="40" y1="140" x2="280" y2="40" stroke="#8b9be8" stroke-width="2" stroke-dasharray="5 4"/><text x="200" y="190" fill="#7a8291" font-size="12">x</text></svg>' };

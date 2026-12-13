@@ -3,7 +3,7 @@ export const METRICS = {
   check_accuracy: "Tỉ lệ đúng câu kiểm tra (%)",
   calibration_gap: "Độ lệch tự tin (điểm phần trăm)",
   repairs_per_session: "Số lần giảng lại mỗi buổi",
-  self_solved: "Tỉ lệ bài tự giải không gợi ý (%)",
+  self_solved: "Tỉ lệ bài tự giải không xin gợi ý (%)",
   hints_per_attempt: "Số gợi ý mỗi lần nộp",
 };
 export const VERDICTS = { kept: "Giữ", adjusted: "Điều chỉnh", dropped: "Bỏ", inconclusive: "Chưa đủ dữ liệu" };

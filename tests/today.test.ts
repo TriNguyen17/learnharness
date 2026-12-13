@@ -52,3 +52,18 @@ test("nothing due: empty plan; many cards are capped at 10 minutes", () => {
   const many = todayPlan({ now, reviews: [], claims: [], cards: Array.from({ length: 30 }, (_, i) => card(`k${i}`, day(12))) });
   expect(many.items).toEqual([{ kind: "cards", count: 30, minutes: 10 }]);
 });
+
+test("a misunderstanding stays until solved alone, however old; a card review does not stand in for solving again", () => {
+  const p = todayPlan({
+    now, reviews: [], cards: [],
+    claims: [
+      claim("old", [e(1, "practice", "incorrect", 0, "nhầm dấu")]),
+      // Lần luyện gần nhất sai; ôn thẻ đúng sau đó không thay cho tự giải lại bài.
+      claim("r", [e(11, "practice", "incorrect"), e(12, "review", "correct")]),
+    ],
+  });
+  expect(p.items).toEqual([
+    { kind: "resolve", claimIds: ["r"], texts: ["Ý r"], minutes: 5 },
+    { kind: "explain", claimId: "old", text: "Ý old", mistake: "nhầm dấu", minutes: 5 },
+  ]);
+});

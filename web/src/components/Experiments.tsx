@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 const sample = (m?: MetricSample) => m ? `${m.value ?? "—"} (n=${m.n})` : "chưa ghi nhận";
 
 /** Thử nghiệm cách học (Scott Young): AI đọc hành vi thật, đề xuất chỉnh cách dạy và một thử nghiệm nhỏ; bạn quyết định. */
-export function Experiments({ profile, current, finished, onChange }: { profile: LearnerProfile; current?: MetricSample; finished: number; onChange: (p: LearnerProfile) => void }) {
+export function Experiments({ profile, current, elapsed, onChange }: { profile: LearnerProfile; current?: MetricSample; elapsed?: number; onChange: (p: LearnerProfile) => void }) {
   const [prop, setProp] = useState<AdaptProposal | null>(null);
   const [busy, setBusy] = useState<"ask" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,11 +35,11 @@ export function Experiments({ profile, current, finished, onChange }: { profile:
       <CardContent className="flex flex-col gap-4 text-[13.5px]">
         {running && (
           <div className="rounded-lg border border-nebula/30 px-4 py-3">
-            <p className="text-xs text-nebula">Đang thử · {Math.min(running.sessions, Math.max(0, finished - running.sessionsAtStart))}/{running.sessions} buổi</p>
+            <p className="text-xs text-nebula">Đang thử · {Math.min(running.sessions, elapsed ?? 0)}/{running.sessions} buổi</p>
             <p className="mt-1 text-bright">{running.try}</p>
             <p className="mt-1 text-xs text-muted">Giả thuyết: {running.hypothesis}. Đo bằng: {running.measure}.</p>
             {running.metric && <p className="mt-1 text-xs tabular-nums">{METRICS[running.metric]} · Nền {sample(running.baseline)} → Hiện tại {sample(current ?? { value: null, n: 0 })}</p>}
-            {running.verdict && <p className="mt-1 text-xs text-muted">{VERDICTS.inconclusive}: {running.verdict}</p>}
+            {running.verdict && <p className="mt-1 text-xs text-muted">Lần đánh giá trước ({VERDICTS.inconclusive.toLowerCase()}): {running.verdict}</p>}
           </div>
         )}
         {!prop ? (
