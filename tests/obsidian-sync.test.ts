@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -245,6 +245,16 @@ test("after switching or turning off the vault, the old vault's session notes an
   expect((await sync2.pull()).pendingDeletes).toEqual([]);
   await sync2.resolveDeletes([A.id], "delete");
   expect((await t.graph.load()).claims.some((c) => c.id === A.id)).toBe(true);
+});
+
+test.each(["trailing slash", "symlink"])("the same vault keeps its last sync with a %s", async (spelling) => {
+  const t = await setup();
+  const { lastSync } = await t.sync.pull();
+  expect(lastSync).not.toBeNull();
+  const vault = spelling === "symlink" ? join(t.dir, "link") : t.vault + "/";
+  if (spelling === "symlink") await symlink(t.vault, vault, "dir");
+  const sync2 = new ObsidianSync({ dir: t.dir, graph: t.graph, cards: t.cards, vaultPath: async () => vault, sessions: async () => t.sessions });
+  expect((await sync2.status()).lastSync).toBe(lastSync);
 });
 
 test("switching to another vault does not report the old vault's notes as deleted, nor the old vault's last sync", async () => {
@@ -1002,6 +1012,25 @@ test("a session note renamed only in letter case and unreadable for a moment is 
   } finally {
     await chmod(join(t.sdir, lower), 0o644);
   }
+});
+
+test("a new session waits until the next scan can read every note", async () => {
+  const t = await setup();
+  const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });
+  t.sessions.set(s.id, { title: s.title, createdAt: s.createdAt });
+  t.full.set(s.id, s);
+  const dir = join(t.vault, "LearnHarness", "Buổi học");
+  const path = join(dir, "x.md");
+  await mkdir(path, { recursive: true });
+  await t.sync.exportSession(s);
+  expect((await t.sync.status()).waitingSessions).toBe(1);
+  expect(await mdFiles(dir)).toEqual(["x.md"]);
+
+  await rm(path, { recursive: true });
+  await writeFile(path, "Ghi chú riêng");
+  await t.sync.pull();
+  expect((await t.sync.status()).waitingSessions).toBe(0);
+  expect(await mdFiles(dir)).toHaveLength(2);
 });
 
 test("a session export that fails to create the notes folder is written by a later scan", async () => {

@@ -5,7 +5,7 @@
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash } from "node:crypto";
 import { constants, copyFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
@@ -422,8 +422,19 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   return { same, changed, unreadable };
 }
 
+/** Cùng một thư mục dù viết khác (dấu / cuối, hoa thường trên ổ Windows, symlink) thì không phải đổi vault. */
+async function sameVault(oldPath: string, newPath: string): Promise<boolean> {
+  if (resolve(oldPath) === resolve(newPath)) return true;
+  try {
+    const [a, b] = await Promise.all([stat(oldPath, { bigint: true }), stat(newPath, { bigint: true })]);
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
+
 export type SyncStatus = {
-  enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[];
+  enabled: boolean; lastSync: string | null; waitingSessions: number; pendingDeletes: { id: string; text: string }[]; errors: string[];
   /** Chỉ có ở kết quả của một lần xóa/khôi phục: lỗi của đúng thao tác đó (errors còn gồm lỗi đồng bộ trước đó). */
   actionErrors?: string[];
 };
@@ -455,7 +466,7 @@ export class ObsidianSync implements Exporter {
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
     // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc dọn đồ thị và thẻ còn dở (không thuộc vault nào).
-    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
+    if (st.vaultPath !== null && !(await sameVault(st.vaultPath, vault))) return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
     return { ...st, vaultPath: vault };
   }
 
@@ -598,8 +609,10 @@ export class ObsidianSync implements Exporter {
   private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {
     const g = await this.d.graph.load();
     const byId = new Map(g.claims.map((c) => [c.id, c.text]));
+    const sessions = st.sessionExports.length ? await this.d.sessions() : null;
     return {
       enabled,
+      waitingSessions: sessions ? st.sessionExports.filter((id) => sessions.has(id)).length : 0,
       lastSync: st.lastSync,
       pendingDeletes: st.pendingDeletes.filter((id) => byId.has(id)).map((id) => ({ id, text: byId.get(id)! })),
       errors: st.errors,

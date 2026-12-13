@@ -232,7 +232,7 @@ test("GET /api/sessions/:id/events from a client that has already gone unsubscri
 
 test("Obsidian sync routes answer 'not enabled' without a sync object and validate deletions input", async () => {
   const t = await setup();
-  expect(await (await t.app.request("/api/obsidian/sync")).json()).toEqual({ enabled: false, lastSync: null, pendingDeletes: [], errors: [] });
+  expect(await (await t.app.request("/api/obsidian/sync")).json()).toEqual({ enabled: false, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] });
   expect((await t.json("POST", "/api/obsidian/sync")).status).toBe(200);
   expect((await t.json("POST", "/api/obsidian/deletions", { ids: [], action: "delete" })).status).toBe(400);
   expect((await t.json("POST", "/api/obsidian/deletions", { ids: ["x"], action: "wipe" })).status).toBe(400);

@@ -486,7 +486,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/focus", async (c) => c.json(await focus.all()));
   app.post("/api/focus", async (c) => c.json(await focus.add(await body(c, FocusInput)), 201));
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
-  const noSync = { enabled: false, lastSync: null, pendingDeletes: [], errors: [] };
+  const noSync = { enabled: false, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] };
   app.get("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.status() : noSync));
   app.post("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.pull() : noSync));
   app.post("/api/obsidian/deletions", async (c) => {

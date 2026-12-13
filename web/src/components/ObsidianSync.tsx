@@ -51,6 +51,7 @@ export function ObsidianSyncRow({ vault }: { vault: string | null }) {
         <Button size="sm" onClick={now} disabled={busy}><RefreshCw className={busy ? "animate-spin" : ""} />Đồng bộ ngay</Button>
         <span className="text-muted">{st?.lastSync ? `Lần cuối: ${relTime(st.lastSync)}` : "Chưa đồng bộ lần nào"} · tự quét mỗi phút</span>
       </div>
+      {st && st.waitingSessions > 0 && <p className="text-star">{st.waitingSessions} buổi học chưa ghi được note, lượt quét sau sẽ ghi lại.</p>}
       {!!st?.pendingDeletes.length && <p className="text-star">{st.pendingDeletes.length} mệnh đề có note bị xóa trong Obsidian, đang chờ bạn xác nhận ở trang Đồ thị tri thức.</p>}
       {st?.errors.map((e) => <p key={e} className="text-bad">{e}</p>)}
       <ErrorNote message={error} />
