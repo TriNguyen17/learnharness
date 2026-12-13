@@ -10,3 +10,14 @@ test("opening a session stops waiting when the server answers with an error, and
   // Mất mạng hoặc server đang khởi động lại: EventSource tự nối lại, chưa báo lỗi.
   expect(loadFailure(new TypeError("Failed to fetch"))).toBeNull();
 });
+
+test("a session already on screen stops at once when it is gone, but only after repeated server errors (a broken file), not on one blip", async () => {
+  const { stopReason } = await import("../web/src/useSession");
+  const broken = new ApiError("Lỗi máy chủ: hỏng", 500);
+  expect(stopReason(broken, false, 1)).toContain("Không mở được buổi học này.");
+  expect(stopReason(new ApiError("Không có", 404), true, 1)).toBe("Không tìm thấy buổi học này. Có thể nó đã bị xóa.");
+  for (const n of [1, 2, 3, 4]) expect(stopReason(broken, true, n)).toBeNull();
+  expect(stopReason(broken, true, 5)).toContain("Không mở được buổi học này.");
+  // Mất mạng, server đang khởi động lại: không bao giờ dừng.
+  expect(stopReason(new TypeError("Failed to fetch"), true, 50)).toBeNull();
+});

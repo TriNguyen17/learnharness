@@ -18,6 +18,19 @@ export function loadFailure(e: unknown): string | null {
   return `Không mở được buổi học này. ${e.message}`;
 }
 
+/** Số lần lỗi máy chủ liên tiếp (file buổi hỏng…) trước khi thôi giữ buổi đang xem và báo lỗi. */
+const MAX_FAILURES = 5;
+
+/**
+ * Có dừng nối lại và báo lỗi không. Chưa có buổi trên màn hình, hay buổi không còn (404, bị xóa ở tab khác): dừng ngay. Đang
+ * xem buổi mà máy chủ lỗi: có thể chỉ thoáng qua, giữ buổi và nối lại; lỗi `failures` lần liền thì dừng. Mất mạng thì không dừng.
+ */
+export function stopReason(e: unknown, viewing: boolean, failures: number): string | null {
+  const msg = loadFailure(e);
+  if (!msg || !viewing || (e instanceof ApiError && e.status === 404)) return msg;
+  return failures >= MAX_FAILURES ? msg : null;
+}
+
 /**
  * Theo dõi một buổi học qua SSE. EventSource tự nối lại khi mất mạng; khi nó đóng hẳn (server hay proxy trả lỗi lúc đang
  * khởi động lại) thì hook tự nối lại sau một lúc, chờ lâu dần tới 15 giây, trừ khi server báo lỗi không thử lại được.
@@ -39,6 +52,7 @@ export function useSession(id: string): { session: Session | null; connected: bo
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let wait = 1_000;
+    let failures = 0;
     let stopped = false;
     const show = (s: Session) => {
       if (current && s.updatedAt < current.updatedAt) return;
@@ -62,17 +76,17 @@ export function useSession(id: string): { session: Session | null; connected: bo
         const d: Draft = JSON.parse((e as MessageEvent).data);
         if (current && stillRunning(current, d)) setDraft(d);
       });
-      src.onopen = () => { wait = 1_000; setConnected(true); };
+      src.onopen = () => { wait = 1_000; failures = 0; setConnected(true); };
       src.onerror = () => {
         setConnected(false);
         // Mất luồng thì không còn biết hình nào đang vẽ; nối lại thì server gửi lại danh sách.
         setDrawing([]);
         // Hỏi thẳng buổi học: server báo lỗi không thử lại được (không có buổi này, file hỏng) thì dừng và báo; lấy được thì
         // hiện ngay, không đợi luồng nối lại.
-        api.session(id).then(show, (e) => {
-          // Chưa có buổi nào: lỗi không thử lại được thì dừng và báo. Đã đang xem buổi: chỉ dừng khi buổi không còn (404, bị xóa
-          // ở tab khác); lỗi khác có thể chỉ tạm thời, giữ buổi đang xem và nối lại.
-          const msg = current === null || (e instanceof ApiError && e.status === 404) ? loadFailure(e) : null;
+        api.session(id).then((s) => { failures = 0; show(s); }, (e) => {
+          // Chỉ đếm lỗi máy chủ trả lời được: lúc mất mạng thì chưa biết gì về file buổi học.
+          if (loadFailure(e)) failures++;
+          const msg = stopReason(e, current !== null, failures);
           if (!msg) return;
           if (current !== null) {
             current = null;
