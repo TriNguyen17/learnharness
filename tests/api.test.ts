@@ -696,3 +696,8 @@ test("a subject delete left half done is finished when the server starts", async
   expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
   expect((await t.orch.subjects.load()).deleting).toEqual([]);
 });
+
+test("GET /api/today → an empty plan when nothing is due", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/today")).json()).toEqual({ minutes: 0, items: [] });
+});

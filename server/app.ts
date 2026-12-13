@@ -8,6 +8,7 @@ import { computeCalibration } from "../shared/grading";
 import { premisesOf } from "../shared/graph";
 import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, savePrompt } from "./prompt-files";
 import { reviewSchedule } from "../shared/review";
+import { todayPlan } from "../shared/today";
 import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, SessionModel, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, detectFormat } from "./materials";
@@ -571,6 +572,11 @@ export function createApp(d: AppDeps): Hono {
   });
   app.post("/api/sessions/:id/review", async (c) => c.json(await d.orch.createReviewSession(c.req.param("id")), 201));
   app.get("/api/reviews", async (c) => c.json(reviewSchedule(await store.all(), new Date().toISOString())));
+  app.get("/api/today", async (c) => {
+    const now = new Date().toISOString();
+    const [all, cs, g] = await Promise.all([store.all(), cards.all(), graphStore.load()]);
+    return c.json(todayPlan({ now, cards: cs, reviews: reviewSchedule(all, now), claims: g.claims }));
+  });
 
   app.get("/api/sessions/:id/events", async (c) => {
     const id = c.req.param("id");

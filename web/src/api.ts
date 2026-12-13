@@ -1,4 +1,5 @@
 import type { ReviewItem } from "../../shared/review";
+import type { TodayPlan } from "../../shared/today";
 import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, SessionModel, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
@@ -130,6 +131,7 @@ export const api = {
   abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
   review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),
   reviews: () => call<ReviewItem[]>("GET", "/reviews"),
+  today: () => call<TodayPlan>("GET", "/today"),
   subjects: () => call<{ subjects: Subject[] }>("GET", "/subjects").then((r) => r.subjects),
   createSubject: (s: SubjectEdit) => call<Subject>("POST", "/subjects", s),
   updateSubject: (id: string, s: SubjectEdit) => call<Subject>("PUT", `/subjects/${id}`, s),
