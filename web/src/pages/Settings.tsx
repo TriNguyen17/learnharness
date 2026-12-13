@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Cpu, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
+import { Bot, CheckCircle2, Database, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
@@ -104,20 +104,30 @@ function GraphSettings() {
           ))}
         </div>
       </Row>
-      <Row title="Lực của đồ thị" hint="Các thanh trượt ở nút “Lực” trên đồ thị được nhớ trong trình duyệt. Khôi phục để về mặc định.">
+      <Row title="Lực của đồ thị" hint="Các thanh trượt trong mục “Lực và hiển thị” của menu ••• trên đồ thị được nhớ trong trình duyệt. Khôi phục để về mặc định.">
         <Button size="sm" onClick={() => { try { localStorage.removeItem(PHYSICS_KEY); } catch { /* bỏ qua */ } setReset(true); }}>{reset ? "Đã khôi phục" : "Khôi phục lực mặc định"}</Button>
       </Row>
     </div>
   );
 }
 
-const SECTIONS = [
-  { id: "system", label: "Hệ thống", icon: <Cpu /> },
-  { id: "models", label: "Model AI", icon: <Bot /> },
-  { id: "methods", label: "Phương pháp học", icon: <Library /> },
-  { id: "graph", label: "Đồ thị", icon: <Network /> },
-  { id: "prompts", label: "Prompt hệ thống", icon: <FileCode2 /> },
-];
+const SECTIONS = {
+  learning: { label: "Cách học", icon: <Library /> },
+  ai: { label: "Trí tuệ nhân tạo", icon: <Bot /> },
+  data: { label: "Dữ liệu", icon: <Database /> },
+  appearance: { label: "Giao diện", icon: <Network /> },
+  advanced: { label: "Nâng cao", icon: <FileCode2 /> },
+};
+
+function Section({ id, meta, children }: { id: keyof typeof SECTIONS; meta?: ReactNode; children: ReactNode }) {
+  const { label, icon } = SECTIONS[id];
+  return (
+    <Card id={id} tabIndex={-1} aria-label={label} role="region" className="scroll-mt-8">
+      <CardHeader icon={icon} meta={meta}><CardTitle>{label}</CardTitle></CardHeader>
+      <div className="divide-y divide-line">{children}</div>
+    </Card>
+  );
+}
 
 export function Settings() {
   const [s, setS] = useState<SettingsT | null>(null);
@@ -164,8 +174,13 @@ export function Settings() {
       <PageHeader title="Cài đặt" sub="Model cho từng vai của AI, các phương pháp học được dùng, và nơi lưu ghi chú Obsidian." />
       <div className="mx-auto grid max-w-[1240px] grid-cols-[180px_minmax(0,1fr)] gap-10 px-10 py-8">
         <nav aria-label="Mục cài đặt" className="sticky top-8 flex h-fit flex-col gap-0.5">
-          {SECTIONS.map((x) => (
-            <a key={x.id} href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(x.id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+          {Object.entries(SECTIONS).map(([id, x]) => (
+            <a key={id} href="#/settings" onClick={(e) => {
+              e.preventDefault();
+              const section = document.getElementById(id);
+              section?.focus({ preventScroll: true });
+              section?.scrollIntoView({ behavior: "smooth", block: "start" });
+             }}
               className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted transition-colors hover:bg-raised/60 hover:text-text [&_svg]:size-4">
               {x.icon}{x.label}
             </a>
@@ -173,72 +188,21 @@ export function Settings() {
         </nav>
         <div className="flex flex-col gap-6">
           <ErrorNote message={error} />
-          <Card id="system" className="scroll-mt-8">
-            <CardHeader icon={<Cpu />}><CardTitle>Hệ thống</CardTitle></CardHeader>
-            <div className="divide-y divide-line">
-              <Row title="Claude Code" hint="Bộ máy AI chạy trên máy bạn, dùng tài khoản Claude đã đăng nhập."><StatusCard status={status} /></Row>
-              <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
-                <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
-              </Row>
-              <Row title="Đồng bộ với Obsidian" hint={<>App đọc lại những gì bạn sửa trong note mệnh đề ở <code>LearnHarness/Kiến thức</code>: câu mệnh đề, link trong mục Tiền đề và Dẫn tới, và phần "Ghi chú của tôi" (AI đọc phần này khi đo hiểu biết, lập lộ trình và luyện tập). Xóa note thì app hỏi lại trước khi xóa mệnh đề.</>}>
-                <ObsidianSyncRow vault={savedVault} />
-              </Row>
-              <Row title="Phiên tập trung" hint="Mời bạn đặt ý định đầu buổi, chạy đồng hồ Pomodoro và nhắc nghỉ để não nối ý (chế độ lan tỏa).">
-                <div className="flex items-center gap-3 text-[13px]">
-                  <Switch checked={s.focus.enabled} onChange={() => update({ ...s, focus: { ...s.focus, enabled: !s.focus.enabled } })} label="Bật phiên tập trung" />
-                  <span className="text-muted">Học</span>
-                  <Input type="number" min={5} max={120} aria-label="Số phút học" className="h-8 w-16" value={s.focus.workMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, workMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, workMinutes: clampWork(s.focus.workMinutes) } })} />
-                  <span className="text-muted">phút, nghỉ</span>
-                  <Input type="number" min={1} max={60} aria-label="Số phút nghỉ" className="h-8 w-16" value={s.focus.breakMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, breakMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, breakMinutes: clampBreak(s.focus.breakMinutes) } })} />
-                  <span className="text-muted">phút</span>
-                </div>
-              </Row>
-              <Row title="Tắt ứng dụng" hint="Trong app desktop, đóng cửa sổ là tắt hẳn. Nút này dùng khi mở LearnHarness trong trình duyệt: nó tắt server chạy trong WSL. Nút nguồn ở góc dưới thanh bên cũng làm việc này.">
-                <Button variant="danger" onClick={requestShutdown}><Power />Tắt hẳn LearnHarness</Button>
-              </Row>
+          <Section id="learning">
+            <Row title="Phiên tập trung" hint="Mời bạn đặt ý định đầu buổi, chạy đồng hồ Pomodoro và nhắc nghỉ để não nối ý (chế độ lan tỏa).">
+              <div className="flex items-center gap-3 text-[13px]">
+                <Switch checked={s.focus.enabled} onChange={() => update({ ...s, focus: { ...s.focus, enabled: !s.focus.enabled } })} label="Bật phiên tập trung" />
+                <span className="text-muted">Học</span>
+                <Input type="number" min={5} max={120} aria-label="Số phút học" className="h-8 w-16" value={s.focus.workMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, workMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, workMinutes: clampWork(s.focus.workMinutes) } })} />
+                <span className="text-muted">phút, nghỉ</span>
+                <Input type="number" min={1} max={60} aria-label="Số phút nghỉ" className="h-8 w-16" value={s.focus.breakMinutes || ""} onChange={(e) => update({ ...s, focus: { ...s.focus, breakMinutes: Number(e.target.value) || 0 } })} onBlur={() => update({ ...s, focus: { ...s.focus, breakMinutes: clampBreak(s.focus.breakMinutes) } })} />
+                <span className="text-muted">phút</span>
+              </div>
+            </Row>
+            <div className="flex justify-between px-5 py-3 text-[13.5px]">
+              <h3 className="font-medium text-bright">Phương pháp học</h3>
+              <span className="text-xs text-muted"><span className="tabular text-text">{s.enabledMethods.length}/{methods.length}</span> đang bật</span>
             </div>
-          </Card>
-
-          <Card id="models" className="scroll-mt-8">
-            <CardHeader icon={<Bot />} meta="Mức suy nghĩ cao hơn thì chậm hơn và tốn hạn mức hơn"><CardTitle>Model AI cho từng vai</CardTitle></CardHeader>
-            <div className="divide-y divide-line">
-              <Row title="API key Gemini" hint={<>Để dùng Gemini cho vai nào đó khi gói Claude hết hạn mức. Lấy key miễn phí ở Google AI Studio. Key chỉ lưu trên máy này (quyền chỉ bạn đọc). Vai tìm nguồn trên web vẫn cần Claude.</>}>
-                <KeyField />
-              </Row>
-              <Row title="Soát bài giảng" hint="Model soát (vai Soát bài giảng, chọn ở dưới) đọc lại trước khi bạn thấy: từng bước học (bài giảng, tóm tắt, câu kiểm tra và đáp án), câu dò đầu buổi, câu đoán và lời giải đầy đủ của buổi luyện; sửa lỗi sai kiến thức. Tốn thêm một lượt AI cho mỗi bước học, mỗi lượt câu dò hay câu đoán và mỗi lời giải. Chọn model soát khác model viết thì soát mới độc lập.">
-                <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
-              </Row>
-              <Row title="Tự tìm nguồn khi bắt đầu học" hint="Vừa tạo buổi học, AI tìm nguồn đáng tin trên web ở nền (trong lúc bạn trả lời câu dò), kiểm từng link, rồi lộ trình và bài giảng dựa trên các nguồn đó. Chủ đề học được gửi thành câu tìm kiếm; tốn thêm một lượt AI mỗi buổi. Chỉ chạy khi vai Tìm nguồn dùng Claude.">
-                <Switch checked={s.autoResearch} onChange={() => update({ ...s, autoResearch: !s.autoResearch })} label="Tự tìm nguồn khi bắt đầu học" />
-              </Row>
-              <Row title="Gia sư tự đề xuất minh họa" hint="Khi một hình giúp hiểu hơn chữ, gia sư đề xuất sơ đồ hoặc demo tương tác và AI vẽ ở nền; bạn vẫn học tiếp trong lúc chờ. Tốn thêm một lượt AI mỗi minh họa.">
-                <Switch checked={s.autoIllustrate} onChange={() => update({ ...s, autoIllustrate: !s.autoIllustrate })} label="Gia sư tự đề xuất minh họa" />
-              </Row>
-              {ROLES.map((r) => (
-                <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
-                  <div className="grid grid-cols-3 gap-3">
-                    <Select aria-label={`Engine cho ${ROLE[r].label}`} value={s.roles[r].engine} onChange={(e) => {
-                      const engine = e.target.value as EngineId;
-                      // Đổi engine thì chọn model đầu danh sách của engine đó (null = mặc định của engine).
-                      update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], engine, model: models[engine][0] ?? null } } });
-                    }}>
-                      {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x} disabled={r === "researcher" && x !== "claude"}>{ENGINE_LABEL[x]}</option>)}
-                    </Select>
-                    <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
-                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m ? modelLabel(m) : "mặc định"}</option>)}
-                    </Select>
-                    <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
-                      {s.roles[r].effort === null && <option value="">mặc định</option>}
-                      {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                    </Select>
-                  </div>
-                </Row>
-              ))}
-            </div>
-          </Card>
-
-          <Card id="methods" className="scroll-mt-8">
-            <CardHeader icon={<Library />} meta={<><span className="tabular text-text">{s.enabledMethods.length}/{methods.length}</span> đang bật</>}><CardTitle>Phương pháp học</CardTitle></CardHeader>
             <ul className="divide-y divide-line">
               {methods.map((m) => {
                 const on = s.enabledMethods.includes(m.id);
@@ -253,17 +217,71 @@ export function Settings() {
                 );
               })}
             </ul>
-          </Card>
+          </Section>
 
-          <Card id="graph" className="scroll-mt-8">
-            <CardHeader icon={<Network />} meta="Lưu trong trình duyệt"><CardTitle>Đồ thị</CardTitle></CardHeader>
+          <Section id="ai">
+            <Row title="Claude Code" hint="Bộ máy AI chạy trên máy bạn, dùng tài khoản Claude đã đăng nhập."><StatusCard status={status} /></Row>
+            <Row title="API key Gemini" hint={<>Để dùng Gemini cho vai nào đó khi gói Claude hết hạn mức. Lấy key miễn phí ở Google AI Studio. Key chỉ lưu trên máy này (quyền chỉ bạn đọc). Vai tìm nguồn trên web vẫn cần Claude.</>}>
+              <KeyField />
+            </Row>
+            <Row title="Soát bài giảng" hint="Model soát (vai Soát bài giảng, chọn ở dưới) đọc lại trước khi bạn thấy: từng bước học (bài giảng, tóm tắt, câu kiểm tra và đáp án), câu dò đầu buổi, câu đoán và lời giải đầy đủ của buổi luyện; sửa lỗi sai kiến thức. Tốn thêm một lượt AI cho mỗi bước học, mỗi lượt câu dò hay câu đoán và mỗi lời giải. Chọn model soát khác model viết thì soát mới độc lập.">
+              <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
+            </Row>
+            <Row title="Tự tìm nguồn khi bắt đầu học" hint="Vừa tạo buổi học, AI tìm nguồn đáng tin trên web ở nền (trong lúc bạn trả lời câu dò), kiểm từng link, rồi lộ trình và bài giảng dựa trên các nguồn đó. Chủ đề học được gửi thành câu tìm kiếm; tốn thêm một lượt AI mỗi buổi. Chỉ chạy khi vai Tìm nguồn dùng Claude.">
+              <Switch checked={s.autoResearch} onChange={() => update({ ...s, autoResearch: !s.autoResearch })} label="Tự tìm nguồn khi bắt đầu học" />
+            </Row>
+            <Row title="Gia sư tự đề xuất minh họa" hint="Khi một hình giúp hiểu hơn chữ, gia sư đề xuất sơ đồ hoặc demo tương tác và AI vẽ ở nền; bạn vẫn học tiếp trong lúc chờ. Tốn thêm một lượt AI mỗi minh họa.">
+              <Switch checked={s.autoIllustrate} onChange={() => update({ ...s, autoIllustrate: !s.autoIllustrate })} label="Gia sư tự đề xuất minh họa" />
+            </Row>
+            <div className="px-5 py-3">
+              <h3 className="text-[13.5px] font-medium text-bright">Model AI cho từng vai</h3>
+              <p className="mt-0.5 text-xs text-muted">Mức suy nghĩ cao hơn thì chậm hơn và tốn hạn mức hơn.</p>
+            </div>
+            {ROLES.map((r) => (
+              <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
+                <div className="grid grid-cols-3 gap-3">
+                  <Select aria-label={`Engine cho ${ROLE[r].label}`} value={s.roles[r].engine} onChange={(e) => {
+                    const engine = e.target.value as EngineId;
+                    // Đổi engine thì chọn model đầu danh sách của engine đó (null = mặc định của engine).
+                    update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], engine, model: models[engine][0] ?? null } } });
+                  }}>
+                    {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x} disabled={r === "researcher" && x !== "claude"}>{ENGINE_LABEL[x]}</option>)}
+                  </Select>
+                  <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
+                    {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m ? modelLabel(m) : "mặc định"}</option>)}
+                  </Select>
+                  <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
+                    {s.roles[r].effort === null && <option value="">mặc định</option>}
+                    {EFFORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                  </Select>
+                </div>
+              </Row>
+            ))}
+          </Section>
+
+          <Section id="data">
+            <Row title="Vault Obsidian" hint="Để trống nếu không dùng Obsidian. Note được ghi vào thư mục LearnHarness trong vault.">
+              <Input id="vault" aria-label="Đường dẫn vault Obsidian" className="tabular text-[12.5px]" value={s.vaultPath ?? ""} onChange={(e) => update({ ...s, vaultPath: e.target.value })} placeholder="/mnt/c/Users/<tên>/Documents/<Vault>" />
+            </Row>
+            <Row title="Đồng bộ với Obsidian" hint={<>App đọc lại những gì bạn sửa trong note mệnh đề ở <code>LearnHarness/Kiến thức</code>: câu mệnh đề, link trong mục Tiền đề và Dẫn tới, và phần "Ghi chú của tôi" (AI đọc phần này khi đo hiểu biết, lập lộ trình và luyện tập). Xóa note thì app hỏi lại trước khi xóa mệnh đề.</>}>
+              <ObsidianSyncRow vault={savedVault} />
+            </Row>
+          </Section>
+
+          <Section id="appearance" meta="Đồ thị · Lưu trong trình duyệt">
             <GraphSettings />
-          </Card>
+          </Section>
 
-          <Card id="prompts" className="scroll-mt-8">
-            <CardHeader icon={<FileCode2 />} meta="Lưu riêng từng prompt, không cần bấm Lưu cài đặt"><CardTitle>Prompt hệ thống</CardTitle></CardHeader>
-            <PromptEditor />
-          </Card>
+          <Section id="advanced">
+            <div className="pt-4">
+              <h3 className="px-5 text-[13.5px] font-medium text-bright">Prompt hệ thống</h3>
+              <p className="mt-0.5 px-5 text-xs text-muted">Lưu riêng từng prompt, không cần bấm Lưu cài đặt.</p>
+              <PromptEditor />
+            </div>
+            <Row title="Tắt ứng dụng" hint="Trong app desktop, đóng cửa sổ là tắt hẳn. Nút này dùng khi mở LearnHarness trong trình duyệt: nó tắt server chạy trong WSL. Nút nguồn ở góc dưới thanh bên cũng làm việc này.">
+              <Button variant="danger" onClick={requestShutdown}><Power />Tắt hẳn LearnHarness</Button>
+            </Row>
+          </Section>
         </div>
       </div>
       <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
