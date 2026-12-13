@@ -35,12 +35,12 @@ function NavItem({ href, icon, label, active, count }: { href: string; icon: Rea
 }
 
 /** Thanh bên kiểu video: danh sách buổi học (tab Dạy / Luyện / Tất cả), các trang khác dồn xuống nhóm nhỏ ở cuối. */
-export function Sidebar({ route }: { route: Route }) {
+/** open: thanh bên đang phủ lên trang (cửa sổ dưới 1100px); App giữ trạng thái này để khóa trang phía sau. */
+export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean; setOpen: (open: boolean) => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const key = route.name === "session" || route.name === "subject" ? route.id : route.name;
   const { sessions, reviews, reload } = useLibrary(key);
   // Cửa sổ dưới 1100px: thanh bên là lớp phủ, mở bằng nút ở góc trên trái; đổi trang thì đóng.
-  const [open, setOpen] = useState(false);
   const where = JSON.stringify(route);
   useEffect(() => setOpen(false), [where]);
   useOverlay(open, setOpen, 1100);
