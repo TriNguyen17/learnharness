@@ -67,10 +67,19 @@ export function metricsFor(sessions: Session[]) {
   return sessionStats(sessions).metrics;
 }
 
-export function currentMetric(running: Experiment | undefined, sessions: Session[]) {
-  if (!running?.metric) return;
+export type Progress = { elapsed: number; current?: MetricSample };
+
+/**
+ * Tiến độ thử nghiệm đang chạy, chỉ tính các buổi tạo sau khi bắt đầu (buổi mở từ trước rồi xong trong lúc thử thì
+ * không phải của thử nghiệm): số buổi học hay luyện đã xong, và chỉ số chính.
+ */
+export function progressOf(running: Experiment, sessions: Session[]): Progress {
   const start = Date.parse(running.startedAt);
-  return metricsFor(sessions.filter((s) => Date.parse(s.createdAt) > start))[running.metric];
+  const after = sessions.filter((s) => Date.parse(s.createdAt) > start);
+  return {
+    elapsed: after.filter((s) => (s.kind === "learn" || s.kind === "practice") && s.phase === "done").length,
+    current: running.metric ? metricsFor(after)[running.metric] : undefined,
+  };
 }
 
 /** Số liệu hành vi, tính thuần từ dữ liệu đã lưu (không gọi AI). */
@@ -123,17 +132,22 @@ export type AdaptProposal = z.infer<typeof AdaptProposal>;
 
 const sample = (m?: MetricSample) => m ? `${m.value ?? "chưa có"} (n=${m.n})` : "chưa ghi nhận";
 
-// Kiểm tra cả lúc đề xuất lẫn lúc áp dụng, kể cả khi trình duyệt gửi lại dữ liệu đã sửa.
-function guardProposal(a: AdaptProposal, running: Experiment | undefined, current: MetricSample | undefined, finished: number): AdaptProposal {
-  if (!running) return { ...a, previousVerdict: null };
+/**
+ * Luật kết luận, kiểm cả lúc đề xuất lẫn lúc áp dụng (trình duyệt gửi lại đề xuất đã sửa cũng không lách được):
+ * kết luận (giữ, điều chỉnh, bỏ) chỉ khi đã thử đủ số buổi định thử; giữ và điều chỉnh còn cần ít nhất 3 mẫu. Đủ buổi mà
+ * chỉ số vẫn dưới 3 mẫu (không đo được) thì cho bỏ, kẻo thử nghiệm kẹt mãi và không mở được cái mới.
+ */
+function guardProposal(a: AdaptProposal, running: Experiment | undefined, p: Progress | undefined): AdaptProposal {
+  if (!running || !p) return { ...a, previousVerdict: null };
   const v = a.previousVerdict;
   if (v?.status === "inconclusive") return { ...a, experiment: null };
-  // Đã thử hết số buổi mà chỉ số vẫn chưa đủ mẫu (không đo được): cho bỏ, kẻo thử nghiệm kẹt mãi và không mở được cái mới.
-  const unmeasurable = v?.status === "dropped" && finished - running.sessionsAtStart >= running.sessions;
-  if (current && current.n < 3 && !unmeasurable) {
-    return { ...a, experiment: null, previousVerdict: { status: "inconclusive", reason: `Mới có ${current.n} mẫu, cần ít nhất 3 mẫu.` } };
-  }
-  return v ? a : { ...a, experiment: null };
+  const done = p.elapsed >= running.sessions;
+  const few = !!p.current && p.current.n < 3;
+  const allowed = !!v && done && (!few || v.status === "dropped");
+  if (allowed) return a;
+  if (!v && !few) return { ...a, experiment: null };
+  const why = [!done && `mới xong ${p.elapsed}/${running.sessions} buổi`, few && `mới có ${p.current!.n} mẫu, cần ít nhất 3`].filter(Boolean).join("; ");
+  return { ...a, experiment: null, previousVerdict: { status: "inconclusive", reason: `${why.charAt(0).toUpperCase()}${why.slice(1)}.` } };
 }
 
 export async function proposeAdaptation(
@@ -141,13 +155,13 @@ export async function proposeAdaptation(
   d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<{ proposal: AdaptProposal; usage: UsageEntry }> {
   const running = profile.experiments.find((x) => x.status === "running");
-  const current = currentMetric(running, sessions);
+  const progress = running && progressOf(running, sessions);
   const past = profile.experiments.filter((x) => x.status !== "running").slice(-5);
   const prompt = [
     formatProfile(profile, b.calibration),
     formatBehavior(b),
-    running ? `# Thử nghiệm đang chạy\nGiả thuyết: ${running.hypothesis}\nĐang thử: ${running.try}\nĐo bằng: ${running.measure}\nĐã học ${b.finished - running.sessionsAtStart}/${running.sessions} buổi kể từ khi bắt đầu (${running.startedAt.slice(0, 10)}).` : "",
-    running?.metric ? `Chỉ số chính: ${METRICS[running.metric]} (${running.metric})\nTrước: ${sample(running.baseline)} → Trong thử nghiệm: ${sample(current)}` : "",
+    running ? `# Thử nghiệm đang chạy\nGiả thuyết: ${running.hypothesis}\nĐang thử: ${running.try}\nĐo bằng: ${running.measure}\nĐã xong ${progress!.elapsed}/${running.sessions} buổi học hay luyện tạo sau khi bắt đầu (${running.startedAt.slice(0, 10)}).` : "",
+    running?.metric ? `Chỉ số chính: ${METRICS[running.metric]} (${running.metric})\nTrước: ${sample(running.baseline)} → Trong thử nghiệm: ${sample(progress!.current)}` : "",
     past.length ? `# Thử nghiệm trước\n${past.map((x) => `- ${x.try}: ${x.status !== "running" && VERDICTS[x.status]}${x.verdict ? ` (${x.verdict})` : ""}`).join("\n")}` : "",
     "# Việc cần làm\nĐề xuất chỉnh cách dạy theo hướng dẫn vai trò.",
   ].filter(Boolean).join("\n\n");
@@ -158,7 +172,7 @@ export async function proposeAdaptation(
     model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
     meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
   }, AdaptProposal, (o) => (!o.observations.length ? ["Cần ít nhất một quan sát từ số liệu."] : []));
-  return { proposal: guardProposal(res.output, running, current, b.finished), usage: { at: new Date().toISOString(), role: "adapter", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage } };
+  return { proposal: guardProposal(res.output, running, progress), usage: { at: new Date().toISOString(), role: "adapter", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage } };
 }
 
 /** Áp đề xuất người học đã chọn: sửa danh sách chỉnh cách dạy, khép thử nghiệm cũ, mở thử nghiệm mới. */
@@ -168,7 +182,7 @@ export function applyAdaptation(p: LearnerProfile, proposal: AdaptProposal, sess
   const before = metricsFor(sessions.filter((s) => Date.parse(s.createdAt) < start));
   // Số buổi học đã xong (mẫu của số lần giảng lại mỗi buổi là các buổi học đã xong).
   const finished = before.repairs_per_session.n;
-  const a = guardProposal(proposal, running, currentMetric(running, sessions), finished);
+  const a = guardProposal(proposal, running, running && progressOf(running, sessions));
   let adj = [...p.teachingAdjustments];
   for (const c of a.changes) {
     const t = c.adjustment.trim();
