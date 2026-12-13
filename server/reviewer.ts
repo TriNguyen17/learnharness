@@ -3,7 +3,9 @@
 // soát các câu có đáp án xác định (câu dò, câu đoán) và lời giải đầy đủ của coach.
 import { z } from "zod";
 import type { Expect, LectureReview, ModelRef, Question, Settings, UsageEntry } from "../shared/schemas";
+import { formatMaterials } from "./agents/context";
 import { buildSystemPrompt } from "./agents/prompts";
+import { join } from "./agents/role";
 import { checkQuestion } from "./agents/teacher";
 import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
@@ -70,11 +72,11 @@ async function runReview<T>(expect: Expect, author: Author, prompt: string, sche
 }
 
 export async function reviewStep(
-  lesson: LessonStep & { goal: string; step: string; transfer?: boolean },
+  lesson: LessonStep & { goal: string; step: string; transfer?: boolean; materials?: string },
   d: ReviewDeps & { author: Author },
 ): Promise<{ step: LessonStep; review: LectureReview; usage: UsageEntry }> {
   const { output: o, usage, who } = await runReview("review", d.author,
-    `# Mục tiêu của người học\n${lesson.goal}\n\n# Bước đang dạy\n${lesson.step}\n\n${showStep(lesson)}\n\n# Việc cần làm\nSoát bước học này theo hướng dẫn vai trò.`,
+    join([`# Mục tiêu của người học\n${lesson.goal}`, formatMaterials(lesson.materials ?? ""), `# Bước đang dạy\n${lesson.step}`, showStep(lesson), "# Việc cần làm\nSoát bước học này theo hướng dẫn vai trò."]),
     ReviewOut, (o) => {
     if (o.ok) return okClean(o);
     const c = o.corrected;
@@ -118,11 +120,11 @@ function showQuestion(q: Question): string {
  * phương pháp của câu gốc; câu nào không sửa giữ nguyên. Kết quả soát theo từng câu, cùng thứ tự với `qs`.
  */
 export async function reviewQuestions(
-  qs: Question[], x: { goal: string; context: string }, d: ReviewDeps & { author: Author },
+  qs: Question[], x: { goal: string; context: string; materials?: string }, d: ReviewDeps & { author: Author },
 ): Promise<{ questions: Question[]; reviews: LectureReview[]; usage: UsageEntry }> {
   const byId = new Map(qs.map((q) => [q.id, q]));
   const { output: o, usage, who } = await runReview("review_questions", d.author,
-    `# Mục tiêu của người học\n${x.goal}\n\n# Các câu cần soát\n${x.context}\n\n${qs.map(showQuestion).join("\n\n")}\n\n# Việc cần làm\nSoát các câu hỏi này theo hướng dẫn vai trò (phần "Soát câu hỏi").`,
+    join([`# Mục tiêu của người học\n${x.goal}`, formatMaterials(x.materials ?? ""), `# Các câu cần soát\n${x.context}`, qs.map(showQuestion).join("\n\n"), '# Việc cần làm\nSoát các câu hỏi này theo hướng dẫn vai trò (phần "Soát câu hỏi").']),
     QuestionsOut, (o) => {
       if (o.ok) return okClean(o);
       if (!o.corrected?.length) return ["ok = false thì corrected phải liệt kê các câu đã sửa."];
@@ -153,10 +155,10 @@ const SolutionOut = z.strictObject({ ok: z.boolean(), issues: Issues, corrected:
 
 /** Soát lời giải đầy đủ coach đưa khi người học xin xem lời giải. */
 export async function reviewSolution(
-  x: { goal: string; exercise: string; solution: string }, d: ReviewDeps & { author: Author },
+  x: { goal: string; exercise: string; solution: string; materials?: string }, d: ReviewDeps & { author: Author },
 ): Promise<{ solution: string; review: LectureReview; usage: UsageEntry }> {
   const { output: o, usage, who } = await runReview("review_solution", d.author,
-    `# Mục tiêu của người học\n${x.goal}\n\n# Đề bài\n${x.exercise}\n\n# Lời giải cần soát\n${x.solution}\n\n# Việc cần làm\nSoát lời giải này theo hướng dẫn vai trò (phần "Soát lời giải").`,
+    join([`# Mục tiêu của người học\n${x.goal}`, formatMaterials(x.materials ?? ""), `# Đề bài\n${x.exercise}`, `# Lời giải cần soát\n${x.solution}`, '# Việc cần làm\nSoát lời giải này theo hướng dẫn vai trò (phần "Soát lời giải").']),
     SolutionOut, (o) => {
       if (o.ok) return okClean(o);
       const errs = o.issues.length ? [] : ["ok = false thì cần liệt kê issues."];

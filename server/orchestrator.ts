@@ -14,7 +14,7 @@ import { ContextBuilder } from "./context-builder";
 import { DRAFT_ROLES, draftSink } from "./draft-sink";
 
 export { draftSink };
-import { nextNodeId, teacher } from "./agents/teacher";
+import { MATERIAL_BUDGET, nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import { engineModels } from "./engines/models";
@@ -905,6 +905,10 @@ export class Orchestrator {
       console.error(`Soát ${what} lỗi:`, (err as Error).message);
       return { status: "failed" as const, issues: [] };
     };
+    // Tài liệu người học tải lên: reviewer đối chiếu với các đoạn chọn theo cùng truy vấn người viết đã dùng (gia sư: bước
+    // đang dạy; câu dò: mục tiêu và bối cảnh), để không "sửa" quy ước của tài liệu và bắt được chỗ nói ngược tài liệu.
+    let mats: ReturnType<ContextBuilder["materialsFor"]> | null = null;
+    const excerpts = async (query: string) => selectExcerpts(await (mats ??= this.context.materialsFor(after)), query, MATERIAL_BUDGET);
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
       // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
@@ -918,6 +922,7 @@ export class Orchestrator {
         const r = await reviewStep({
           markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
           goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
+          materials: await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
         }, deps);
         patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
         check = r.step.check;
@@ -942,7 +947,8 @@ export class Orchestrator {
       const context = role === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
       let fixed = list, reviews: LectureReview[], usage: UsageEntry | null = null;
       try {
-        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context }, deps));
+        const query = role === "prober" ? `${after.goal} ${after.context}` : s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title} ${n.summary}`).join(" ") || after.goal;
+        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context, materials: await excerpts(query) }, deps));
       } catch (err) {
         const f = failed(err, "câu hỏi");
         reviews = list.map(() => f);
@@ -963,7 +969,7 @@ export class Orchestrator {
       let patch: { solution: string; review: LectureReview } = { solution: sol.solution, review: { status: "failed", issues: [] } };
       let usage: UsageEntry | null = null;
       try {
-        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution }, deps);
+        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution, materials: await excerpts(ex.markdown) }, deps);
         patch = { solution: r.solution, review: r.review };
         usage = r.usage;
       } catch (err) {

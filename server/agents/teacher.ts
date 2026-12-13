@@ -8,7 +8,7 @@ import { formatAnswer, formatCalibration, formatMaterials, formatMessages, forma
 import { checkGradedChoice, checkOpen, goalSection, join, withEvents, type Role, type RoleContext } from "./role";
 
 export const MAX_MARKDOWN = 4000;
-const MATERIAL_BUDGET = 8000;
+export const MATERIAL_BUDGET = 8000;
 
 /** Nút kế tiếp: nút đầu tiên theo topoOrder chưa xong và khác nút hiện tại. */
 export function nextNodeId(s: Session): string | null {

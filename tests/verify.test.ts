@@ -9,11 +9,11 @@ import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
-import { Orchestrator } from "../server/orchestrator";
+import { Orchestrator, type MaterialInput } from "../server/orchestrator";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings, DEFAULT_SETTINGS } from "../server/store/settings";
 import { choiceQ, openQ } from "./helpers";
-import { reviewStep } from "../server/reviewer";
+import { reviewSolution, reviewStep } from "../server/reviewer";
 
 let base = "";
 const srv = createServer((req, res) => {
@@ -146,8 +146,8 @@ async function setup(review: (req: EngineRequest) => unknown, on = true, illustr
   return { dir, engine, sessions, orch, app };
 }
 
-async function toExplanation(t: Awaited<ReturnType<typeof setup>>) {
-  let s = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "deep" });
+async function toExplanation(t: Awaited<ReturnType<typeof setup>>, materials: MaterialInput[] = []) {
+  let s = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "deep", materials });
   await t.orch.idle(s.id);
   await t.orch.submit(s.id, { type: "plan_accept" });
   await t.orch.idle(s.id);
@@ -274,9 +274,9 @@ const qA = choiceQ({ id: "a", prompt: "$2 + 2$ bằng mấy?", options: ["3", "4
 const qB = choiceQ({ id: "b", prompt: "$5 + 6$ bằng mấy?", options: ["10", "11", "12"], correctIndex: 1, explanation: "Cộng." });
 const idsIn = (prompt: string) => [...prompt.matchAll(/## Câu (\S+)/g)].map((m) => m[1]);
 const fixA = (id: string, correctIndex = 1) => ({ id, prompt: qA.prompt, options: qA.options, correctIndex, explanation: "$2 + 2 = 4$." });
-async function probed(review: (req: EngineRequest) => unknown, context = "") {
+async function probed(review: (req: EngineRequest) => unknown, context = "", materials: MaterialInput[] = []) {
   const t = await setup((req) => (req.expect === "review_questions" ? review(req) : { ok: true, issues: [], corrected: null }), true, null, probeOf([qA, qB]));
-  const s0 = await t.orch.createLearnSession({ goal: "Phép cộng", context, goalType: "deep" });
+  const s0 = await t.orch.createLearnSession({ goal: "Phép cộng", context, goalType: "deep", materials });
   await t.orch.idle(s0.id);
   const s = (await t.sessions.load(s0.id))!;
   return { t, s, probes: s.events.flatMap((e) => (e.type === "question" && e.role === "probe" ? [e] : [])) };
@@ -306,6 +306,23 @@ test("a review that contradicts itself, fixes one question twice or changes the 
 test("the reviewer sees the session's context, and knows a check is a transfer question", async () => {
   const { t } = await probed(() => ({ ok: true, issues: [], corrected: null }), "Viết bằng C17, không phải Python");
   expect(t.engine.calls.find((c) => c.expect === "review_questions")!.prompt).toContain("Viết bằng C17");
+});
+
+const material: MaterialInput = { name: "giao-trinh.md", kind: "text", text: "Giáo trình dùng ký hiệu $f'(x)$ cho đạo hàm của hàm $f$.", truncated: false };
+
+test("probe questions and lessons are reviewed against the excerpts of the learner's material the writer saw", async () => {
+  const { t } = await probed(() => ({ ok: true, issues: [], corrected: null }), "", [material]);
+  expect(t.engine.calls.find((c) => c.expect === "review_questions")!.prompt).toContain("Giáo trình dùng ký hiệu");
+  const t2 = await setup(() => ({ ok: true, issues: [], corrected: null }));
+  await toExplanation(t2, [material]);
+  expect(t2.engine.calls.find((c) => c.role === "reviewer" && c.expect === "review")!.prompt).toContain("Giáo trình dùng ký hiệu");
+});
+
+test("a coach's full solution is reviewed against the learner's material", async () => {
+  const engine = new FakeEngine(() => ({ ok: true, issues: [], corrected: null }));
+  const deps = { settings: DEFAULT_SETTINGS, engineFor: () => engine, signal: new AbortController().signal, sessionId: "x", now: () => "t", author: { engine: "fake", model: null } };
+  await reviewSolution({ goal: "g", exercise: "Tính $f'(2)$ với $f(x) = x^2$.", solution: "s", materials: "### giao-trinh.md\nGiáo trình dùng ký hiệu $f'(x)$." }, deps);
+  expect(engine.calls[0].prompt).toContain("Giáo trình dùng ký hiệu");
 });
 
 test("reviewStep tells the reviewer a transfer question must stay a transfer question", async () => {
