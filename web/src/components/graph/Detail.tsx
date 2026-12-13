@@ -1,6 +1,6 @@
 import { ArrowRight, BookOpen, Dumbbell, Layers3, NotebookPen } from "lucide-react";
 import { useState } from "react";
-import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, mastery, type Claim, type GraphData } from "../../../../shared/graph";
+import { LEVEL_LABEL, byTime, conclusionsOf, inferencesOf, level, mastery, type Claim, type EvidenceEntry, type GraphData } from "../../../../shared/graph";
 import { api } from "@/api";
 import { CardEditor } from "@/components/CardEditor";
 import { ErrorNote } from "@/components/ErrorNote";
@@ -9,10 +9,46 @@ import { SubjectDot } from "@/components/SubjectDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { libraryChanged } from "@/library";
+import { relTime } from "@/labels";
 import { cn } from "@/lib/cn";
 import { go } from "@/router";
 
 const KIND = { concept: "Khái niệm", fact: "Điều cần nhớ", procedure: "Cách làm" } as const;
+// Câu kiểm tra trong buổi ôn lại một buổi cũ cũng ghi là "review": cùng là lần nhớ lại sau khi học, như ôn thẻ.
+const SOURCE: Record<EvidenceEntry["source"], string> = { check: "Câu kiểm tra", practice: "Bài luyện", review: "Ôn lại" };
+const RESULT: Record<EvidenceEntry["result"], { label: string; dot: string }> = {
+  correct: { label: "đúng", dot: "bg-good" }, partial: { label: "đúng một phần", dot: "bg-star" }, incorrect: { label: "sai", dot: "bg-bad" },
+};
+const SHOWN = 8;
+
+/** Các lần kiểm tra mệnh đề, mới nhất trước: nguồn, kết quả, số gợi ý đã dùng, chỗ hiểu sai. Giải thích nhãn mức hiểu. */
+function History({ log }: { log: EvidenceEntry[] }) {
+  const [all, setAll] = useState(false);
+  if (!log.length) return null;
+  const items = byTime(log).reverse();
+  return (
+    <div>
+      <p className="label-caption mb-1.5">Các lần kiểm tra</p>
+      <ul className="flex flex-col gap-1">
+        {(all ? items : items.slice(0, SHOWN)).map((e, i) => (
+          <li key={`${e.at}-${i}`} className="px-2 py-1 text-[13px]">
+            <div className="flex items-center gap-2">
+              <span className={cn("size-1.5 shrink-0 rounded-full", RESULT[e.result].dot)} />
+              <span className="min-w-0 flex-1 text-text">{SOURCE[e.source]} · {RESULT[e.result].label}{e.hintsUsed ? ` · dùng ${e.hintsUsed} gợi ý` : ""}</span>
+              <span className="shrink-0 text-xs text-muted" title={new Date(e.at).toLocaleString("vi-VN")}>{relTime(e.at)}</span>
+            </div>
+            {e.mistake && <p className="mt-0.5 pl-3.5 text-xs text-muted">Chỗ hiểu sai: <InlineMarkdown>{e.mistake}</InlineMarkdown></p>}
+          </li>
+        ))}
+      </ul>
+      {items.length > SHOWN && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-1 cursor-pointer px-2 text-xs text-muted hover:text-star">
+          {all ? "Thu gọn" : `Xem cả ${items.length} lần`}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** Khung chi tiết của một mệnh đề: tiền đề theo từng bước suy luận, mệnh đề nó dẫn tới, nguồn, luyện và viết thẻ. */
 export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: {
@@ -77,6 +113,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
         </div>
       )}
       <List title="Dẫn tới" items={post} />
+      <History key={c.id} log={c.evidence.log ?? []} />
       <div>
         <p className="label-caption mb-1.5">Nguồn</p>
         <ul className="flex flex-col gap-1">
