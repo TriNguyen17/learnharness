@@ -10,7 +10,7 @@ import { requestShutdown } from "@/components/Shutdown";
 import { serverStatusLine, sessionStatusLine } from "@/labels";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
-import { useEscape } from "@/lib/keys";
+import { useOverlay } from "@/lib/keys";
 import { go, type Route } from "@/router";
 import { focusGoal } from "@/focusGoal";
 
@@ -43,7 +43,7 @@ export function Sidebar({ route }: { route: Route }) {
   const [open, setOpen] = useState(false);
   const where = JSON.stringify(route);
   useEffect(() => setOpen(false), [where]);
-  useEscape(open, setOpen);
+  useOverlay(open, setOpen, 1100);
   const [tab, setTab] = useState<Tab>(readTab);
   const [cardsDue, setCardsDue] = useState(0);
   const [now, setNow] = useState(Date.now());
@@ -119,11 +119,11 @@ export function Sidebar({ route }: { route: Route }) {
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
       </a>
       <div className="flex flex-col gap-1 px-2.5">
-        <button type="button" onClick={() => { go("/"); focusGoal(); }}
+        <button type="button" onClick={() => { setOpen(false); go("/"); focusGoal(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md border border-line px-2 text-[12.5px] text-text transition-colors hover:border-line-strong hover:text-bright">
           <Plus className="size-3.5" />Buổi học mới
         </button>
-        <button type="button" onClick={openSearch}
+        <button type="button" onClick={() => { setOpen(false); openSearch(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-raised/60 hover:text-text">
           <Search className="size-3.5" /><span className="flex-1 text-left">Tìm</span>
           <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl K</kbd>

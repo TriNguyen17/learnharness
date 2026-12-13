@@ -26,12 +26,34 @@ export function radioStep(key: string, index: number, count: number): number | n
   return null;
 }
 
-/** Lớp phủ đang mở (thanh bên, bảng bên ở cửa sổ hẹp) thì Esc đóng nó. */
-export function useEscape(open: boolean, setOpen: (open: boolean) => void): void {
+/** Các lớp phủ đang mở (thanh bên, bảng bên ở cửa sổ hẹp), theo thứ tự mở. */
+const overlays: object[] = [];
+
+/** Ghi một lớp phủ vừa mở; trả hàm gọi khi nó đóng. */
+export function openOverlay(o: object): () => void {
+  overlays.push(o);
+  return () => { const i = overlays.lastIndexOf(o); if (i >= 0) overlays.splice(i, 1); };
+}
+
+export const isTopOverlay = (o: object) => overlays.at(-1) === o;
+
+/** Có lớp phủ đang mở thì phím tắt của trang phía sau (chấm thẻ 1–4…) phải chờ. */
+export const overlayOpen = () => overlays.length > 0;
+
+/**
+ * Lớp phủ chỉ có ở cửa sổ hẹp hơn `below` px: Esc đóng lớp mở sau cùng; nới cửa sổ quá `below` thì nó thôi là lớp phủ, nên
+ * đóng luôn, kẻo phím tắt của trang chờ một lớp phủ không còn thấy.
+ */
+export function useOverlay(open: boolean, setOpen: (open: boolean) => void, below: number): void {
   useEffect(() => {
     if (!open) return;
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setOpen(false); };
+    const me = {};
+    const close = openOverlay(me);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && isTopOverlay(me)) setOpen(false); };
+    const wide = window.matchMedia(`(min-width: ${below}px)`);
+    const resize = () => { if (wide.matches) setOpen(false); };
     window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [open, setOpen]);
+    wide.addEventListener("change", resize);
+    return () => { close(); window.removeEventListener("keydown", esc); wide.removeEventListener("change", resize); };
+  }, [open, setOpen, below]);
 }

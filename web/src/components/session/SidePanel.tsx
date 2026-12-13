@@ -1,7 +1,7 @@
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
-import { useEscape } from "../../lib/keys";
+import { useOverlay } from "../../lib/keys";
 
 /**
  * Bảng bên phải của buổi học (lộ trình, số liệu luyện tập). Cửa sổ dưới 1280px thì thu lại để bài giảng giữ đủ chiều rộng:
@@ -9,7 +9,7 @@ import { useEscape } from "../../lib/keys";
  */
 export function SidePanel({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  useEscape(open, setOpen);
+  useOverlay(open, setOpen, 1280);
   return (
     <>
       <button
