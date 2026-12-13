@@ -13,7 +13,8 @@ import { libraryChanged, useLibrary } from "../library";
 import { PlanPanel } from "../components/session/PlanPanel";
 import { PracticeDock, PracticePanel } from "../components/session/Practice";
 import { BreakOverlay, FocusRitual, FocusTimer, RecallPrompt, useFocus, type FocusState } from "../components/Focus";
-import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
+import { QuestionDock, unsentAnswers, WrapupForm } from "../components/session/QuestionDock";
+import { askConfirm } from "../components/ConfirmDialog";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
 import { TurnStatus } from "../components/session/TurnStatus";
@@ -294,7 +295,12 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
         {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (
           <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
             <span>{p.role === "probe" ? "Đủ để AI hiểu bạn đang ở đâu rồi?" : "Muốn dừng phỏng vấn ở đây?"}</span>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" })}><Hand />Đủ rồi</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
+              // Dừng lượt thì server bỏ cả bộ câu đang chờ, kể cả câu đã làm mà chưa gửi.
+              const n = unsentAnswers(p.questions);
+              if (n && !(await askConfirm(`Bạn đã làm ${n} câu trong lượt này nhưng chưa gửi. Dừng bây giờ thì các câu đó bị bỏ.`, { confirmLabel: "Vẫn dừng" }))) return;
+              void send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" });
+            }}><Hand />Đủ rồi</Button>
           </div>
         )}
       </div>

@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Loader2, Plus, Send } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Answer, Question, QuestionRole } from "../../../../shared/schemas";
 import { cn } from "../../lib/cn";
 import { radioStep } from "../../lib/keys";
@@ -36,8 +37,8 @@ function ConfidenceSlider({ value, onChange }: { value: number | null; onChange:
   );
 }
 
-/** Ô nhập có nhãn mono và nút mic. onEnter: Enter gửi (Shift+Enter xuống dòng), kèm dòng gợi ý phím như video. */
-function Field({ label, value, onChange, rows = 2, placeholder, onEnter }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; onEnter?: () => void }) {
+/** Ô nhập có nhãn và nút mic. onEnter: Enter làm việc `enterHint` (gửi, sang câu tiếp…), Shift+Enter xuống dòng. */
+function Field({ label, value, onChange, rows = 2, placeholder, onEnter, enterHint = "gửi" }: { label: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; onEnter?: () => void; enterHint?: string }) {
   const id = useId();
   return (
     <div>
@@ -47,23 +48,28 @@ function Field({ label, value, onChange, rows = 2, placeholder, onEnter }: { lab
       </div>
       <Textarea id={id} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="text-sm"
         onKeyDown={onEnter ? (e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter(); } } : undefined} />
-      {onEnter && <p className="mt-1 font-mono text-[10px] text-faint">↵ gửi · ⇧↵ xuống dòng</p>}
+      {onEnter && <p className="mt-1 font-mono text-[10px] text-faint">↵ {enterHint} · ⇧↵ xuống dòng</p>}
     </div>
   );
 }
 
-/** Ô nhập phụ (ghi chú khi đọc, câu hỏi của tôi): thu thành nút "＋" cho tới khi cần; đã có nội dung thì mở sẵn. */
+/**
+ * Ô nhập phụ (ghi chú khi đọc, câu hỏi của tôi): thu thành nút "＋" cho tới khi cần; bản nháp có nội dung thì mở sẵn. Đã mở
+ * thì giữ mở, kể cả khi xóa hết chữ để viết lại.
+ */
 function Optional({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  if (open || value.trim()) return <>{children}</>;
+  const [open, setOpen] = useState(() => !!value.trim());
+  const box = useRef<HTMLDivElement>(null);
+  if (open || value.trim()) return <div ref={box}>{children}</div>;
   return (
-    <button type="button" onClick={() => setOpen(true)} className="-my-1 flex cursor-pointer items-center gap-1.5 self-start text-[13px] text-muted hover:text-text">
+    <button type="button" onClick={() => { flushSync(() => setOpen(true)); box.current?.querySelector("textarea")?.focus(); }}
+      className="-my-1 flex cursor-pointer items-center gap-1.5 self-start text-[13px] text-muted hover:text-text">
       <Plus className="size-3.5" />{label}
     </button>
   );
 }
 
-function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: QuestionRole; d: Draft; set: (p: Partial<Draft>) => void; onEnter?: () => void }) {
+function QuestionCard({ q, role, d, set, onEnter, enterHint }: { q: Question; role: QuestionRole; d: Draft; set: (p: Partial<Draft>) => void; onEnter?: () => void; enterHint?: string }) {
   const isProfile = role === "profile";
   const [heard, setHeard] = useState<string | null>(null);
   const opts = q.options ?? [];
@@ -135,7 +141,7 @@ function QuestionCard({ q, role, d, set, onEnter }: { q: Question; role: Questio
       )}
       {/* "Không biết" thì không có độ tự tin để so với kết quả. */}
       {!isProfile && !d.dontKnow && <ConfidenceSlider value={d.confidence} onChange={(v) => set({ confidence: v })} />}
-      <Field label={isProfile ? "Kể thêm (không bắt buộc)" : "Suy nghĩ của bạn"} value={d.thinking} onChange={(v) => set({ thinking: v })} placeholder={isProfile ? undefined : "Vì sao chọn vậy? Nghĩ gì viết nấy."} onEnter={onEnter} />
+      <Field label={isProfile ? "Kể thêm (không bắt buộc)" : "Suy nghĩ của bạn"} value={d.thinking} onChange={(v) => set({ thinking: v })} placeholder={isProfile ? undefined : "Vì sao chọn vậy? Nghĩ gì viết nấy."} onEnter={onEnter} enterHint={enterHint} />
       {(role === "check" || role === "predict" || role === "explain_back") && (
         <div className="flex flex-wrap gap-x-5 gap-y-4 [&>div]:basis-full">
           {role === "check" && (
@@ -163,23 +169,33 @@ const toAnswer = (q: Question, d: Draft, text?: string): Answer => ({
   myQuestions: d.myQuestions.split("\n").map((x) => x.trim()).filter(Boolean),
 });
 
+const draftKey = (questions: Question[]) => `lh.draft.q.${questions.map((q) => q.id).join(",")}`;
+const isAnswered = (q: Question, d: Draft) => d.dontKnow || (q.kind === "choice" ? d.choiceIndex !== null : d.text.trim().length > 0);
+
+/** Số câu đã trả lời mà chưa gửi (bản nháp còn lưu), để hỏi lại trước khi dừng lượt dò và bỏ cả bộ câu. */
+export function unsentAnswers(questions: Question[]): number {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(draftKey(questions)) ?? "{}") as Record<string, Draft>;
+    return questions.filter((q) => d[q.id] && isAnswered(q, { ...EMPTY, ...d[q.id] })).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** onSubmit trả true khi server đã nhận: lúc đó mới xóa bản nháp. */
 export function QuestionDock({ role, questions, onSubmit, busy, label }: { role: QuestionRole; questions: Question[]; onSubmit: (a: Answer[]) => Promise<boolean>; busy: boolean; label?: string }) {
   const key = questions.map((q) => q.id).join(",");
   // Bản nháp lưu theo bộ câu hỏi: lỡ rời trang vẫn còn; tới câu hỏi mới thì bản cũ được xóa.
-  const [drafts, setDrafts, clearDrafts] = useStoredState<Record<string, Draft>>(`lh.draft.q.${key}`, {});
+  const [drafts, setDrafts, clearDrafts] = useStoredState<Record<string, Draft>>(draftKey(questions), {});
   const get = (id: string) => drafts[id] ?? EMPTY;
-  const answered = (q: Question) => {
-    const d = get(q.id);
-    return d.dontKnow || (q.kind === "choice" ? d.choiceIndex !== null : d.text.trim().length > 0);
-  };
+  const answered = (q: Question) => isAnswered(q, get(q.id));
   const ready = questions.every(answered);
   // Nhiều câu một lượt thì hiện từng câu một (như video): nút gửi luôn ở gần, đáp án tạm vẫn lưu theo từng câu.
   const [at, setAt] = useState(0);
   useEffect(() => setAt(0), [key]);
-  // Đổi câu bằng nút thì đưa focus về câu mới, để người dùng bàn phím không bị rơi về đầu trang.
-  const box = useRef<HTMLDivElement>(null);
-  const move = (n: number) => { setAt(n); box.current?.focus(); };
+  // Đổi câu bằng nút thì đưa focus vào câu mới (sau khi nó đã hiện), để người dùng bàn phím không rơi về đầu trang.
+  const cards = useRef<(HTMLDivElement | null)[]>([]);
+  const move = (n: number) => { flushSync(() => setAt(n)); cards.current[n]?.focus(); };
   const i = Math.min(at, questions.length - 1);
   const q = questions[i];
   if (!q) return null;
@@ -192,11 +208,18 @@ export function QuestionDock({ role, questions, onSubmit, busy, label }: { role:
   return (
     <div className="flex flex-col gap-6">
       <p className="label-caption text-muted">{label ?? ROLE_LABEL[role]}{questions.length > 1 ? ` · Câu ${i + 1} / ${questions.length}` : ""}</p>
-      <div ref={box} tabIndex={-1} className="outline-none">
-        <QuestionCard key={q.id} q={q} role={role} d={get(q.id)} set={(p) => setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] ?? EMPTY), ...p } }))} onEnter={() => (last ? void submit() : next())} />
+      {/* Mọi câu đều nằm trên trang, chỉ ẩn câu không xem: micro đang nghe ở một câu vẫn ghi đúng vào câu đó khi đã chuyển câu.
+          Đang gửi thì khóa cả bộ câu: sửa lúc này sẽ không được gửi, rồi bị xóa cùng bản nháp. */}
+      <div inert={busy}>
+        {questions.map((x, n) => (
+          <div key={x.id} ref={(el) => { cards.current[n] = el; }} hidden={n !== i} role="group" aria-label={`Câu ${n + 1} / ${questions.length}`} tabIndex={-1} className="outline-none">
+            <QuestionCard q={x} role={role} d={get(x.id)} set={(p) => setDrafts((all) => ({ ...all, [x.id]: { ...(all[x.id] ?? EMPTY), ...p } }))}
+              onEnter={() => (last ? void submit() : next())} enterHint={last ? "gửi" : "câu tiếp theo"} />
+          </div>
+        ))}
       </div>
       <div className="flex items-center gap-2">
-        {i > 0 && <Button variant="ghost" onClick={() => move(i - 1)}><ArrowLeft />Câu trước</Button>}
+        {i > 0 && <Button variant="ghost" disabled={busy} onClick={() => move(i - 1)}><ArrowLeft />Câu trước</Button>}
         <span className="flex-1" />
         {last ? (
           <Button variant="primary" disabled={!ready || busy} onClick={() => void submit()}>
@@ -204,7 +227,7 @@ export function QuestionDock({ role, questions, onSubmit, busy, label }: { role:
             Gửi câu trả lời
           </Button>
         ) : (
-          <Button variant="primary" disabled={!answered(q)} onClick={next}>Câu tiếp theo<ArrowRight /></Button>
+          <Button variant="primary" disabled={!answered(q) || busy} onClick={next}>Câu tiếp theo<ArrowRight /></Button>
         )}
       </div>
     </div>
