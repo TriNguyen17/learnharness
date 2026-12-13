@@ -79,7 +79,7 @@ function KeyField() {
 
 function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,280px)_minmax(0,1fr)] items-start gap-8 px-5 py-4">
+    <div className="grid grid-cols-1 items-start gap-3 px-5 py-4 min-[1280px]:grid-cols-[minmax(0,280px)_minmax(0,1fr)] min-[1280px]:gap-8">
       <div>
         <p className="text-[13.5px] font-medium text-bright">{title}</p>
         {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted">{hint}</p>}
@@ -172,8 +172,8 @@ export function Settings() {
   return (
     <div className="pb-24">
       <PageHeader title="Cài đặt" sub="Model cho từng vai của AI, các phương pháp học được dùng, và nơi lưu ghi chú Obsidian." />
-      <div className="mx-auto grid max-w-[1240px] grid-cols-[180px_minmax(0,1fr)] gap-10 px-10 py-8">
-        <nav aria-label="Mục cài đặt" className="sticky top-8 flex h-fit flex-col gap-0.5">
+      <div className="mx-auto grid max-w-[1240px] grid-cols-1 gap-10 px-10 py-8 min-[1280px]:grid-cols-[180px_minmax(0,1fr)]">
+        <nav aria-label="Mục cài đặt" className="sticky top-8 flex h-fit flex-col gap-0.5 max-[1280px]:hidden">
           {Object.entries(SECTIONS).map(([id, x]) => (
             <a key={id} href="#/settings" onClick={(e) => {
               e.preventDefault();

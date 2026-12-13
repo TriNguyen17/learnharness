@@ -73,8 +73,8 @@ export function SessionTable({ sessions, subjects, title = "Các buổi học", 
           <thead>
             <tr className="border-b border-line text-left text-xs text-faint">
               <th className="py-2.5 pl-5 font-normal">Chủ đề</th>
-              {showSubject && <th className="w-[170px] font-normal">Môn</th>}
-              <th className="w-[110px] font-normal">Kiểu</th>
+              {showSubject && <th className="w-[170px] font-normal max-[1280px]:hidden">Môn</th>}
+              <th className="w-[110px] font-normal max-[1280px]:hidden">Kiểu</th>
               <th className={cn("font-normal", showSubject ? "w-[190px]" : "w-[160px]")}>Tiến độ</th>
               <th className="w-[124px] font-normal">Trạng thái</th>
               <th className="w-[110px] pr-5 text-right font-normal">Cập nhật</th>
@@ -93,7 +93,7 @@ export function SessionTable({ sessions, subjects, title = "Các buổi học", 
                     </a>
                   </td>
                   {showSubject && (
-                    <td className="pr-3">
+                    <td className="pr-3 max-[1280px]:hidden">
                       {sub ? (
                         <a href={`#/m/${sub.id}`} onClick={(e) => e.stopPropagation()} className="flex items-center gap-2 text-muted hover:text-text">
                           <SubjectDot color={sub.color} /><span className="truncate">{sub.name}</span>
@@ -101,7 +101,7 @@ export function SessionTable({ sessions, subjects, title = "Các buổi học", 
                       ) : <span className="text-faint">—</span>}
                     </td>
                   )}
-                  <td className="text-muted">{s.kind === "profile" ? "Hồ sơ" : s.kind === "practice" ? "Luyện tập" : s.reviewOf ? "Ôn tập" : GOAL_TYPE[s.goalType].label}</td>
+                  <td className="text-muted max-[1280px]:hidden">{s.kind === "profile" ? "Hồ sơ" : s.kind === "practice" ? "Luyện tập" : s.reviewOf ? "Ôn tập" : GOAL_TYPE[s.goalType].label}</td>
                   <td className="pr-6">{s.kind === "profile" ? <span className="text-faint">—</span> : <Progress done={s.done} nodes={s.nodes} finished={s.phase === "done"} />}</td>
                   <td><Badge tone={s.phase === "done" ? "good" : s.kind === "profile" ? "nebula" : "star"}>{PHASE[s.phase]}</Badge></td>
                   <td className="pr-5 text-right text-xs text-muted">{relTime(s.updatedAt)}</td>

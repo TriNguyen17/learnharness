@@ -115,7 +115,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   };
 
   return (
-    <div className="relative h-screen overflow-hidden">
+    <div className="relative h-full overflow-hidden">
       <div ref={box} className="absolute inset-0"
         onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); pointer.current = { x: e.clientX - r.left, y: e.clientY - r.top }; if (hovered) setMouse(pointer.current); }}>
         {loadState(g, error) === "error" ? (
