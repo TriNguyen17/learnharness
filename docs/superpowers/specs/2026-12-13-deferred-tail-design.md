@@ -49,3 +49,17 @@ soát giao diện). Rà lại thì phần lớn đã được sửa ở các vò
   rồi giải đúng thì được chấm, lịch sử mệnh đề ghi 1 gợi ý và chỗ kẹt. Màn đồ thị hiện lịch sử kiểm tra (chụp ở 1280px).
 - `inert` đã thử trên bản demo ở 900px: thanh bên mở thì Tab không vào trang; Esc hay bấm nền mờ vẫn đóng. "Buổi học mới" từ
   thanh bên (đang ở `#/`, `#/overview`, `#/cards`) đưa con trỏ vào ô mục tiêu.
+- Vòng soát thứ hai của Codex chạy được lúc 13:44 (`codex-review/report-tail2.md`): 8/12 lỗi vòng 1 sửa đúng, 4 chưa đủ; 7 việc
+  trước merge, Claude kiểm từng việc rồi sửa:
+  - P4, P5 (430bbfa): kết quả ghi muộn đứng trong `recent` theo lúc làm; kết quả chờ của bản cũ (không có lúc chấm) lấy lúc ôn
+    cuối của thẻ; bài thử lại cùng kết quả mà đã xin gợi ý thì mục lịch sử nhận số gợi ý và chỗ sai mới, không cộng thêm.
+  - P6 (037d49e): reviewer đọc đúng các đoạn tài liệu người viết đã đọc ở lượt đó (cùng truy vấn, cùng giới hạn), cộng đoạn theo
+    bước kế tiếp hay đề bài nếu khác. Không còn lần đọc tài liệu thứ hai.
+  - P7 (a866d5f): dọn môn lỗi vẫn xuất note các mệnh đề vừa ghi; lượt ghi bỏ qua phần đã vào đồ thị thì xuất lại note của buổi.
+  - P1–P3 (ca296d2): vault nhận ra bằng file `LearnHarness/.lh-vault-id` (mã riêng), so cả khi đường dẫn không đổi. Ổ chưa gắn
+    (chính thư mục vault không thấy) thì giữ nguyên trạng thái, thử lại. Thư mục vault có mà chưa có file đánh dấu là vault mới:
+    trạng thái mới, nhưng note app còn phải ghi (buổi, mệnh đề) vẫn ghi vào vault đang dùng. Yêu cầu ghi note lúc chưa kiểm được
+    vault vẫn được ghi nhận. Trạng thái của bản cũ: cùng đường dẫn là cùng vault cho tới khi file đánh dấu được ghi.
+- Để sau (Codex đồng ý để sau): P8 mã thao tác của một lần ôn có thể bị đẩy khỏi 500 mã gần nhất khi hàng chờ rất lớn (> 500
+  thẻ chờ), lần ghi lại thành cộng hai lần; P9 buổi cũ có mốc ghi nằm giữa một bước; P10 demo chấm theo chữ số ("6,0 m/s" sai).
+  Thay đổi nghĩa: xóa cả thư mục LearnHarness trong vault thì app coi như vault mới (không báo lỗi, không mệnh đề nào chờ xóa).
