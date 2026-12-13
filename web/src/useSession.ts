@@ -65,6 +65,8 @@ export function useSession(id: string): { session: Session | null; connected: bo
       src.onopen = () => { wait = 1_000; setConnected(true); };
       src.onerror = () => {
         setConnected(false);
+        // Mất luồng thì không còn biết hình nào đang vẽ; nối lại thì server gửi lại danh sách.
+        setDrawing([]);
         // Hỏi thẳng buổi học: server báo lỗi không thử lại được (không có buổi này, file hỏng) thì dừng và báo; lấy được thì
         // hiện ngay, không đợi luồng nối lại.
         api.session(id).then(show, (e) => {
