@@ -616,10 +616,7 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
-    // Môn bị xóa sau lần kiểm cuối ở trên (lần xóa đã dọn xong trước khi đồ thị nhận lần nhập này): bỏ môn khỏi các mệnh đề.
-    if (liveSubjectId && !(await this.subjects.exists(liveSubjectId))) {
-      await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === liveSubjectId ? { ...c, subjectId: null } : c)) }, out: null }));
-    }
+    await this.dropIfDeleted(liveSubjectId);
     this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
@@ -984,7 +981,17 @@ export class Orchestrator {
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
       return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
+    await this.dropIfDeleted(subjectId);
     this.exportClaimIds(touched);
+  }
+
+  /**
+   * Môn bị xóa sau lần đọc môn để ghi đồ thị (lần xóa đã dọn đồ thị xong trước khi lần ghi này tới): bỏ môn khỏi các mệnh đề.
+   * Xóa môn gỡ nó khỏi danh sách trước khi dọn đồ thị, nên môn còn ở lần kiểm này thì lần dọn của nó chạy sau lần ghi.
+   */
+  private async dropIfDeleted(subjectId: string | null): Promise<void> {
+    if (!subjectId || (await this.subjects.exists(subjectId))) return;
+    await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === subjectId ? { ...c, subjectId: null } : c)) }, out: null }));
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */

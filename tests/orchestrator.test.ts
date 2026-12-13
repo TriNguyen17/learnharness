@@ -634,6 +634,39 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   expect(probePrompt).toContain("Đạo hàm là độ dốc tức thời");
 });
 
+test("a subject deleted while a lesson's claims are being written is not left on those claims", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push(() => { throw new EngineError("Hết hạn mức", true); });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 5; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const sub = await t.orch.subjects.create({ name: "Giải tích", field: "Toán" });
+  await t.orch.subjects.assign(s.id, sub.id);
+  // Môn bị xóa hẳn (gỡ môn, dọn đồ thị) ngay sau khi lượt ghi đã đọc môn của buổi (lần đọc đầu tiên sau khi AI trả kết quả),
+  // trước khi nó ghi đồ thị.
+  let armed = false;
+  const resolver = t.orch.subjects.resolver.bind(t.orch.subjects);
+  t.orch.subjects.resolver = async () => {
+    const r = await resolver();
+    if (armed) {
+      armed = false;
+      await t.orch.subjects.remove(sub.id);
+      await t.orch.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === sub.id ? { ...c, subjectId: null } : c)) }, out: null }));
+      await t.orch.subjects.finishRemove(sub.id);
+    }
+    return r;
+  };
+  t.queues.extractor.push(() => { armed = true; return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
+  expect((await t.orch.graph.load()).claims.map((c) => c.subjectId)).toEqual([null]);
+});
+
 test("stopping the graph extraction leaves the finished session idle with a note, not in an error state", async () => {
   const t = await setup();
   t.queues.prober.push(probeDone());
