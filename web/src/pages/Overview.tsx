@@ -5,6 +5,7 @@ import type { ReviewItem } from "../../../shared/review";
 import type { TodayItem, TodayPlan } from "../../../shared/today";
 import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
+import { InlineMarkdown } from "../components/Markdown";
 import { SessionTable } from "../components/SessionTable";
 import { useLibrary } from "../library";
 import { api } from "../api";
@@ -221,10 +222,10 @@ function todayRow(x: TodayItem): { icon: React.ReactNode; what: React.ReactNode;
       return { icon: <RotateCcw />, what: <>Ôn lại buổi <span className="text-bright">{x.title}</span></>, action: x.activeReviewId ? "Ôn tiếp" : "Ôn ngay",
         open: async () => `/s/${x.activeReviewId ?? (await api.review(x.sessionId)).id}` };
     case "resolve":
-      return { icon: <Dumbbell />, what: <>Tự giải lại {x.texts.length > 1 ? `${x.texts.length} ý` : "ý"} từng cần gợi ý: <span className="text-bright">{x.texts.join("; ")}</span></>, action: "Luyện",
+      return { icon: <Dumbbell />, what: <>Tự giải lại {x.texts.length > 1 ? `${x.texts.length} ý` : "ý"} lần trước chưa tự giải được: {x.texts.map((t, i) => <span key={i} className="text-bright">{i ? "; " : ""}<InlineMarkdown>{t}</InlineMarkdown></span>)}</>, action: "Luyện",
         open: async () => `/s/${(await api.practice({ claimIds: x.claimIds, focus: "Bài cùng ý với lần trước nhưng bối cảnh khác, để tự giải được không cần gợi ý." })).id}` };
     case "explain":
-      return { icon: <Lightbulb />, what: <>Giải thích lại chỗ từng hiểu sai ở <span className="text-bright">{x.text}</span>: <span className="text-muted">{x.mistake}</span></>, action: "Luyện",
+      return { icon: <Lightbulb />, what: <>Giải thích lại chỗ từng hiểu sai ở <span className="text-bright"><InlineMarkdown>{x.text}</InlineMarkdown></span>: <span className="text-muted"><InlineMarkdown>{x.mistake}</InlineMarkdown></span></>, action: "Luyện",
         open: async () => `/s/${(await api.practice({ claimIds: [x.claimId], focus: `Trước hết hỏi người học giải thích lại bằng lời của họ, rồi một bài nhỏ nhắm đúng chỗ từng hiểu sai: ${x.mistake}`.slice(0, MAX_PRACTICE_FOCUS) })).id}` };
   }
 }
