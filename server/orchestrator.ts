@@ -1014,8 +1014,12 @@ export class Orchestrator {
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
       return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
-    await this.dropDeletedSubjects();
-    this.exportClaimIds(touched);
+    // Dọn môn lỗi thì vẫn xuất note: lần ghi sau (học tiếp) là cửa sổ khác, không xuất lại các mệnh đề này nữa.
+    try {
+      await this.dropDeletedSubjects();
+    } finally {
+      this.exportClaimIds(touched);
+    }
   }
 
   /**
@@ -1042,8 +1046,11 @@ export class Orchestrator {
     try {
       // Đọc đồ thị trong phạm vi bắt lỗi của lượt: đọc lỗi thì lượt báo lỗi (có Thử lại), không kẹt ở "đang chạy".
       if (expect === "extract") {
-        s = skipApplied(s, (await this.graph.load()).ops ?? []);
-        prior = s;
+        const g = await this.graph.load();
+        const moved = skipApplied(s, g.ops ?? []);
+        // Phần đầu đã vào đồ thị mà buổi không biết (lưu buổi lỗi, crash): có thể chưa kịp xuất note của nó.
+        if (moved !== s) this.exportClaimIds(g.claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id));
+        s = prior = moved;
       }
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);

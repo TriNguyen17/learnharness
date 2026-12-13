@@ -1050,3 +1050,22 @@ test("a graph read error at the start of a graph write does not leave the sessio
   s = (await t.sessions.load(s.id))!;
   expect(s.graphedThrough).not.toBeNull();
 });
+
+test("a mid-session graph write whose subject cleanup fails still exports the notes of the claims it wrote", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  while (!s.completedNodeIds.includes("a")) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const orch = t.orch as unknown as { dropDeletedSubjects: () => Promise<void> };
+  orch.dropDeletedSubjects = async () => { throw Object.assign(new Error("EIO: subjects.json"), { code: "EIO" }); };
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  const g = await new GraphStore(t.dir).load();
+  const A = g.claims.find((c) => c.text === "Mệnh đề A")!;
+  expect(t.exported.claims).toContain(A.id);
+});
