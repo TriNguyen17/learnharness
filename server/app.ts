@@ -94,7 +94,8 @@ const fileNameOf = (h: string | undefined) => {
   return n.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "video";
 };
 const SubjectAssign = z.strictObject({ subjectId: z.string().min(1).nullable() });
-const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
+/** base: updatedAt của hồ sơ người học đang sửa; hồ sơ đã đổi từ đó (tab khác, AI) thì từ chối thay vì ghi đè. */
+const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()), base: z.string().nullable().optional() });
 
 class TooLarge extends Error {}
 
@@ -222,8 +223,13 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ profile, calibration: computeCalibration(sessions), current: progress?.current, elapsed: progress?.elapsed });
   });
   app.put("/api/profile", async (c) => {
-    const edit = await body(c, ProfileEdit);
-    const p = await updateProfile(d.dir, (old) => LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() }));
+    const { base, ...edit } = await body(c, ProfileEdit);
+    const p = await updateProfile(d.dir, (old) => {
+      if (base !== undefined && (old?.updatedAt ?? null) !== base) throw new ConflictError("Hồ sơ vừa được sửa ở nơi khác. Tải lại trang rồi sửa lại nhé.");
+      // Mốc phiên bản luôn tăng, kể cả hai lần lưu trong cùng một mili giây.
+      const updatedAt = new Date(Math.max(Date.now(), (Date.parse(old?.updatedAt ?? "") || 0) + 1)).toISOString();
+      return LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt });
+    });
     await d.orch.exportProfile(p);
     return c.json(p);
   });

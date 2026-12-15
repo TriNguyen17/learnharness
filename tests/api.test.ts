@@ -862,3 +862,13 @@ test("R40-11: a claim deleted while its card is being created leaves no card poi
   expect(r.status).toBe(409);
   expect(await t.cards.all()).toEqual([]);
 });
+
+test("R40-30: a profile edit made from a stale copy is refused instead of overwriting another tab's save", async () => {
+  const t = await setup();
+  const first = await (await t.json("PUT", "/api/profile", { summary: "bản đầu", traits: [], teachingAdjustments: [] })).json();
+  const a = await t.json("PUT", "/api/profile", { summary: "tab A", traits: [], teachingAdjustments: ["A"], base: first.updatedAt });
+  expect(a.status).toBe(200);
+  const b = await t.json("PUT", "/api/profile", { summary: "tab B", traits: [], teachingAdjustments: ["B"], base: first.updatedAt });
+  expect(b.status).toBe(409);
+  expect((await (await t.json("GET", "/api/profile")).json()).profile.summary).toBe("tab A");
+});
