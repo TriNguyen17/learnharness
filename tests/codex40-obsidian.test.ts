@@ -210,3 +210,22 @@ test("R40-38: renaming a claim note rewrites the links to it in the related clai
   await t.sync.pull();
   expect((await t.graph.load()).edges).toEqual([{ from: A.id, to: B.id }]);
 });
+
+test("R40b-01: while the known note cannot be read, a copy with the same lh_id is not followed", async () => {
+  const t = await setup();
+  const orig = await t.pathOf(A.id);
+  const copy = join(t.kdir, "Bản sao.md");
+  await copyFile(orig, copy);
+  await edit(copy, (x) => x.replace(A.text, "Bản sao sửa"));
+  // Note chính còn đó mà đọc lỗi (không có quyền đọc).
+  await chmod(orig, 0o000);
+  // mtime đổi để lượt quét phải đọc lại note chính (và gặp lỗi đọc).
+  const later = new Date(Date.now() + 60_000);
+  await utimes(orig, later, later);
+  const st = await t.sync.pull();
+  await chmod(orig, 0o644);
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe(A.text);
+  expect(st.errors.join("\n")).toContain("Không đọc được note");
+  const state = JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8"));
+  expect(state.claims[A.id].file).toBe(orig.split("/").pop());
+});

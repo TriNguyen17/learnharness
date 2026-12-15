@@ -834,6 +834,8 @@ export class ObsidianSync implements Exporter {
     }
     const picked: { file: string; mtime: number; raw: string; parsed: ParsedClaimNote }[] = [];
     for (const [id, notes] of byId) {
+      // Note app biết của mệnh đề này đọc lỗi ở lượt này: chưa biết nó còn là note thật không, nên không theo bản nào khác.
+      if (skip.has(id)) continue;
       const prev = st.claims[id];
       const own = prev && notes.find((n) => n.file === prev.file);
       const extra = notes.filter((n) => n !== own);
