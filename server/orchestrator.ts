@@ -814,9 +814,15 @@ export class Orchestrator {
 
   /** Buổi ghi "đang chạy" mà không có lượt nào chạy, không ai giữ khóa: chuyển như khi server khởi động lại giữa lượt. */
   private async unstick(id: string): Promise<void> {
-    if (this.running.has(id) || this.locked.has(id)) return;
-    const s = await this.d.sessions.load(id);
-    if (s?.turn.status === "running" && !this.running.has(id) && !this.locked.has(id)) await this.save(this.interrupted(s, "Lượt bị gián đoạn giữa chừng."));
+    // Giữ khóa buổi suốt lúc đọc, xét và lưu: thao tác khác (đổi tên…) xen vào giữa thì bản phục hồi không ghi đè nó. Buổi
+    // đang bận thì chờ tới khi rảnh rồi xét lại, không bỏ cuộc.
+    const release = await this.lockWhenFree(id);
+    try {
+      const s = await this.d.sessions.load(id);
+      if (s?.turn.status === "running") await this.save(this.interrupted(s, "Lượt bị gián đoạn giữa chừng."));
+    } finally {
+      release();
+    }
   }
 
   /** Lúc tắt server: dừng mọi lượt và chờ chúng lưu trạng thái, tối đa ms. */

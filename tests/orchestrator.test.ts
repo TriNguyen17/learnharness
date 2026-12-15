@@ -1120,3 +1120,24 @@ test("R40-05: Stop on a session saved as running with no live turn brings it bac
   await t.orch.abort(s.id);
   expect((await t.sessions.load(s.id))!.turn.status).toBe("error");
 });
+
+test("R40b NEW-01: recovering a stuck session waits for the session lock and does not overwrite a rename made meanwhile", async () => {
+  const t = await setup();
+  const s = makeSessionForTest({ id: "stuck2", title: "old", turn: { status: "running", role: "teacher", expect: "explain_or_advance", error: null, startedAt: "t" } } as never);
+  await t.sessions.save(s);
+  const realSave = t.sessions.save.bind(t.sessions);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let first = true;
+  t.sessions.save = async (x: Session) => { if (first) { first = false; await gate; } return realSave(x); };
+  // Đổi tên giữ khóa (lưu đang chờ), rồi bấm Dừng.
+  const renaming = t.orch.rename(s.id, "new");
+  const stopping = t.orch.abort(s.id);
+  await new Promise((r) => setTimeout(r, 20));
+  release();
+  await renaming;
+  await stopping;
+  const after = (await t.sessions.load(s.id))!;
+  expect(after.title).toBe("new");
+  expect(after.turn.status).toBe("error");
+});
