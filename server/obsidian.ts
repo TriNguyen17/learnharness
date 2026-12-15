@@ -45,10 +45,12 @@ export const notesStart = (text: string): number => text.search(NOTES_LINE);
  * câu trả lời…) có dòng y hệt tiêu đề đó thì hạ một cấp, để mốc chỉ có một: không thì lần ghi sau lấy nhầm mốc trong
  * bài giảng, coi phần sau nó là ghi chú của người học, và note phình ra mỗi lần ghi lại.
  */
-function withNotes(body: string, existing: string | null): string {
+function withNotes(body: string, existing: string | null, saved?: string | null): string {
   const own = body.replace(new RegExp(NOTES_LINE.source, "gm"), "### Ghi chú của tôi");
   const i = existing === null ? -1 : notesStart(existing);
-  return i >= 0 ? `${own}\n${existing!.slice(i)}` : `${own}\n${NOTES}\n`;
+  if (i >= 0) return `${own}\n${existing!.slice(i)}`;
+  // Note chưa có (tạo lại sau khi bị xóa, khôi phục): điền lại ghi chú app đã đọc được, kẻo lần đọc sau coi là người học xóa nó.
+  return `${own}\n${NOTES}\n${existing === null && saved ? `${saved}\n` : ""}`;
 }
 
 function answerLine(q: Question, s: Session): string {
@@ -67,7 +69,7 @@ function answerLine(q: Question, s: Session): string {
   return out.join("\n");
 }
 
-export function renderSessionNote(s: Session, existing: string | null): string {
+export function renderSessionNote(s: Session, existing: string | null, savedNote?: string | null): string {
   const parts: string[] = [
     frontmatter({
       lh_id: s.id, kind: s.kind, goal_type: s.goalType, phase: s.phase, created: s.createdAt, updated: s.updatedAt,
@@ -125,7 +127,7 @@ export function renderSessionNote(s: Session, existing: string | null): string {
       fin.nextSteps.length ? `**Bước tiếp:**\n${fin.nextSteps.map((g) => `- ${g}`).join("\n")}` : "",
     ].filter(Boolean).join("\n\n"));
   }
-  return withNotes(parts.join("\n\n") + "\n", existing);
+  return withNotes(parts.join("\n\n") + "\n", existing, savedNote);
 }
 
 export function renderProfileNote(p: LearnerProfile, c: Calibration, existing: string | null): string {
@@ -191,7 +193,7 @@ export function renderClaimNote(
     srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
     c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",
   ].filter((x) => x !== "").join("\n");
-  return withNotes(body, existing);
+  return withNotes(body, existing, c.userNote);
 }
 
 /**

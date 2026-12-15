@@ -622,7 +622,7 @@ export class ObsidianSync implements Exporter {
     }
     if (wait) return;
     const file = noteFileName(s.title, s.createdAt, s.id);
-    const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
+    const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex, st.sessionNotes[s.id]), s.id);
     const note = userNotesOf(w.text);
     if (note) st.sessionNotes[s.id] = note;
     else delete st.sessionNotes[s.id];

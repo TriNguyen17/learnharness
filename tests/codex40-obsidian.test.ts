@@ -142,3 +142,35 @@ test("R40-03: when the notes folder cannot be created, the claims to export stay
   expect(files.filter((f) => f.endsWith(".md"))).toHaveLength(2);
   expect(JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8")).dirty).toEqual([]);
 });
+
+test("R40-25: restoring a deleted claim note brings back the learner's own notes; editing it afterwards keeps them in the graph", async () => {
+  const t = await setup();
+  const path = await t.pathOf(A.id);
+  await edit(path, (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nnhớ hình vẽ cát tuyến\n"));
+  await t.sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("nhớ hình vẽ cát tuyến");
+  await rm(path);
+  expect((await t.sync.pull()).pendingDeletes.map((x) => x.id)).toEqual([A.id]);
+  await t.sync.resolveDeletes([A.id], "restore");
+  const back = await t.pathOf(A.id);
+  expect(await readFile(back, "utf8")).toContain("nhớ hình vẽ cát tuyến");
+  await edit(back, (x) => x.replace(A.text, "Đạo hàm là giới hạn của tỉ số gia số"));
+  await t.sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("nhớ hình vẽ cát tuyến");
+});
+
+test("R40-25: a session note deleted in Obsidian and written again keeps the learner's notes", async () => {
+  const { makeSession } = await import("./helpers");
+  const t = await setup();
+  const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
+  await t.sync.exportSession(s);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const [file] = await readdir(sdir);
+  await edit(join(sdir, file), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nôn lại quy tắc chuỗi\n"));
+  await t.sync.pull();
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "ôn lại quy tắc chuỗi" });
+  await rm(join(sdir, file));
+  await t.sync.exportSession(s);
+  expect(await readFile(join(sdir, file), "utf8")).toContain("ôn lại quy tắc chuỗi");
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "ôn lại quy tắc chuỗi" });
+});
