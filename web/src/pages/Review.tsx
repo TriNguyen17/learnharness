@@ -45,9 +45,10 @@ export function ReviewPage() {
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.reviewCard(card.id, r, card.srs.reps).catch((e: Error & { status?: number }) => {
-        // Thẻ đã được chấm (lần bấm trước tưởng lỗi, hay tab khác): coi như xong thẻ này, sang thẻ kế.
-        if (e.status === 409) return null;
+      const updated = await api.reviewCard(card.id, r, card.srs.reps, { front: card.front, back: card.back }).catch((e: Error & { status?: number }) => {
+        // Thẻ đã được chấm (lần bấm trước tưởng lỗi, hay tab khác), đã bị sửa hay bị xóa ở tab khác: bỏ thẻ này khỏi hàng, sang
+        // thẻ kế (thẻ bị sửa còn đến hạn thì hiện lại ở lần mở trang sau với nội dung mới).
+        if (e.status === 409 || e.status === 404) return null;
         throw e;
       });
       if (!updated) {

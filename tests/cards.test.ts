@@ -100,3 +100,17 @@ test("GET /api/cards/due lists only due cards with interval previews and the cla
   await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 });
   expect(await (await t.json("GET", "/api/cards/due")).json()).toEqual([]);
 });
+
+test("R40-32: a review graded on a card's old question is refused after another tab edited the card", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { CardStore, ReviewConflict } = await import("../server/store/cards");
+  const st = new CardStore(await mkdtemp(join(tmpdir(), "lh-card40-")));
+  const c = await st.create({ front: "Đạo hàm của x²?", back: "2x", kind: "basic", claimId: null }, null);
+  await st.update(c.id, { front: "Đạo hàm của x³?", back: "3x²", kind: "basic" });
+  await expect(st.review(c.id, 4, new Date(), 0, { front: c.front, back: c.back })).rejects.toBeInstanceOf(ReviewConflict);
+  expect((await st.all())[0].srs.reps).toBe(0);
+  await st.review(c.id, 4, new Date(), 0, { front: "Đạo hàm của x³?", back: "3x²" });
+  expect((await st.all())[0].srs.reps).toBe(1);
+});

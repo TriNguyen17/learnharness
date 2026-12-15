@@ -450,10 +450,10 @@ export function createApp(d: AppDeps): Hono {
   void settleAll();
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
-    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
+    const { rating, reps, front, back } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0), front: z.string().optional(), back: z.string().optional() }));
     let card;
     try {
-      card = await cards.review(c.req.param("id"), rating, new Date(), reps);
+      card = await cards.review(c.req.param("id"), rating, new Date(), reps, front !== undefined && back !== undefined ? { front, back } : undefined);
     } catch (e) {
       if (!(e instanceof ReviewConflict)) throw e;
       // Thẻ đã được chấm từ trạng thái này (tab khác, hay lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt

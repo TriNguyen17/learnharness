@@ -44,8 +44,8 @@ export class CardNotFound extends Error {
 
 /** Thẻ đã được chấm sau lúc người học xem nó (bấm lại, hay chấm ở tab khác). */
 export class ReviewConflict extends Error {
-  constructor() {
-    super("Thẻ này vừa được chấm rồi (lần bấm trước, hay ở tab khác); không chấm thêm lần nữa.");
+  constructor(message = "Thẻ này vừa được chấm rồi (lần bấm trước, hay ở tab khác); không chấm thêm lần nữa.") {
+    super(message);
   }
 }
 
@@ -105,11 +105,13 @@ export class CardStore {
    * Chấm một lần ôn. expectReps: số lần ôn của thẻ lúc người học xem nó; thẻ đã được chấm từ đó (bấm lại sau lỗi mạng, hay
    * tab khác) thì ném ReviewConflict, không chấm thêm lần nữa.
    */
-  review(id: string, rating: Rating, now = new Date(), expectReps?: number): Promise<Card> {
+  /** shown: mặt trước/sau người học đã xem; thẻ đã được sửa từ đó (tab khác) thì không chấm theo câu hỏi cũ. */
+  review(id: string, rating: Rating, now = new Date(), expectReps?: number, shown?: { front: string; back: string }): Promise<Card> {
     return this.change((cards) => {
       const c = cards.find((x) => x.id === id);
       if (!c) throw new CardNotFound();
       if (expectReps !== undefined && c.srs.reps !== expectReps) throw new ReviewConflict();
+      if (shown && (shown.front !== c.front || shown.back !== c.back)) throw new ReviewConflict("Thẻ vừa được sửa ở nơi khác; xem lại nội dung mới rồi chấm.");
       c.srs = rateSrs(c.srs, rating, now);
       c.updatedAt = now.toISOString();
       if (c.claimId) c.pending = [...(c.pending ?? []), { op: `review:${c.id}:${c.srs.reps}`, claimId: c.claimId, correct: rating >= 3, at: now.toISOString() }];

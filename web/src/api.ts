@@ -153,7 +153,7 @@ export const api = {
   updateCard: (id: string, c: CardDraft) => call<Card>("PUT", `/cards/${id}`, c),
   deleteCard: (id: string) => call<{ ok: boolean }>("DELETE", `/cards/${id}`),
   /** reps: số lần ôn của thẻ lúc người học xem; thẻ đã được chấm từ đó thì server trả 409, không chấm lại. */
-  reviewCard: (id: string, rating: 1 | 2 | 3 | 4, reps: number) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating, reps }),
+  reviewCard: (id: string, rating: 1 | 2 | 3 | 4, reps: number, shown?: { front: string; back: string }) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating, reps, ...shown }),
   cardFeedback: (c: CardDraft) => call<{ ok: boolean; issues: string[]; front: string; back: string }>("POST", "/cards/feedback", c),
   planRoadmap: (id: string, goal: string, feedback: string | null) => call<Subject>("POST", `/subjects/${id}/roadmap`, { goal, feedback }),
   startRoadmapItem: (id: string, item: string) => call<Session>("POST", `/subjects/${id}/roadmap/${item}/start`),
