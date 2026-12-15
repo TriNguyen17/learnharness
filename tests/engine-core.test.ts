@@ -103,3 +103,30 @@ test("demo coach grades only the learner's latest attempt, not numbers elsewhere
   expect(ask(`${history}## Người học\n5`)).toBe("off_track");
   expect(ask(`${history}## Người học\n5\n\n## Bạn đã phản hồi (lệch hướng)\nf\n\n## Người học\nđộ dốc là 8`)).toBe("solved");
 });
+
+test("demo coach still grades an answer sent after a hint, and notes the stumble as the exercise's mistake", () => {
+  const act = (prompt: string) => (demoResponder({ ...base({ role: "coach", expect: "coach" }), prompt, schema: {} }) as { action: { verdict: string; mistake?: string | null } }).action;
+  const ex = "# Bài hiện tại (vận dụng, level 2)\nTính độ dốc tại $x=4$.\n\n";
+  expect(act(`${ex}## Người học (xin gợi ý)\n(không viết gì)\n\n## Bạn đã phản hồi (đang tiến)\nf\nGợi ý: g\n\n## Người học\nđộ dốc là 8`)).toMatchObject({ verdict: "solved", mistake: expect.stringMatching(/\S/) });
+  expect(act(`${ex}## Người học\nđộ dốc là 8`)).toMatchObject({ verdict: "solved", mistake: null });
+  expect(act(`${ex}## Người học (xin gợi ý)\n(không viết gì)\n\n# Việc cần làm\nNgười học xin gợi ý. Xét đoạn suy nghĩ mới nhất`)).toMatchObject({ verdict: "progress" });
+  expect(act(`${ex}## Người học (xin xem lời giải)\n\n# Việc cần làm\nNgười học xin xem lời giải. Trả`)).toMatchObject({ verdict: "gave_up", mistake: expect.stringMatching(/\S/) });
+});
+
+test("demo tutor grades the transfer question by what the learner wrote", () => {
+  const grade = (said: string) => (demoResponder({ ...base({ role: "teacher", expect: "explain_or_advance" }), prompt: `# Câu kiểm tra\nNgười học trả lời: ${said}`, schema: {}, meta: { sessionId: "x", goalType: "deep", currentNodeId: "n2", nextNodeId: "n3" } }) as { checkAssessment: { verdict: string } | null }).checkAssessment?.verdict;
+  expect(grade("Vận tốc là đạo hàm $2t$, lúc $t = 3$ là 6 m/s.")).toBe("correct");
+  expect(grade("6m/s")).toBe("correct");
+  expect(grade("Xe đi được 9 mét nên chạy 9 m/s.")).toBe("incorrect");
+  expect(grade("Không biết")).toBe("incorrect");
+  expect(grade("16 m/s")).toBe("incorrect");
+});
+
+test("demo adapter says the data is too thin when few answers carry a confidence, and reads the gap otherwise", () => {
+  const obs = (line: string) => (demoResponder({ ...base({ role: "adapter", expect: "adapt" }), prompt: `# Hành vi học\n${line}`, schema: {} }) as { observations: string[] }).observations.join(" ");
+  expect(obs("- Chưa đủ câu có độ tự tin để so")).toMatch(/chưa đủ/);
+  expect(obs("- Tự tin trung bình 80% so với tỉ lệ đúng 75% (lệch 5, trên 4 câu)")).toMatch(/chưa đủ/);
+  expect(obs("- Tự tin trung bình 85% so với tỉ lệ đúng 55% (lệch 30, trên 20 câu)")).toMatch(/đi trước/);
+  expect(obs("- Tự tin trung bình 50% so với tỉ lệ đúng 80% (lệch -30, trên 20 câu)")).toMatch(/nhiều hơn bạn nghĩ/);
+  expect(obs("- Tự tin trung bình 70% so với tỉ lệ đúng 72.5% (lệch -2.5, trên 20 câu)")).toMatch(/sát/);
+});

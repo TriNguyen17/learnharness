@@ -376,6 +376,8 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/cards", async (c) => c.json(await cards.all()));
   /** Thẻ đến hạn, sớm nhất trước, kèm lần ôn tới cho từng mức chấm và tiền đề của mệnh đề (cho thẻ phát minh lại). */
   app.get("/api/cards/due", async (c) => {
+    // Mở danh sách ôn là lúc người học cần số liệu đúng: ghi nốt các kết quả ôn còn chờ (không bắt danh sách chờ theo).
+    void settleAll();
     const now = new Date();
     const g = await graphStore.load();
     const byId = new Map(g.claims.map((x) => [x.id, x]));
@@ -401,21 +403,40 @@ export function createApp(d: AppDeps): Hono {
   });
   app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
   app.delete("/api/cards/:id", async (c) => {
-    await cards.remove(c.req.param("id"));
+    // Kết quả ôn còn chờ thì ghi vào đồ thị trước: xóa thẻ không làm mất lần ôn đó (đồ thị đang lỗi thì chưa xóa). Thẻ được
+    // chấm thêm (tab khác) trong lúc đang ghi thì remove không xóa mà trả lại thẻ: ghi nốt lần chấm đó rồi xóa lại.
+    const id = c.req.param("id");
+    for (let left = await cards.remove(id); left; left = await cards.remove(id)) await settleReviews(left);
     return c.json({ ok: true });
   });
   /**
    * Ghi vào đồ thị các kết quả ôn đã lưu trong thẻ mà đồ thị chưa nhận. Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là
    * đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, nên ghi lại không cộng hai lần.
    */
-  const settleReviews = async (card: Card) => {
+  const settleReviews = async (card: Card, graphFailed?: (e: unknown) => void) => {
     for (const p of card.pending ?? []) {
-      await d.orch.recordEvidence([p.claimId], p.correct, p.op);
+      try {
+        // Theo lúc chấm, không phải lúc ghi nốt: ghi muộn vài ngày không biến lần ôn ngay sau khi học thành lần nhớ lại.
+        // Bản cũ không lưu lúc chấm: lần chấm cuối của thẻ là lúc ôn cuối của nó.
+        const at = p.at ?? (p === card.pending?.at(-1) ? card.srs.last_review : null);
+        await d.orch.recordEvidence([p.claimId], p.correct, p.op, { source: "review", hintsUsed: 0, ...(at ? { at } : {}) });
+      } catch (e) {
+        if (!graphFailed) throw e;
+        return graphFailed(e);
+      }
       await cards.settled(card.id, p.op);
     }
   };
+  /**
+   * Ghi nốt mọi kết quả ôn còn chờ. Ghi đồ thị lỗi ở một thẻ không chặn thẻ khác; nhưng đồ thị đã nhận mà thẻ chưa bỏ được kết
+   * quả đó ra thì dừng cả lượt: các thẻ sau thêm mã thao tác, có thể đẩy mã của lần đó ra khỏi đồ thị (chỉ nhớ OPS_KEEP mã),
+   * và lần sau ghi lại thành cộng hai lần.
+   */
+  const settleAll = () => cards.all()
+    .then(async (all) => { for (const x of all) await settleReviews(x, (e) => console.error(`Ghi nốt kết quả ôn của thẻ ${x.id} lỗi:`, e)); })
+    .catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
   // Kết quả ôn bị bỏ dở lần trước (ghi đồ thị lỗi, tắt server): ghi nốt khi server chạy.
-  void cards.all().then(async (all) => { for (const x of all) await settleReviews(x); }).catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
+  void settleAll();
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
     const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
@@ -486,7 +507,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/focus", async (c) => c.json(await focus.all()));
   app.post("/api/focus", async (c) => c.json(await focus.add(await body(c, FocusInput)), 201));
   app.get("/api/graph", async (c) => c.json(await graphStore.load()));
-  const noSync = { enabled: false, lastSync: null, pendingDeletes: [], errors: [] };
+  const noSync = { enabled: false, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] };
   app.get("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.status() : noSync));
   app.post("/api/obsidian/sync", async (c) => c.json(d.sync ? await d.sync.pull() : noSync));
   app.post("/api/obsidian/deletions", async (c) => {

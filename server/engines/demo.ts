@@ -28,19 +28,29 @@ export function demoResponder(req: EngineRequest): unknown {
         return { action: { kind: "exercise", exerciseKind: tick(`${sessionId}:ex`) % 2 ? "find_bug" : "apply", markdown: "(Demo) Tính độ dốc của $y = x^2$ tại $x = 4$ và giải thích vì sao.", claimIds: ids.slice(0, 2) } };
       }
       if (req.expect === "practice_finish") return { action: { kind: "finish", summary: "(Demo) Bạn vận dụng được đạo hàm của $x^2$.", project: "Viết một hàm Python tính đạo hàm gần đúng bằng $(f(x+h)-f(x))/h$ và so với đáp án đúng." } };
-      if (req.prompt.includes("xin xem lời giải")) return { action: { kind: "respond", verdict: "gave_up", hint: "", feedback: "Bước then chốt là dùng $2x$.", solution: "$y' = 2x$, tại $x=4$ được $8$." } };
-      if (req.prompt.includes("xin gợi ý")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null } };
+      // Yêu cầu của lượt này nằm ở câu lệnh "Người học xin …."; tiêu đề "(xin gợi ý)" của lần xin trước vẫn còn trong bài.
+      if (req.prompt.includes("Người học xin xem lời giải.")) return { action: { kind: "respond", verdict: "gave_up", hint: "", feedback: "Bước then chốt là dùng $2x$.", solution: "$y' = 2x$, tại $x=4$ được $8$.", mistake: "Chưa nghĩ tới việc lấy đạo hàm $2x$ để tính độ dốc tại một điểm." } };
+      if (req.prompt.includes("Người học xin gợi ý.")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null, mistake: null } };
       // Chỉ xét lần nộp mới nhất: phần khác của prompt (lịch sử "8 ngày trước"…) cũng có thể chứa số 8.
       const right = /8/.test(req.prompt.split("## Người học").at(-1)!.split("\n#")[0]);
-      return { action: { kind: "respond", verdict: right ? "solved" : "off_track", hint: "", feedback: right ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null } };
+      // Như coach thật: bài xong mà trong bài đã xin gợi ý hay lệch hướng thì ghi một câu nói chỗ kẹt.
+      const stumbled = /\(xin gợi ý\)|\(lệch hướng\)/.test(req.prompt.split("# Bài hiện tại").at(-1)!);
+      return { action: { kind: "respond", verdict: right ? "solved" : "off_track", hint: "", feedback: right ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null, mistake: right && stumbled ? "Lúc đầu chưa nghĩ tới việc lấy đạo hàm $2x$ rồi thay $x = 4$." : null } };
     }
     case "adapter": {
       // Thử nghiệm đang chạy đã đủ buổi thì kết luận: đủ 3 mẫu thì giữ, không đo được thì bỏ. Chưa đủ buổi thì để chạy tiếp.
       const m = /Đã xong (\d+)\/(\d+) buổi/.exec(req.prompt);
       const n = Number(/Trong thử nghiệm: .*\(n=(\d+)\)/.exec(req.prompt)?.[1] ?? 0);
       const done = !!m && Number(m[1]) >= Number(m[2]);
+      // Quan sát theo đúng số liệu trong prompt, như adapter thật: ít câu có độ tự tin thì nói chưa đủ dữ liệu.
+      const cal = /Tự tin trung bình ([\d.]+)% so với tỉ lệ đúng ([\d.]+)% \(lệch (-?[\d.]+), trên (\d+) câu\)/.exec(req.prompt);
+      const [conf, acc, gap, answered] = cal ? cal.slice(1).map(Number) : [0, 0, 0, 0];
+      const observation = answered < 10 ? `(Demo) Mới có ${answered} câu ghi độ tự tin: chưa đủ để nói cảm giác hiểu đi trước hay sau hiểu thật.`
+        : gap > 10 ? `(Demo) Tự tin trung bình ${conf}% nhưng đúng ${acc}%: cảm giác hiểu đang đi trước hiểu thật.`
+        : gap < -10 ? `(Demo) Tự tin trung bình ${conf}% mà đúng tới ${acc}%: bạn hiểu nhiều hơn bạn nghĩ.`
+        : `(Demo) Tự tin trung bình ${conf}%, đúng ${acc}%: cảm giác hiểu khá sát thực tế.`;
       return {
-        observations: ["(Demo) Tự tin trung bình cao hơn tỉ lệ đúng: cảm giác hiểu đang đi trước hiểu thật."],
+        observations: [observation],
         changes: [{ kind: "add", adjustment: "Trước câu kiểm tra, yêu cầu người học tự giải thích bước vừa học trong 1–2 câu" }],
         experiment: { hypothesis: "Tự giải thích trước khi trả lời giúp độ tự tin sát thực tế hơn", try: "Viết 1–2 câu giải thích trước mỗi câu kiểm tra", measure: "Độ lệch tự tin", metric: "calibration_gap", sessions: 3 },
         previousVerdict: !done ? null : n >= 3 ? { status: "kept", reason: `(Demo) Đủ ${m![2]} buổi, ${n} mẫu: giữ cách này.` } : { status: "dropped", reason: "(Demo) Đủ buổi mà chỉ số vẫn chưa đo được: bỏ." },
@@ -211,17 +221,27 @@ export function demoResponder(req: EngineRequest): unknown {
               ? open("Sau $t$ giây, một xe đi được $t^2$ mét. Lúc giây thứ 3 kết thúc, xe chạy nhanh bao nhiêu? Bạn dùng ý nào, vì sao? Hãy trình bày cách tính.", "elaboration")
               : choice("Độ dốc của $y = x^2$ tại $x = 3$ là bao nhiêu?", ["3", "6", "9"], 1, "$2 \\cdot 3 = 6$.", "retrieval"),
           };
-        case "explain_or_advance":
+        case "explain_or_advance": {
+          // Câu vận dụng của n2 (xe đi $t^2$ mét): vận tốc lúc $t = 3$ là $2t = 6$ m/s. Chấm theo câu trả lời mới nhất.
+          const said = req.prompt.includes("Người học trả lời: ") ? req.prompt.split("Người học trả lời: ").at(-1)!.split(/\n(?:Độ tự tin|Thời gian|Suy nghĩ|Câu hỏi của người học)|\n\n/)[0] : "";
+          const has = (n: string) => new RegExp(`(?<![\\d.,])${n}(?!\\d|[.,]\\d)`).test(said);
+          const assessment = node !== "n2" ? null : has("6") ? { verdict: "correct", misconception: null } : {
+            verdict: "incorrect",
+            misconception: has("9") ? "Lấy quãng đường $t^2 = 9$ mét làm vận tốc, thay vì tốc độ thay đổi tức thời $2t$." : "Chưa nhận ra vận tốc tức thời là đạo hàm của quãng đường theo thời gian.",
+          };
           return {
             learnerModel: `Đã hiểu ${node}.`,
-            checkAssessment: node === "n2" ? { verdict: "correct", misconception: null } : null,
+            checkAssessment: assessment,
             questionUpdates: [],
             action: {
-              kind: "advance", completedNodeId: node, feedback: "Đúng rồi, bạn đã dùng được ý vừa học.",
+              kind: "advance", completedNodeId: node,
+              // Như gia sư thật được phép: sang bước dù chưa đúng, chỗ hổng vẫn được giữ lại để ôn.
+              feedback: assessment?.verdict === "incorrect" ? "Chưa đúng: vận tốc lúc $t = 3$ là đạo hàm $2t = 6$ m/s. Ta đi tiếp, chỗ này sẽ được nhắc lại khi ôn." : "Đúng rồi, bạn đã dùng được ý vừa học.",
               nextNodeId, nextPredict: nextNodeId ? predict(nextNodeId) : null,
             },
             check: null,
           };
+        }
         case "explain_back":
           return {
             learnerModel: "Xong mọi nút.",

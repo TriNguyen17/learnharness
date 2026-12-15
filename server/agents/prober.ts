@@ -1,7 +1,11 @@
 import { ProbeTurn } from "../../shared/schemas";
 import { selectExcerpts } from "../materials";
 import { formatAnswer, formatMaterials, formatMessages, formatProfile, formatSourceSession } from "./context";
-import { checkGradedChoice, goalSection, join, questionAnswers, questionCount, withEvents, type Role } from "./role";
+import { checkGradedChoice, goalSection, join, questionAnswers, questionCount, withEvents, type Role, type RoleContext } from "./role";
+
+/** Đoạn tài liệu câu dò dựa vào (theo mục tiêu và bối cảnh); reviewer đối chiếu với đúng các đoạn đó. */
+export const proberExcerpts = (ctx: Pick<RoleContext, "session" | "materials">): string =>
+  selectExcerpts(ctx.materials, `${ctx.session.goal} ${ctx.session.context}`, 24_000);
 
 export const MAX_PROBE = 20;
 
@@ -24,7 +28,7 @@ export const prober: Role<ProbeTurn> = {
       goalSection(s),
       ctx.source ? formatSourceSession(ctx.source) : "",
       ctx.subjectMemory ?? "",
-      formatMaterials(selectExcerpts(ctx.materials, `${s.goal} ${s.context}`, 24_000)),
+      formatMaterials(proberExcerpts(ctx)),
       formatProfile(ctx.profile, ctx.calibration),
       s.learnerModel ? `# Mô hình người học hiện tại\n${s.learnerModel}` : "",
       qa.length ? `# Các câu đã hỏi và trả lời\n${qa.map((x, i) => `## Câu ${i + 1}\n${formatAnswer(x.q.question, x.a!.answer, x.a!.correct)}`).join("\n\n")}` : "# Các câu đã hỏi và trả lời\n(chưa có)",

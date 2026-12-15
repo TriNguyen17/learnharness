@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { Layers3, LayoutDashboard, Library, Menu, Plus, Power, Search, Settings2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Status } from "../../../server/status";
 import type { SessionSummary } from "../../../shared/summary";
 import { api, serverModeChanged } from "@/api";
@@ -35,12 +36,12 @@ function NavItem({ href, icon, label, active, count }: { href: string; icon: Rea
 }
 
 /** Thanh bên kiểu video: danh sách buổi học (tab Dạy / Luyện / Tất cả), các trang khác dồn xuống nhóm nhỏ ở cuối. */
-export function Sidebar({ route }: { route: Route }) {
+/** open: thanh bên đang phủ lên trang (cửa sổ dưới 1100px); App giữ trạng thái này để khóa trang phía sau. */
+export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean; setOpen: (open: boolean) => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const key = route.name === "session" || route.name === "subject" ? route.id : route.name;
   const { sessions, reviews, reload } = useLibrary(key);
   // Cửa sổ dưới 1100px: thanh bên là lớp phủ, mở bằng nút ở góc trên trái; đổi trang thì đóng.
-  const [open, setOpen] = useState(false);
   const where = JSON.stringify(route);
   useEffect(() => setOpen(false), [where]);
   useOverlay(open, setOpen, 1100);
@@ -119,14 +120,19 @@ export function Sidebar({ route }: { route: Route }) {
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
       </a>
       <div className="flex flex-col gap-1 px-2.5">
-        <button type="button" onClick={() => { setOpen(false); go("/"); focusGoal(); }}
+        <button type="button" onClick={() => {
+          // Ô mục tiêu chỉ nhận focus khi main đã hết inert.
+          flushSync(() => setOpen(false));
+          go("/");
+          focusGoal();
+        }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md border border-line px-2 text-[12.5px] text-text transition-colors hover:border-line-strong hover:text-bright">
           <Plus className="size-3.5" />Buổi học mới
         </button>
         <button type="button" onClick={() => { setOpen(false); openSearch(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-raised/60 hover:text-text">
           <Search className="size-3.5" /><span className="flex-1 text-left">Tìm</span>
-          <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl K</kbd>
+          <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl F</kbd>
         </button>
       </div>
 

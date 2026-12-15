@@ -118,6 +118,13 @@ export const extractor: Role<ExtractTurn> = {
     if (fresh.some((e) => e.type === "explanation") && !out.claims.some((c) => c.nodeId !== null && allowed.has(c.nodeId))) {
       errs.push(`Cần ít nhất 1 mệnh đề của một bước trong phần đang ghi (${[...allowed].join(", ") || "không có"}): phần này còn bài giảng chưa rút.`);
     }
+    // Bước có câu kiểm tra đã chấm mà không có mệnh đề nào (mới, hay trùng ghi vào same) thì kết quả kiểm tra của bước, kể cả
+    // chỗ hiểu sai, không vào được mệnh đề nào. Mệnh đề của bước đã ghi từ trước (cùng buổi) thì nhận kết quả qua nodeEvidence.
+    for (const [nodeId, e] of evidenceByNode(ctx.session)) {
+      if (!e.total || !allowed.has(nodeId) || out.claims.some((c) => c.nodeId === nodeId)) continue;
+      if (ctx.related?.some((c) => c.sources.some((x) => x.sessionId === ctx.session.id && x.nodeId === nodeId))) continue;
+      errs.push(`Bước ${nodeId} có câu kiểm tra đã chấm mà chưa có mệnh đề nào: rút ít nhất 1 mệnh đề của bước đó (trùng mệnh đề đã có thì ghi vào same), để kết quả kiểm tra có chỗ ghi.`);
+    }
     if (out.claims.length > MAX_CLAIMS) errs.push(`Tối đa ${MAX_CLAIMS} mệnh đề.`);
     // Mệnh đề không thuộc bước nào chỉ đến từ phần tổng kết; chưa có tổng kết thì không có mệnh đề như vậy.
     const fromSummary = fresh.some((e) => e.type === "finish");

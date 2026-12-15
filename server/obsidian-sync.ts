@@ -3,9 +3,9 @@
 // Chiều về: note mệnh đề có mã băm khác bản đã ghi là do người học sửa; app đọc lại câu mệnh đề,
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
-import { createHash } from "node:crypto";
-import { constants, copyFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, copyFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, wouldCycle, type Claim, type Edge, type GraphData, type Inference } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
@@ -30,6 +30,8 @@ const StateFile = z.strictObject({
   version: z.literal(1),
   /** Vault ứng với các mục dưới đây; đổi vault thì các mục cũ không còn nghĩa. */
   vaultPath: z.string().nullable().default(null),
+  /** Định danh thư mục note của vault đó ở lần lưu gần nhất (folderId): đường dẫn mới viết khác mà cùng định danh thì vẫn vault này. */
+  vaultId: z.string().nullable().default(null),
   /** Note app đã ghi hoặc đã đọc: tên file, mã băm nội dung, mtime lúc đó. */
   claims: z.record(z.string(), Entry).default({}),
   sessions: z.record(z.string(), Entry).default({}),
@@ -422,8 +424,26 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   return { same, changed, unreadable };
 }
 
+/** File trong thư mục note của app ghi mã riêng của vault: nhận ra cùng vault dù đường dẫn viết khác, ổ không cho inode. */
+const MARKER = ".lh-vault-id";
+const isMissing = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+/**
+ * Mã vault đọc từ file đánh dấu, theo đúng đường dẫn mọi lần đọc ghi dùng (join bỏ ".." theo chữ). Vault có đó mà chưa có file
+ * đánh dấu thì null. Chính thư mục vault chưa thấy (ổ chưa gắn) hay lỗi khác (ổ mạng chập chờn, vòng symlink) thì ném: chưa
+ * biết đó là vault nào.
+ */
+async function vaultMarker(vault: string): Promise<string | null> {
+  try {
+    return (await readFile(join(vault, DIR, MARKER), "utf8")).trim() || null;
+  } catch (e) {
+    if (!isMissing(e)) throw e;
+  }
+  await stat(join(vault));
+  return null;
+}
+
 export type SyncStatus = {
-  enabled: boolean; lastSync: string | null; pendingDeletes: { id: string; text: string }[]; errors: string[];
+  enabled: boolean; lastSync: string | null; waitingSessions: number; pendingDeletes: { id: string; text: string }[]; errors: string[];
   /** Chỉ có ở kết quả của một lần xóa/khôi phục: lỗi của đúng thao tác đó (errors còn gồm lỗi đồng bộ trước đó). */
   actionErrors?: string[];
 };
@@ -451,16 +471,50 @@ export class ObsidianSync implements Exporter {
     return (await readJson(join(this.d.dir, SYNC_FILE), StateFile)) ?? emptyState();
   }
 
-  /** Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa), kể cả giờ quét cuối. */
+  /**
+   * Trạng thái của đúng vault này; vault đổi thì quên các note của vault cũ (không coi là bị xóa), kể cả giờ quét cuối. So mã
+   * trong file đánh dấu của vault với mã đã lưu, cả khi đường dẫn không đổi (link có thể đã trỏ sang vault khác).
+   */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
-    // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc dọn đồ thị và thẻ còn dở (không thuộc vault nào).
-    if (st.vaultPath !== null && st.vaultPath !== vault) return { ...emptyState(), vaultPath: vault, deleting: st.deleting };
-    return { ...st, vaultPath: vault };
+    if (st.vaultPath === null) return { ...st, vaultPath: vault };
+    let id: string | null;
+    try {
+      id = await vaultMarker(vault);
+    } catch (e) {
+      // Chưa biết là vault nào: không đổi gì, kẻo bỏ mất việc còn dở của vault cũ (note chờ ghi, chờ xóa).
+      throw new Error(`Chưa kiểm được thư mục vault "${vault}" (${(e as Error).message}); giữ nguyên trạng thái đồng bộ, sẽ thử lại.`);
+    }
+    // Trạng thái từ bản cũ chưa có mã (hay mã theo inode): như trước, cùng đường dẫn là cùng vault; lần lưu sau ghi mã.
+    const legacy = !st.vaultId || st.vaultId.includes(":");
+    if (id ? id === st.vaultId : legacy && resolve(st.vaultPath) === resolve(vault)) return { ...st, vaultPath: vault };
+    // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc còn dở không gắn với vault nào: dọn đồ thị và thẻ,
+    // note của app còn phải ghi (ghi vào vault đang dùng).
+    return { ...emptyState(), vaultPath: vault, deleting: st.deleting, dirty: st.dirty, sessionExports: st.sessionExports };
   }
 
-  private save(st: State): Promise<void> {
+  private async save(st: State): Promise<void> {
+    // Ghi file đánh dấu vào vault (chưa có thì tạo mã mới), để lần sau nhận ra cùng vault dù đường dẫn viết khác. Vault chưa đọc
+    // được thì giữ mã cũ: lần sau loadFor vẫn so được.
+    if (st.vaultPath) {
+      const vault = st.vaultPath;
+      st.vaultId = await vaultMarker(vault).then(async (id) => {
+        if (id) return id;
+        const mine = st.vaultId && !st.vaultId.includes(":") ? st.vaultId : randomUUID();
+        await mkdir(join(vault, DIR), { recursive: true });
+        await writeFile(join(vault, DIR, MARKER), mine);
+        return mine;
+      }).catch(() => st.vaultId);
+    }
     return writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
+  }
+
+  /** Vault chưa kiểm được: vẫn ghi nhận việc phải ghi vào trạng thái đã lưu, để lượt sau (khi kiểm được) làm nốt. */
+  private async remember(add: { sessions?: string[]; claims?: string[] }): Promise<void> {
+    const st = await this.load();
+    st.sessionExports = [...new Set([...st.sessionExports, ...(add.sessions ?? [])])];
+    st.dirty = [...new Set([...st.dirty, ...(add.claims ?? [])])];
+    await writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
   }
 
   /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
@@ -494,7 +548,7 @@ export class ObsidianSync implements Exporter {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
       if (!vault || s.kind !== "learn") return;
-      const st = await this.loadFor(vault);
+      const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ sessions: [s.id] }); throw e; });
       const errors: string[] = [];
       try {
         await this.writeSession(vault, st, s, errors);
@@ -543,7 +597,7 @@ export class ObsidianSync implements Exporter {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
       if (!vault || !ids.length) return;
-      const st = await this.loadFor(vault);
+      const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ claims: ids }); throw e; });
       const errors: string[] = [];
       const pulled = await this.pullClaims(vault, st, errors);
       await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
@@ -598,8 +652,11 @@ export class ObsidianSync implements Exporter {
   private async statusOf(st: State, enabled: boolean): Promise<SyncStatus> {
     const g = await this.d.graph.load();
     const byId = new Map(g.claims.map((c) => [c.id, c.text]));
+    // Buổi đã bị xóa (hay không phải buổi học) thì thôi chờ; buổi đọc lỗi vẫn đang chờ, lượt sau ghi lại.
+    const waiting = await Promise.all(st.sessionExports.map((id) => this.d.session?.(id).then((s) => s?.kind === "learn", () => true) ?? true));
     return {
       enabled,
+      waitingSessions: waiting.filter(Boolean).length,
       lastSync: st.lastSync,
       pendingDeletes: st.pendingDeletes.filter((id) => byId.has(id)).map((id) => ({ id, text: byId.get(id)! })),
       errors: st.errors,

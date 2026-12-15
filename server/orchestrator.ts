@@ -6,7 +6,7 @@ import type {
   Calibration, EngineId, LectureReview, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
-import { prober, MAX_PROBE } from "./agents/prober";
+import { prober, proberExcerpts, MAX_PROBE } from "./agents/prober";
 import { profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
 import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
@@ -14,7 +14,7 @@ import { ContextBuilder } from "./context-builder";
 import { DRAFT_ROLES, draftSink } from "./draft-sink";
 
 export { draftSink };
-import { nextNodeId, teacher } from "./agents/teacher";
+import { MATERIAL_BUDGET, nextNodeId, teacher, teacherExcerpts } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import { engineModels } from "./engines/models";
@@ -29,7 +29,7 @@ import { MAX_MISTAKE, OPS_KEEP, RECENT_KEEP, appendLog, claimLine, hasLesson, ma
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
-import { coach } from "./agents/coach";
+import { coach, coachExcerpts } from "./agents/coach";
 import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
@@ -178,27 +178,49 @@ export class Orchestrator {
    * bỏ qua. Đã áp dụng kết quả ngược lại (lưu buổi lỗi, thử lại thì AI chấm khác) thì sửa lần đó cho khớp kết quả buổi lưu
    * được, không cộng thêm một lần kiểm tra.
    */
-  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed" | "mistake"> = { source: "review", hintsUsed: 0 }): Promise<void> {
+  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed" | "mistake"> & { at?: string } = { source: "review", hintsUsed: 0 }): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
     const tag = op ? `${op}=${correct ? 1 : 0}` : null;
     const opposite = op ? `${op}=${correct ? 0 : 1}` : null;
     await this.graph.change((g) => {
       const ops = g.ops ?? [];
-      // Mã dạng cũ (không kèm kết quả) hay cùng kết quả: đã ghi rồi.
-      if (op && (ops.includes(op) || ops.includes(tag!))) return { graph: g, out: null };
+      // Mã dạng cũ (không kèm kết quả): đã ghi rồi.
+      if (op && ops.includes(op)) return { graph: g, out: null };
+      // Cùng kết quả: không cộng lại, nhưng lần thử lại có thể đã xin gợi ý hay sai chỗ khác: sửa mục lịch sử của nó.
+      const same = !!tag && ops.includes(tag);
+      const mistakeNow = how.mistake?.slice(0, MAX_MISTAKE);
+      // Thử lại không đổi gì (ghi nốt thẻ, lưu lại cùng bài): không ghi đồ thị.
+      if (same && !g.claims.some((c) => claimIds.includes(c.id) && c.evidence.log?.some((e) => e.op === op && (e.hintsUsed !== how.hintsUsed || (e.mistake ?? undefined) !== mistakeNow)))) return { graph: g, out: null };
       const flip = !!opposite && ops.includes(opposite);
-      const mistake = how.mistake?.slice(0, MAX_MISTAKE);
+      const mistake = mistakeNow;
+      const at = how.at ?? now;
       const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
         const result = correct ? "correct" : "incorrect";
-        if (!flip) {
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: now, ...(mistake ? { mistake } : {}) }]) };
+        if (same) {
+          const log = ev.log?.map((e) => {
+            if (e.op !== op) return e;
+            const { mistake: _old, ...rest } = e;
+            return { ...rest, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };
+          });
+          return { ...ev, ...(log ? { log } : {}) };
         }
+        if (!flip) {
+          // recent theo lúc làm: kết quả ghi muộn (ôn thẻ ghi nốt) đứng trước các lần luyện, ôn làm sau nó.
+          const later = (ev.log ?? []).filter((e) => e.source !== "check" && Date.parse(e.at) > Date.parse(at)).length;
+          const recent = [...(ev.recent ?? [])];
+          recent.splice(Math.max(0, recent.length - later), 0, correct);
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: recent.slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
+        }
+        // shortcut: recent không mang mã thao tác, nên đổi lần gần nhất có kết quả ngược lại; có lần khác cùng mệnh đề xen giữa (hai
+        // tab luyện cùng lúc) thì đổi nhầm vị trí, số lần đúng vẫn đúng. Cần chính xác thì lưu recent kèm mã.
         const recent = [...(ev.recent ?? [])];
         const i = recent.lastIndexOf(!correct);
         if (i >= 0) recent[i] = correct;
         const log = [...(ev.log ?? [])];
-        const j = log.findLastIndex((e) => e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
+        // Mục của chính lần ghi này; mục ghi trước khi có mã thì đoán là mục gần nhất cùng nguồn, chưa có mã, kết quả ngược lại.
+        let j = log.findLastIndex((e) => e.op === op);
+        if (j < 0) j = log.findLastIndex((e) => !e.op && e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
         if (j >= 0) {
           const { mistake: _old, ...rest } = log[j];
           log[j] = { ...rest, result, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };
@@ -208,7 +230,7 @@ export class Orchestrator {
       return {
         graph: {
           ...g,
-          ...(tag ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          ...(tag && !same ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
           claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
         },
         out: null,
@@ -616,10 +638,7 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
-    // Môn bị xóa sau lần kiểm cuối ở trên (lần xóa đã dọn xong trước khi đồ thị nhận lần nhập này): bỏ môn khỏi các mệnh đề.
-    if (liveSubjectId && !(await this.subjects.exists(liveSubjectId))) {
-      await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === liveSubjectId ? { ...c, subjectId: null } : c)) }, out: null }));
-    }
+    await this.dropDeletedSubjects();
     this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
@@ -892,7 +911,7 @@ export class Orchestrator {
    * minh họa, sửa ở mọi chỗ cùng lúc. Câu dò và câu đoán mới: soát chung một lô. Lời giải đầy đủ của coach. Reviewer lỗi thì
    * giữ nguyên bản gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
    */
-  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null): Promise<{ session: Session; illustrateIdea: string | null }> {
+  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null, materials: RoleContext["materials"]): Promise<{ session: Session; illustrateIdea: string | null }> {
     const old = new Set(before.events.map((e) => e.id));
     let s = after;
     let idea = illustrateIdea;
@@ -903,6 +922,14 @@ export class Orchestrator {
       if (signal.aborted) throw err;
       console.error(`Soát ${what} lỗi:`, (err as Error).message);
       return { status: "failed" as const, issues: [] };
+    };
+    // Tài liệu người học tải lên: reviewer đọc đúng các đoạn người viết đã đọc ở lượt này (để không "sửa" quy ước của tài
+    // liệu và bắt được chỗ nói ngược tài liệu), cộng các đoạn theo phần mới nó soát (bước kế tiếp, đề bài) nếu khác.
+    const ctx = { session: before, materials };
+    const writer = role === "prober" ? proberExcerpts(ctx) : role === "coach" ? coachExcerpts({ ...ctx, practice: await this.context.practiceFor(before).catch(() => undefined) }) : teacherExcerpts(ctx);
+    const excerpts = async (query: string) => {
+      const more = selectExcerpts(materials, query, MATERIAL_BUDGET);
+      return writer.includes(more) ? writer : [writer, more].filter(Boolean).join("\n\n[…]\n\n");
     };
     for (const e of after.events) {
       if (e.type !== "explanation" || old.has(e.id)) continue;
@@ -917,6 +944,7 @@ export class Orchestrator {
         const r = await reviewStep({
           markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
           goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
+          materials: e.nodeId === before.currentNodeId ? writer : await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
         }, deps);
         patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
         check = r.step.check;
@@ -941,7 +969,8 @@ export class Orchestrator {
       const context = role === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
       let fixed = list, reviews: LectureReview[], usage: UsageEntry | null = null;
       try {
-        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context }, deps));
+        const query = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title} ${n.summary}`).join(" ") || after.goal;
+        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context, materials: role === "prober" ? writer : await excerpts(query) }, deps));
       } catch (err) {
         const f = failed(err, "câu hỏi");
         reviews = list.map(() => f);
@@ -962,7 +991,7 @@ export class Orchestrator {
       let patch: { solution: string; review: LectureReview } = { solution: sol.solution, review: { status: "failed", issues: [] } };
       let usage: UsageEntry | null = null;
       try {
-        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution }, deps);
+        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution, materials: await excerpts(ex.markdown) }, deps);
         patch = { solution: r.solution, review: r.review };
         usage = r.usage;
       } catch (err) {
@@ -979,12 +1008,33 @@ export class Orchestrator {
   private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[], op?: string): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
     const { touched } = await this.graph.change((g) => {
-      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong nhưng lưu buổi lỗi): không ghi lần nữa.
-      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: [] as string[] } };
+      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong rồi hỏng ở bước sau): không ghi lần nữa, chỉ xuất lại note các
+      // mệnh đề của buổi (lần trước có thể hỏng trước khi kịp xuất).
+      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: g.claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id) } };
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
       return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
-    this.exportClaimIds(touched);
+    // Dọn môn lỗi thì vẫn xuất note: lần ghi sau (học tiếp) là cửa sổ khác, không xuất lại các mệnh đề này nữa.
+    try {
+      await this.dropDeletedSubjects();
+    } finally {
+      this.exportClaimIds(touched);
+    }
+  }
+
+  /**
+   * Môn bị xóa sau lần đọc môn để ghi đồ thị (lần xóa đã dọn đồ thị xong trước khi lần ghi này tới): bỏ môn khỏi các mệnh đề.
+   * Xét mọi môn mệnh đề còn trỏ tới, không chỉ môn vừa đọc: lần dọn trước lỗi thì lần thử lại (môn đã mất, không đọc ra nữa)
+   * vẫn dọn được. Đọc đồ thị trước danh sách môn: môn có mệnh đề trong bản đồ thị đã có trước lần đọc danh sách, nên vắng mặt
+   * là đã bị xóa (mã môn không dùng lại), không phải môn vừa tạo.
+   */
+  private async dropDeletedSubjects(): Promise<void> {
+    const used = new Set((await this.graph.load()).claims.flatMap((c) => (c.subjectId ? [c.subjectId] : [])));
+    if (!used.size) return;
+    const live = new Set((await this.subjects.load()).subjects.map((x) => x.id));
+    const gone = new Set([...used].filter((id) => !live.has(id)));
+    if (!gone.size) return;
+    await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId && gone.has(c.subjectId) ? { ...c, subjectId: null } : c)) }, out: null }));
   }
 
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
@@ -996,8 +1046,11 @@ export class Orchestrator {
     try {
       // Đọc đồ thị trong phạm vi bắt lỗi của lượt: đọc lỗi thì lượt báo lỗi (có Thử lại), không kẹt ở "đang chạy".
       if (expect === "extract") {
-        s = skipApplied(s, (await this.graph.load()).ops ?? []);
-        prior = s;
+        const g = await this.graph.load();
+        const moved = skipApplied(s, g.ops ?? []);
+        // Phần đầu đã vào đồ thị mà buổi không biết (lưu buổi lỗi, crash): có thể chưa kịp xuất note của nó.
+        if (moved !== s) this.exportClaimIds(g.claims.filter((c) => c.sources.some((x) => x.sessionId === s.id)).map((c) => c.id));
+        s = prior = moved;
       }
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
@@ -1071,7 +1124,7 @@ export class Orchestrator {
       const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
       let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
       if ((roleName === "teacher" || roleName === "prober" || roleName === "coach") && settings.reviewLectures) {
-        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea);
+        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea, ctx.materials);
         result.session = reviewed.session;
         if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
       }
