@@ -32,7 +32,7 @@ import { GraphStore } from "./store/graph";
 import { coach, coachExcerpts } from "./agents/coach";
 import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
-import { buildRoadmap } from "./curriculum";
+import { buildRoadmap, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
 import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, readVaultNote } from "./importer";
@@ -583,8 +583,7 @@ export class Orchestrator {
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
     // Trong lúc AI lập lộ trình (khoảng một phút), người học có thể đã bắt đầu một buổi: lấy sessionId từ bản đang lưu.
     return this.subjects.edit(subjectId, (s) => {
-      const started = new Map((s.roadmap?.items ?? []).map((x) => [x.id, x.sessionId]));
-      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: started.get(x.id) ?? x.sessionId })) };
+      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: startedOn(s.roadmap?.items, x) ?? x.sessionId })) };
     });
   }
 

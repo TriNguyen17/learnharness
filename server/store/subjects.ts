@@ -204,6 +204,11 @@ export class SubjectStore {
         if (!f.subjects.some((s) => s.id === subjectId)) throw new SubjectNotFound();
         f.assignments[sessionId] = subjectId;
       }
+      // Buổi rời môn cũ: mục lộ trình của môn cũ thôi trỏ tới nó (không còn tính là đã học, mở lại thì tạo buổi mới).
+      for (const sub of f.subjects) {
+        if (sub.id === subjectId) continue;
+        for (const it of sub.roadmap?.items ?? []) if (it.sessionId === sessionId) it.sessionId = null;
+      }
     });
   }
 

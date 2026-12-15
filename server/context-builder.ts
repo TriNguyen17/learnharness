@@ -48,7 +48,9 @@ export class ContextBuilder {
     if (!s.roadmapItemId) return null;
     const [file, subjectOf] = await Promise.all([this.d.subjects.load(), this.d.subjects.resolver()]);
     const rm = file.subjects.find((x) => x.id === subjectOf(s))?.roadmap;
-    return rm ? roadmapSection(rm, s.roadmapItemId, new Map(all.map((x) => [x.id, x.phase]))) : null;
+    // Mục phải còn trỏ tới đúng buổi này: buổi đã chuyển sang môn khác có mục cùng id, hay lộ trình lập lại cho mục đó nội dung
+    // khác, thì buổi không còn ở vị trí đó.
+    return rm && rm.items.some((x) => x.id === s.roadmapItemId && x.sessionId === s.id) ? roadmapSection(rm, s.roadmapItemId, new Map(all.map((x) => [x.id, x.phase]))) : null;
   }
 
   /** Nguồn đã kiểm của buổi và của môn (bỏ link chết), để AI trích dẫn. */
