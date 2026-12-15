@@ -490,8 +490,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/subjects/:id/research", async (c) => c.json(await d.orch.researchSubject(c.req.param("id"), c.req.raw.signal)));
   app.get("/api/notes/vault", async (c) => {
     const vault = (await loadSettings(d.dir)).vaultPath;
-    if (!vault) return c.json({ vault: null, notes: [] });
-    return c.json({ vault, notes: await listVaultNotes(vault, (await graphStore.load()).notes ?? {}) });
+    if (!vault) return c.json({ vault: null, notes: [], total: 0 });
+    return c.json({ vault, ...(await listVaultNotes(vault, (await graphStore.load()).notes ?? {}, 500, (c.req.query("q") ?? "").slice(0, 200))) });
   });
   app.post("/api/notes/import", async (c) => {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
@@ -501,7 +501,7 @@ export function createApp(d: AppDeps): Hono {
       if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
       return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }, c.req.raw.signal));
     }
-    const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional() }));
+    const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional(), vault: z.string().optional() }));
     return c.json(await d.orch.importNotes(i, c.req.raw.signal));
   });
   app.get("/api/focus", async (c) => c.json(await focus.all()));

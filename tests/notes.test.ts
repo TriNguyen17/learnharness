@@ -124,5 +124,54 @@ test("a broken link or a file that vanishes while listing the vault is skipped, 
   await symlink(join(vault, "đã xóa.md"), join(vault, "Lối tắt.md"));
   await mkdir(join(vault, "Thư mục.md"));
   await symlink(join(vault, "Thư mục.md"), join(vault, "Lối tắt thư mục.md"));
-  expect((await listVaultNotes(vault, {})).map((n) => n.path)).toEqual(["Đạo hàm.md"]);
+  expect((await listVaultNotes(vault, {})).notes.map((n) => n.path)).toEqual(["Đạo hàm.md"]);
+});
+
+test("R40-27: an import picked from one vault is refused after another tab switched the vault, and import history is kept per vault", async () => {
+  const t = await setup();
+  const list = await (await t.json("GET", "/api/notes/vault")).json();
+  const other = join(t.dir, "vault-b");
+  await mkdir(join(other, "Toán"), { recursive: true });
+  await writeFile(join(other, "Toán", "Đạo hàm.md"), "Nội dung của vault B");
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: other });
+  const r = await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null, vault: list.vault });
+  expect(r.status).toBe(409);
+  expect(t.engine.calls).toHaveLength(0);
+  // Nhập ở vault A rồi chuyển sang B: note cùng đường dẫn ở B vẫn là "mới".
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: t.vault });
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null, vault: t.vault })).status).toBe(200);
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: other });
+  const b = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
+});
+
+test("R40-36: a note longer than one part is read whole in several parts, not cut at 12,000 characters", async () => {
+  const t = await setup();
+  const para = "Một đoạn ghi chú dài về đạo hàm. ".repeat(100);
+  const long = Array.from({ length: 5 }, () => para).join("\n\n") + "\n\nĐIỀU Ở CUỐI GHI CHÚ";
+  expect(long.length).toBeGreaterThan(12_000);
+  await writeFile(join(t.vault, "Toán", "Dài.md"), long);
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Dài.md"], subjectId: null })).status).toBe(200);
+  const prompts = t.engine.calls.map((c) => c.prompt).join("\n");
+  expect(prompts).toContain("ĐIỀU Ở CUỐI GHI CHÚ");
+  expect(prompts).toContain("Toán/Dài.md (phần 2/2)");
+  // Quá dài hẳn thì từ chối, không đánh dấu đã nhập.
+  await writeFile(join(t.vault, "Toán", "Rất dài.md"), "x".repeat(130_000));
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Rất dài.md"], subjectId: null })).status).toBe(400);
+  const list = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(list.notes.find((n: { path: string }) => n.path === "Toán/Rất dài.md").status).toBe("new");
+});
+
+test("R40-37: the vault list reports the total and can be searched, so notes beyond the newest 500 can be found", async () => {
+  const t = await setup();
+  for (let i = 0; i < 503; i++) await writeFile(join(t.vault, `n${i}.md`), "x");
+  const old = new Date("2020-01-01");
+  await utimes(join(t.vault, "Toán", "Giới hạn.md"), old, old);
+  const all = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(all.notes).toHaveLength(500);
+  expect(all.total).toBe(505);
+  expect(all.notes.some((n: { path: string }) => n.path === "Toán/Giới hạn.md")).toBe(false);
+  const found = await (await t.json("GET", `/api/notes/vault?q=${encodeURIComponent("giới")}`)).json();
+  expect(found.notes.map((n: { path: string }) => n.path)).toEqual(["Toán/Giới hạn.md"]);
+  expect(found.total).toBe(1);
 });

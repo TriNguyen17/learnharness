@@ -17,9 +17,21 @@ const BATCH_CHARS = 24_000;
 
 export type VaultNote = { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" };
 
-/** Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước. */
-export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500): Promise<VaultNote[]> {
+/**
+ * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Lịch sử từ
+ * bản cũ chỉ có đường dẫn: coi là của vault đang dùng.
+ * shortcut: vault nhận theo đường dẫn; dời vault sang đường dẫn khác thì các note hiện lại là "mới". Cần giữ thì dùng mã vault.
+ */
+export const importKey = (vault: string, rel: string) => `${resolve(vault)}::${rel}`;
+const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)] ?? imported[rel];
+
+/**
+ * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, tối đa limit note; q lọc theo
+ * đường dẫn (không phân biệt hoa thường). total: số note khớp, để giao diện biết còn note không hiện.
+ */
+export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500, q = ""): Promise<{ notes: VaultNote[]; total: number }> {
   const out: VaultNote[] = [];
+  const needle = q.trim().toLowerCase();
   const walk = async (dir: string): Promise<void> => {
     let entries;
     try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
@@ -28,16 +40,17 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
       const full = join(dir, e.name);
       const rel = relative(vault, full).split(sep).join("/");
       if (e.isDirectory()) { if (rel !== "LearnHarness") await walk(full); continue; }
-      if (!isNoteFile(e.name)) continue;
+      if (!isNoteFile(e.name) || (needle && !rel.toLowerCase().includes(needle))) continue;
       // Lối tắt gãy hay trỏ vào thư mục, file vừa bị xóa hay không đọc được: bỏ qua file đó, không làm hỏng cả danh sách.
       const st = await stat(full).catch(() => null);
       if (!st?.isFile()) continue;
       const mtime = st.mtime.toISOString();
-      out.push({ path: rel, mtime, size: st.size, status: !imported[rel] ? "new" : imported[rel] < mtime ? "changed" : "imported" });
+      const at = importedAt(imported, vault, rel);
+      out.push({ path: rel, mtime, size: st.size, status: !at ? "new" : at < mtime ? "changed" : "imported" });
     }
   };
   await walk(vault);
-  return out.sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, limit);
+  return { notes: out.sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, limit), total: out.length };
 }
 
 /** Đọc note trong vault theo đường dẫn tương đối; chặn đường dẫn ra ngoài vault và thư mục của app. */
@@ -51,8 +64,33 @@ export async function readVaultNote(vault: string, rel: string): Promise<{ path:
   return { path: norm, text, mtime: st.mtime.toISOString() };
 }
 
-/** Bỏ frontmatter YAML (kể cả note lưu trên Windows: BOM, CRLF), cắt note quá dài. */
-export const cleanNote = (t: string) => splitFrontmatter(t).body.trim().slice(0, 12_000);
+/** Cỡ tối đa của một phần note gửi cho AI. */
+export const NOTE_PART_CHARS = 12_000;
+
+/** Bỏ frontmatter YAML (kể cả note lưu trên Windows: BOM, CRLF). */
+export const cleanNote = (t: string) => splitFrontmatter(t).body.trim();
+
+/**
+ * Chia note dài thành các phần không quá max ký tự, cắt ở ranh giới đoạn (dòng trống) khi được, để AI đọc trọn note thay vì
+ * bỏ mất phần cuối. Một đoạn dài hơn max thì cắt cứng.
+ */
+export function splitNote(text: string, max = NOTE_PART_CHARS): string[] {
+  const pieces = text.split(/\n{2,}/).flatMap((p) => (p.length <= max ? [p] : Array.from({ length: Math.ceil(p.length / max) }, (_, k) => p.slice(k * max, (k + 1) * max))));
+  const parts: string[] = [];
+  let cur = "";
+  for (const piece of pieces) {
+    if (cur && cur.length + 2 + piece.length > max) {
+      parts.push(cur);
+      cur = "";
+    }
+    cur = cur ? `${cur}\n\n${piece}` : piece;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts;
+}
+
+/** Một ghi chú dài hơn mức này thì từ chối (mỗi phần một lượt AI, tốn hạn mức): người học tách note ra. */
+export const MAX_NOTE_CHARS = 10 * NOTE_PART_CHARS;
 
 /** Chia note thành các lượt AI; mỗi lượt trả một Extraction với nguồn là note. */
 export async function extractNotes(
@@ -61,9 +99,14 @@ export async function extractNotes(
   subjectId: string | null,
   d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
 ): Promise<Extraction[]> {
-  const batches: { path: string; text: string }[][] = [];
-  let cur: { path: string; text: string }[] = [], size = 0;
-  for (const n of notes.map((x) => ({ ...x, text: cleanNote(x.text) })).filter((x) => x.text)) {
+  // Note dài thành nhiều phần, mỗi phần một mục (cùng đường dẫn): note chỉ được đánh dấu đã nhập khi mọi lượt AI đều xong.
+  const parts = notes.flatMap((x) => {
+    const ps = splitNote(cleanNote(x.text));
+    return ps.map((text, i) => ({ path: x.path, label: ps.length > 1 ? `${x.path} (phần ${i + 1}/${ps.length})` : x.path, text }));
+  }).filter((x) => x.text.trim());
+  const batches: { path: string; label: string; text: string }[][] = [];
+  let cur: { path: string; label: string; text: string }[] = [], size = 0;
+  for (const n of parts) {
     if (cur.length && size + n.text.length > BATCH_CHARS) { batches.push(cur); cur = []; size = 0; }
     cur.push(n);
     size += n.text.length;
@@ -75,7 +118,7 @@ export async function extractNotes(
     const labels = new Map(batch.map((n, i) => [`n${i + 1}`, n.path]));
     const related = relatedClaims(graph, batch.map((n) => n.text).join(" ").slice(0, 8000), subjectId, 60);
     const prompt = [
-      `# Ghi chú của người học (nhãn trong ngoặc vuông)\n${batch.map((n, i) => `## [n${i + 1}] ${n.path}\n${n.text}`).join("\n\n")}`,
+      `# Ghi chú của người học (nhãn trong ngoặc vuông)\n${batch.map((n, i) => `## [n${i + 1}] ${n.label}\n${n.text}`).join("\n\n")}`,
       related.length ? `# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n${related.map((c) => claimLine(c, true)).join("\n")}` : "# Mệnh đề đã có trong đồ thị\n(chưa có mệnh đề liên quan)",
       "# Việc cần làm lượt này\nĐây là ghi chú người học tự viết, không phải buổi học. Rút mệnh đề nguyên tử từ các ghi chú theo hướng dẫn vai trò; `nodeId` là nhãn của ghi chú chứa mệnh đề đó (n1, n2…). Chỉ ghi điều có trong ghi chú.",
     ].join("\n\n");

@@ -35,7 +35,7 @@ import { research } from "./researcher";
 import { buildRoadmap } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
-import { MAX_IMPORT, extractNotes, readVaultNote } from "./importer";
+import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, readVaultNote } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 
@@ -607,7 +607,8 @@ export class Orchestrator {
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
-  async importNotes(i: { paths?: string[]; files?: { name: string; text: string }[]; subjectId?: string | null }, signal?: AbortSignal) {
+  /** vault: vault mà danh sách người học chọn được liệt kê từ đó; đã đổi vault (tab khác vừa đổi Cài đặt) thì từ chối. */
+  async importNotes(i: { paths?: string[]; files?: { name: string; text: string }[]; subjectId?: string | null; vault?: string }, signal?: AbortSignal) {
     const settings = await this.d.loadSettings();
     const n = (i.paths?.length ?? 0) + (i.files?.length ?? 0);
     if (!n) throw new InputError("Chọn ít nhất một ghi chú.");
@@ -615,10 +616,13 @@ export class Orchestrator {
     const notes: { path: string; text: string; mtime: string | null }[] = (i.files ?? []).map((f) => ({ path: f.name, text: f.text, mtime: null }));
     if (i.paths?.length) {
       if (!settings.vaultPath) throw new InputError("Chưa đặt đường dẫn vault Obsidian trong Cài đặt.");
+      if (i.vault !== undefined && i.vault !== settings.vaultPath) throw new ConflictError("Vault Obsidian vừa được đổi trong Cài đặt; mở lại danh sách ghi chú rồi chọn lại.");
       for (const p of i.paths) {
         try { notes.push(await readVaultNote(settings.vaultPath, p)); } catch (e) { throw new InputError((e as Error).message); }
       }
     }
+    const long = notes.find((nt) => cleanNote(nt.text).length > MAX_NOTE_CHARS);
+    if (long) throw new InputError(`Ghi chú "${long.path}" quá dài (hơn ${MAX_NOTE_CHARS.toLocaleString("vi-VN")} ký tự); hãy tách thành nhiều ghi chú.`);
     const subjectId = i.subjectId && (await this.subjects.load()).subjects.some((x) => x.id === i.subjectId) ? i.subjectId : null;
     const extractions = await extractNotes(notes, await this.graph.load(), subjectId, { settings, engineFor: this.d.engineFor, signal });
     // Môn có thể bị xóa trong lúc AI đọc ghi chú (vài chục giây): xét lại trước khi ghi, để không gắn mệnh đề vào môn đã mất.
@@ -634,7 +638,11 @@ export class Orchestrator {
         r.touched.forEach((t) => touched.add(t));
       }
       const marks = { ...(cur.notes ?? {}) };
-      for (const nt of notes) if (nt.mtime) marks[nt.path] = nt.mtime;
+      for (const nt of notes) {
+        if (!nt.mtime || !settings.vaultPath) continue;
+        marks[importKey(settings.vaultPath, nt.path)] = nt.mtime;
+        delete marks[nt.path];
+      }
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
