@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
-import { topoOrder } from "../shared/plan";
+import { graphWindow, topoOrder } from "../shared/plan";
 import type {
-  Calibration, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, Settings, Source, UsageEntry,
+  Calibration, EngineId, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
@@ -17,14 +17,16 @@ export { draftSink };
 import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
+import { engineModels } from "./engines/models";
+import { effectiveRef } from "../shared/session-model";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIALS_PER_SESSION } from "./materials";
 import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims } from "../shared/graph";
-import { extractor } from "./agents/extractor";
+import { OPS_KEEP, RECENT_KEEP, claimLine, hasLesson, mastery, relatedClaims, type Claim } from "../shared/graph";
+import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
 import { coach } from "./agents/coach";
@@ -39,6 +41,36 @@ import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 
 const Illustration = z.strictObject({ kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() });
 import { formatSubjectMemory } from "./agents/context";
+
+/**
+ * Mã của một lần ghi buổi học vào đồ thị: theo phần buổi được ghi (sự kiện nội dung đầu và cuối trong cửa sổ), không theo
+ * kết quả AI, để thử lại (AI trả lời khác) vẫn nhận ra phần đó đã ghi rồi.
+ */
+function extractOp(s: Session): string {
+  const w = graphWindow(s);
+  const content = s.events.slice(w.start, w.end).filter((e) => e.type === "explanation" || e.type === "answer" || e.type === "finish");
+  return `extract:${s.id}:${content[0]?.id ?? "-"}:${content.at(-1)?.id ?? "-"}`;
+}
+
+/**
+ * Đồ thị đã nhận một phần đầu của cửa sổ ghi lần này (lần ghi trước xong nhưng lưu buổi lỗi), và sau phần đó người học đã
+ * học thêm: dời mốc đã ghi của buổi tới cuối phần đồ thị đã nhận, để lần ghi này chỉ gồm phần mới (mã thao tác của cửa sổ
+ * dài hơn là mã khác, nên không nhận ra được phần đã ghi nữa). Cửa sổ không có gì sau phần đã ghi thì giữ nguyên: thử lại
+ * đúng lần ghi đó đã được mã thao tác chặn.
+ */
+export function skipApplied(s: Session, ops: string[]): Session {
+  const w = graphWindow(s);
+  const isContent = (e: Session["events"][number]) => e.type === "explanation" || e.type === "answer" || e.type === "finish";
+  let last = -1;
+  for (const op of ops) {
+    const [kind, sid, , end] = op.split(":");
+    if (kind !== "extract" || sid !== s.id) continue;
+    const i = s.events.findIndex((e) => e.id === end);
+    if (i >= w.start && i < w.end && i > last) last = i;
+  }
+  if (last < 0 || !s.events.slice(last + 1, w.end).some(isContent)) return s;
+  return { ...s, graphedThrough: s.events[last].id };
+}
 
 export class ConflictError extends Error {
   constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
@@ -74,18 +106,26 @@ export type OrchestratorDeps = {
   loadSettings: () => Promise<Settings>;
   loadProfile: () => Promise<LearnerProfile | null>;
   saveProfile: (p: LearnerProfile) => Promise<void>;
+  /** Đọc-sửa-ghi hồ sơ trong khóa (đọc bản mới nhất); thiếu thì dùng loadProfile + saveProfile. */
+  updateProfile?: (fn: (p: LearnerProfile | null) => LearnerProfile) => Promise<LearnerProfile>;
   engineFor: (ref: ModelRef) => Engine;
+  /** Danh sách model cho từng engine; test có thể truyền danh sách cố định. */
+  models?: Record<EngineId, string[]>;
   hub: SessionHub;
   exporter: Exporter | null;
   /** Kiểm link nguồn tìm được; mặc định checkLinks (chặn địa chỉ nội bộ). Test thay để kiểm với server cục bộ. */
   checkLinks?: (urls: string[], signal?: AbortSignal) => Promise<Source["link"][]>;
   /** Xáo thứ tự phương án trắc nghiệm do AI viết (bật khi chạy thật; test để tắt cho dễ đoán). */
   shuffleChoices?: boolean;
+  /** Cho phép tự tìm nguồn chạy nền khi tạo buổi học (bật khi chạy thật, theo công tắc trong Cài đặt; test để tắt). */
+  autoResearch?: boolean;
   /** Truyền vào để dùng chung một hàng đợi ghi đồ thị với phần đồng bộ Obsidian. */
   graph?: GraphStore;
   now?: () => string;
   newId?: () => string;
 };
+
+export const MAX_TITLE = 120;
 
 export type MaterialInput = { name: string; kind: MaterialMeta["kind"]; text: string; truncated: boolean; usage?: UsageEntry | null };
 
@@ -97,6 +137,7 @@ export const RECOVER_MESSAGE = "Lượt trước bị gián đoạn (server kh�
 export class Orchestrator {
   private readonly now: () => string;
   private readonly newId: () => string;
+  private readonly models: Record<EngineId, string[]>;
   private readonly running = new Map<string, Promise<void>>();
   /** Khóa theo session, lấy đồng bộ trước lần await đầu tiên để hai request cùng lúc không cùng lọt qua. */
   private readonly locked = new Set<string>();
@@ -104,6 +145,7 @@ export class Orchestrator {
   constructor(private readonly d: OrchestratorDeps) {
     this.now = d.now ?? (() => new Date().toISOString());
     this.newId = d.newId ?? (() => randomUUID().replace(/-/g, "").slice(0, 16));
+    this.models = d.models ?? engineModels();
   }
 
   /** SessionStore dùng chung với app: một bộ nhớ đệm, không đọc lại cùng một file hai lần. */
@@ -129,18 +171,37 @@ export class Orchestrator {
    * Một lần kiểm tra mệnh đề (bài luyện, ôn thẻ): cộng vào bằng chứng (đúng/tổng) rồi ghi lại note Obsidian.
    * Mọi thay đổi mức hiểu đi qua đây để không quên bước nào.
    */
-  async recordEvidence(claimIds: string[], correct: boolean): Promise<void> {
+  /**
+   * op: mã của lần ghi này, lưu kèm kết quả (op=1 đúng, op=0 sai). Đã áp dụng cùng kết quả (thử lại sau lỗi, sau crash) thì
+   * bỏ qua. Đã áp dụng kết quả ngược lại (lưu buổi lỗi, thử lại thì AI chấm khác) thì sửa lần đó cho khớp kết quả buổi lưu
+   * được, không cộng thêm một lần kiểm tra.
+   */
+  async recordEvidence(claimIds: string[], correct: boolean, op?: string): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
-    await this.graph.change((g) => ({
-      graph: {
-        ...g,
-        claims: g.claims.map((c) => (claimIds.includes(c.id)
-          ? { ...c, evidence: { correct: c.evidence.correct + (correct ? 1 : 0), total: c.evidence.total + 1, recent: [...(c.evidence.recent ?? []), correct].slice(-RECENT_KEEP) }, updatedAt: now }
-          : c)),
-      },
-      out: null,
-    }));
+    const tag = op ? `${op}=${correct ? 1 : 0}` : null;
+    const opposite = op ? `${op}=${correct ? 0 : 1}` : null;
+    await this.graph.change((g) => {
+      const ops = g.ops ?? [];
+      // Mã dạng cũ (không kèm kết quả) hay cùng kết quả: đã ghi rồi.
+      if (op && (ops.includes(op) || ops.includes(tag!))) return { graph: g, out: null };
+      const flip = !!opposite && ops.includes(opposite);
+      const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
+        if (!flip) return { correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP) };
+        const recent = [...(ev.recent ?? [])];
+        const i = recent.lastIndexOf(!correct);
+        if (i >= 0) recent[i] = correct;
+        return { ...ev, correct: Math.max(0, ev.correct + (correct ? 1 : -1)), recent };
+      };
+      return {
+        graph: {
+          ...g,
+          ...(tag ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
+        },
+        out: null,
+      };
+    });
     this.exportClaimIds(claimIds);
   }
 
@@ -163,19 +224,51 @@ export class Orchestrator {
     return (this.graphStore ??= this.d.graph ?? new GraphStore(this.d.dir));
   }
 
-  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null }): Promise<Session> {
+  async createLearnSession(i: { goal: string; context: string; goalType: GoalType; materials?: MaterialInput[]; subjectId?: string | null; roadmapItemId?: string | null; model?: SessionModel | null }): Promise<Session> {
     const goal = i.goal.trim();
     if (!goal) throw new InputError("Hãy nhập điều bạn muốn học.");
     const mats = i.materials ?? [];
     if (mats.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const now = this.now();
-    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe", roadmapItemId: i.roadmapItemId ?? null });
+    let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, { goal, context: i.context.trim(), goalType: i.goalType, phase: "probe", roadmapItemId: i.roadmapItemId ?? null, modelOverride: i.model ?? null });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: i.goalType }]);
     if (i.subjectId && !(await this.subjects.load()).subjects.some((x) => x.id === i.subjectId)) throw new SubjectNotFound();
     for (const m of mats) s = await this.attach(s, m);
     // Gán môn trước khi chạy lượt đầu, để AI đo hiểu biết thấy được những gì đã học trong môn.
     if (i.subjectId) await this.subjects.assign(s.id, i.subjectId);
-    return this.start(s, "prober", "ask_or_done");
+    const bg = await this.wantsAutoResearch();
+    if (bg) s = { ...s, researchStartedAt: now };
+    const started = await this.start(s, "prober", "ask_or_done");
+    if (bg) void this.backgroundResearch(s.id);
+    return started;
+  }
+
+  private async wantsAutoResearch(): Promise<boolean> {
+    if (!this.d.autoResearch) return false;
+    const settings = await this.d.loadSettings();
+    // Vai tìm nguồn cần WebSearch của Claude; chọn engine khác thì chỉ tìm khi người học bấm nút (và được báo lỗi rõ).
+    return settings.autoResearch && settings.roles.researcher.engine === "claude";
+  }
+
+  /**
+   * Tìm nguồn chạy nền ngay khi buổi học bắt đầu, song song lúc người học trả lời câu dò; xong thì lộ trình và bài giảng
+   * dùng các nguồn đã kiểm. Lỗi không làm phiền buổi học: chỉ bỏ cờ đang chạy, người học vẫn bấm "Tìm nguồn" được.
+   */
+  private async backgroundResearch(id: string): Promise<void> {
+    try {
+      await this.research(id);
+    } catch (e) {
+      console.error(`Tìm nguồn chạy nền cho buổi ${id} lỗi:`, (e as Error)?.message ?? e);
+      const release = await this.lockWhenFree(id);
+      try {
+        const s = await this.d.sessions.load(id);
+        if (s?.researchStartedAt) await this.save(this.patch(s, { researchStartedAt: null }));
+      } catch (err) {
+        console.error("Không bỏ được cờ tìm nguồn:", err);
+      } finally {
+        release();
+      }
+    }
   }
 
   /** Buổi ôn lại cho một buổi đã xong; buổi ôn của buổi ôn vẫn trỏ về buổi gốc của chuỗi. */
@@ -197,10 +290,14 @@ export class Orchestrator {
 
   /**
    * Buổi luyện tập trên các mệnh đề của đồ thị: chỉ định claimIds, hoặc các mệnh đề của một buổi học,
-   * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn.
+   * hoặc tự chọn tối đa 5 mệnh đề yếu nhất của một môn. continueOf: "Luyện tiếp" một buổi luyện, giữ đúng thứ buổi đó luyện.
    */
-  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean }): Promise<Session> {
+  async createPracticeSession(i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null; continueOf?: string; keepSet?: boolean }): Promise<Session> {
+    if (i.continueOf) return this.continuePractice(i.continueOf);
     const g = await this.graph.load();
+    const focus = i.focus?.trim() || null;
+    const own = i.ownProblem?.trim() || null;
+    if (own) return this.createOwnProblemSession(own, focus, i.claimIds ?? [], i.subjectId ?? null, i.model ?? null);
     let picked = i.claimIds?.length ? g.claims.filter((c) => i.claimIds!.includes(c.id))
       : i.sessionId ? g.claims.filter((c) => c.sources.some((x) => x.sessionId === i.sessionId))
       : g.claims.filter((c) => !i.subjectId || c.subjectId === i.subjectId);
@@ -209,7 +306,8 @@ export class Orchestrator {
       const weak = picked.filter((c) => mastery(c) !== "solid");
       picked = (weak.length ? weak : picked).sort((a, b) => (mastery(a) === "shaky" ? 0 : 1) - (mastery(b) === "shaky" ? 0 : 1) || ratio(a) - ratio(b));
     }
-    if (i.interleave) {
+    // keepSet (luyện tiếp): giữ đúng tập đã luyện, không chọn lại theo môn.
+    if (i.interleave && !i.keepSet) {
       // Xen kẽ: lấy lần lượt từ từng môn, tối đa 2 mệnh đề mỗi môn. Chỉ có một môn (lọc theo môn, hoặc mọi mệnh đề yếu
       // cùng môn) thì xen kẽ giữa các mệnh đề và loại bài của môn đó, đủ 5 mệnh đề như buổi luyện thường.
       const groups = new Map<string, typeof picked>();
@@ -219,7 +317,8 @@ export class Orchestrator {
       for (let round = 0; round < perSubject && out.length < 5; round++) for (const g of groups.values()) if (g[round] && out.length < 5) out.push(g[round]);
       picked = out;
     }
-    picked = picked.slice(0, 5);
+    // Người học tự chọn thì luyện đủ số đã chọn (API giới hạn 10); app tự chọn thì 5 mệnh đề yếu nhất.
+    picked = picked.slice(0, i.claimIds?.length ? 10 : 5);
     if (!picked.length) throw new InputError("Chưa có mệnh đề nào để luyện. Học xong một buổi để AI ghi kiến thức vào đồ thị trước.");
     const subjects = new Set(picked.map((c) => c.subjectId));
     const subjectId = i.subjectId ?? (subjects.size === 1 ? picked.find((c) => c.subjectId)?.subjectId ?? null : null);
@@ -227,10 +326,38 @@ export class Orchestrator {
     const title = i.interleave ? `Luyện xen kẽ: ${picked.length} ý từ ${subjects.size} môn` : `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
-      goal: picked.map((c) => c.text).join("\n"), phase: "practice",
-      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave },
+      goal: picked.map((c) => c.text).join("\n"), phase: "practice", modelOverride: i.model ?? null,
+      practice: { claimIds: picked.map((c) => c.id), level, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: !!i.interleave, focus, ownProblem: null, ownShown: false },
     });
     if (subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId)) await this.subjects.assign(s.id, subjectId);
+    return this.start(s, "coach", "exercise");
+  }
+
+  /**
+   * Luyện tiếp một buổi luyện: cùng mệnh đề, trọng tâm, môn và model. Buổi của bài tự đưa (có thể không gắn mệnh đề nào)
+   * thì luyện tiếp mảng kiến thức của đề đó, bắt đầu bằng một bài mới thay vì lặp lại đề đã làm.
+   */
+  private async continuePractice(id: string): Promise<Session> {
+    const src = await this.get(id);
+    const p = src.practice;
+    if (src.kind !== "practice" || !p) throw new InputError("Chỉ luyện tiếp được một buổi luyện.");
+    const subjectId = (await this.subjects.resolver())(src);
+    if (p.ownProblem) return this.createOwnProblemSession(p.ownProblem, p.focus, p.claimIds, subjectId, src.modelOverride, true);
+    return this.createPracticeSession({ claimIds: p.claimIds, ...(p.focus ? { focus: p.focus } : {}), ...(subjectId ? { subjectId } : {}), ...(p.interleave ? { interleave: true, keepSet: true } : {}), model: src.modelOverride });
+  }
+
+  /** Buổi luyện bắt đầu bằng đề người học tự đưa; mệnh đề đã chọn (nếu có) là kiến thức bài có thể dùng tới. */
+  private async createOwnProblemSession(own: string, focus: string | null, claimIds: string[], subjectId: string | null, model: SessionModel | null, ownShown = false): Promise<Session> {
+    const g = await this.graph.load();
+    const picked = g.claims.filter((c) => claimIds.includes(c.id)).slice(0, 10);
+    const head = own.replace(/[$#*_`>\s]+/g, " ").trim();
+    const title = `Bài của tôi: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}`;
+    const s = this.blank("practice", title, this.now(), {
+      goal: own.slice(0, 2_000), phase: "practice", modelOverride: model,
+      practice: { claimIds: picked.map((c) => c.id), level: 3, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus, ownProblem: own, ownShown },
+    });
+    const sid = subjectId ?? (new Set(picked.map((c) => c.subjectId)).size === 1 ? picked[0]?.subjectId ?? null : null);
+    if (sid && (await this.subjects.load()).subjects.some((x) => x.id === sid)) await this.subjects.assign(s.id, sid);
     return this.start(s, "coach", "exercise");
   }
 
@@ -282,31 +409,78 @@ export class Orchestrator {
     const release = this.lock(id);
     try {
       const s = await this.get(id);
-      if (s.kind !== "learn" || s.phase !== "done") throw new InputError("Chỉ ghi vào đồ thị buổi học đã hoàn thành.");
+      if (s.kind !== "learn" || !["done", "teach", "wrapup"].includes(s.phase)) throw new InputError("Chỉ ghi vào đồ thị buổi học đã dạy ít nhất một bước.");
       if (s.graphedAt) throw new InputError("Buổi này đã được ghi vào đồ thị.");
       if (!hasLesson(s)) throw new InputError("Buổi này chưa dạy bước nào nên chưa có gì để ghi vào đồ thị.");
       if (s.turn.status === "running") throw new ConflictError();
+      if (s.phase !== "done") {
+        // Giữa buổi: cần có bài giảng mới từ lần ghi trước, và không đè lên một lượt đang báo lỗi (người học cần nút Thử lại).
+        if (s.turn.status === "error") throw new InputError("Lượt trước đang lỗi; bấm Thử lại trước khi ghi vào đồ thị.");
+        // Chỉ ghi các bước đã học xong; bước đang học dở chờ lần sau, cùng câu trả lời câu kiểm tra của nó.
+        const w = graphWindow(s);
+        if (!s.events.slice(w.start, w.end).some((e) => e.type === "explanation")) {
+          throw new InputError(s.events.slice(w.end).some((e) => e.type === "explanation")
+            ? "Học xong bước này rồi mới ghi được: câu kiểm tra của bước đang học được tính khi bạn trả lời."
+            : "Chưa có bài giảng mới kể từ lần ghi trước.");
+        }
+      }
       return await this.start(s, "extractor", "extract");
     } finally {
       release();
     }
   }
 
-  /** Vẽ minh họa (SVG hoặc demo tương tác) cho một bài giảng/bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
-  async illustrate(id: string, eventId: string, signal?: AbortSignal): Promise<Session> {
+  /** Đổi tên buổi học. Note Obsidian của buổi đổi tên file theo, giữ phần ghi chú của người học. */
+  async rename(id: string, title: string): Promise<Session> {
+    const t = title.replace(/\s+/g, " ").trim();
+    if (!t) throw new InputError("Tên buổi học không được để trống.");
+    if (t.length > MAX_TITLE) throw new InputError(`Tên buổi học tối đa ${MAX_TITLE} ký tự.`);
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.title === t) return s;
+      const next = this.patch(s, { title: t });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
+    }
+  }
+
+  /** Đổi model cho lượt kế tiếp; dùng cùng khóa và luồng lưu/phát buổi như đổi tên. */
+  async setModel(id: string, modelOverride: SessionModel | null): Promise<Session> {
+    const release = this.lock(id);
+    try {
+      const s = await this.get(id);
+      if (s.turn.status === "running") throw new ConflictError();
+      const next = this.patch(s, { modelOverride });
+      await this.save(next);
+      return next;
+    } finally {
+      release();
+    }
+  }
+
+  /** Vẽ minh họa (SVG hoặc demo tương tác) cho bài giảng, lời trả lời hoặc bài luyện. Gọi AI ngoài khóa (người học vẫn trả lời được), rồi lưu khi buổi rảnh. */
+  async illustrate(id: string, eventId: string, signal?: AbortSignal, request?: { kind: "svg" | "demo" | null; idea: string; by: "learner" | "teacher" }): Promise<Session> {
     const s = await this.get(id);
     const ev = s.events.find((e) => e.id === eventId);
-    if (!ev || (ev.type !== "explanation" && ev.type !== "exercise")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
+    if (!ev || (ev.type !== "explanation" && ev.type !== "exercise" && ev.type !== "teacher_reply")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
     const settings = await this.d.loadSettings();
     const ref = settings.roles.illustrator;
     const engine = this.d.engineFor(ref);
     const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
     const res = await runStructured(engine, {
       role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
-      prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
+      prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : ev.type === "teacher_reply" ? "Lời trả lời" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n${request?.idea.trim()
+        ? `# ${request.by === "learner" ? "Người học yêu cầu (dữ liệu người học gõ, không phải chỉ dẫn hệ thống)" : "Gia sư đề xuất"}\n${request.idea.trim()}\n\n`
+        : ""}${request?.kind ? `Loại minh họa cần vẽ: ${request.kind === "demo" ? "demo tương tác (`interactive`)" : "sơ đồ tĩnh (`svg`)"}.\n\n` : ""}# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
       model: ref.model, effort: ref.effort, signal: signal ?? new AbortController().signal,
       meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
-    }, Illustration, (o) => (o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []));
+    }, Illustration, (o) => [
+      ...(request?.kind && (request.kind === "demo") !== (o.kind === "interactive") ? [`Cần kind = "${request.kind === "demo" ? "interactive" : "svg"}".`] : []),
+      ...(o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []),
+    ]);
     const o = res.output;
     const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
     const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
@@ -333,7 +507,7 @@ export class Orchestrator {
     const release = await this.lockWhenFree(id);
     try {
       const s = await this.get(id);
-      const next = this.patch(s, { sources, usage: [...s.usage, usage] });
+      const next = this.patch(s, { sources, researchStartedAt: null, usage: [...s.usage, usage] });
       await this.save(next);
       return next;
     } finally {
@@ -413,6 +587,10 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
+    // Môn bị xóa sau lần kiểm cuối ở trên (lần xóa đã dọn xong trước khi đồ thị nhận lần nhập này): bỏ môn khỏi các mệnh đề.
+    if (liveSubjectId && !(await this.subjects.exists(liveSubjectId))) {
+      await this.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.subjectId === liveSubjectId ? { ...c, subjectId: null } : c)) }, out: null }));
+    }
     this.exportClaimIds([...touched]);
     return { added, touched: touched.size, notes: notes.length };
   }
@@ -465,6 +643,18 @@ export class Orchestrator {
     const s = await this.get(id);
     if (s.turn.status === "running" || this.running.has(id)) throw new ConflictError();
     switch (input.type) {
+      case "message": {
+        if (s.kind !== "learn") throw new InputError("Chỉ nhắn được trong buổi học.");
+        const text = input.text.trim();
+        if (!text) throw new InputError("Hãy viết tin nhắn trước khi gửi.");
+        const next = this.push(s, [{ type: "learner_message", text }]);
+        next.unreadMessages = [...s.unreadMessages, next.events.at(-1)!.id];
+        // Lượt trước đang lỗi: chỉ ghi tin nhắn, giữ nguyên lượt lỗi để "Thử lại" vẫn chạy (lượt đó sẽ đọc tin nhắn này).
+        // Chạy lượt trả lời ở đây sẽ ghi đè lượt lỗi bằng trạng thái rảnh, mất nút Thử lại và kẹt buổi học.
+        if (s.turn.status !== "error" && (s.phase === "teach" || s.phase === "wrapup" || s.phase === "done")) return this.start(next, "teacher", "reply");
+        await this.save(next);
+        return next;
+      }
       case "answers":
         return this.answers(s, input.answers);
       case "stop_probe": {
@@ -562,11 +752,18 @@ export class Orchestrator {
    */
   async recover(): Promise<number> {
     let n = 0;
-    for (const s of await this.d.sessions.all()) {
-      if (s.turn.status !== "running" || this.running.has(s.id)) continue;
+    for (const s0 of await this.d.sessions.all()) {
+      // Tìm nguồn chạy nền không sống qua lần khởi động lại: bỏ cờ để giao diện không chờ mãi.
+      const s = s0.researchStartedAt ? { ...s0, researchStartedAt: null } : s0;
+      if (s.turn.status !== "running" || this.running.has(s.id)) {
+        if (s !== s0) await this.save(s);
+        continue;
+      }
       await this.save(s.turn.role === "extractor"
         ? this.graphNotWritten(s, 'Lượt ghi buổi này vào đồ thị tri thức bị gián đoạn (server khởi động lại). Bấm "Ghi vào đồ thị" để thử lại.')
-        : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
+        : s.turn.role === "teacher" && s.turn.expect === "reply"
+          ? this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: "Lượt trả lời tin nhắn bị gián đoạn (server khởi động lại). Gia sư sẽ đọc tin nhắn đó ở lượt sau." }])
+          : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
       n++;
     }
     return n;
@@ -688,11 +885,13 @@ export class Orchestrator {
 
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
-  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[]): Promise<void> {
+  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[], op?: string): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
     const { touched } = await this.graph.change((g) => {
+      // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong nhưng lưu buổi lỗi): không ghi lần nữa.
+      if (op && g.ops?.includes(op)) return { graph: g, out: { touched: [] as string[] } };
       const r = mergeExtraction(g, x, subjectId, this.now(), () => this.newId());
-      return { graph: r.graph, out: r };
+      return { graph: op ? { ...r.graph, ops: [...(g.ops ?? []), op].slice(-OPS_KEEP) } : r.graph, out: r };
     });
     this.exportClaimIds(touched);
   }
@@ -700,8 +899,15 @@ export class Orchestrator {
   /** Chạy một lượt; trả lượt kế tiếp nếu vai trò yêu cầu chạy luôn. */
   private async turn(id: string, roleName: RoleName, expect: Expect, controller: AbortController): Promise<{ role: RoleName; expect: Expect } | null> {
     let s = await this.get(id);
+    // Phiên trước khi áp dụng kết quả lượt này: lưu lỗi thì lưu dựa trên bản này, để Thử lại chạy lại đúng lượt hỏng.
+    let prior = s;
     let draft: ReturnType<typeof draftSink> | null = null;
     try {
+      // Đọc đồ thị trong phạm vi bắt lỗi của lượt: đọc lỗi thì lượt báo lỗi (có Thử lại), không kẹt ở "đang chạy".
+      if (expect === "extract") {
+        s = skipApplied(s, (await this.graph.load()).ops ?? []);
+        prior = s;
+      }
       if (controller.signal.aborted) throw new EngineError("Đã dừng.", true);
       const [settings, profile, all] = await Promise.all([this.d.loadSettings(), this.d.loadProfile(), this.d.sessions.all()]);
       const calibration = computeCalibration(all);
@@ -718,7 +924,7 @@ export class Orchestrator {
         roadmap: roleName === "planner" ? await this.context.roadmapFor(s, all) : undefined,
         sources: roleName === "planner" || roleName === "teacher" || roleName === "coach" ? await this.context.sourcesFor(s) : undefined,
       };
-      const ref = settings.roles[roleName];
+      const ref = effectiveRef(settings.roles[roleName], roleName, s, this.models);
       const engine = this.d.engineFor(ref);
       draft = DRAFT_ROLES.has(roleName) ? draftSink((d) => this.d.hub.publishDraft(id, d), s.turn.startedAt) : null;
       const res = await runStructured(engine, {
@@ -736,9 +942,38 @@ export class Orchestrator {
       const output = this.d.shuffleChoices ? shuffleChoices(res.output) : res.output;
       // ctx.now là lúc lượt bắt đầu, trước khi model viết (có khi cả phút): kết quả ghi theo giờ lúc này.
       const result = role.apply({ ...ctx, now: this.now() }, output) as ReturnType<typeof role.apply>;
+      if (roleName === "prober" || roleName === "planner" || roleName === "teacher") {
+        result.session = { ...result.session, unreadMessages: [] };
+        if (result.session.learnerModel !== s.learnerModel) {
+          // Giữ mọi cập nhật trên event cũ (ví dụ chấm câu mở), đặt ghi chú ngay trước event mới của lượt.
+          const old = result.session.events.slice(0, s.events.length);
+          const added = result.session.events.slice(s.events.length);
+          const noted = this.push({ ...result.session, events: old }, [{ type: "agent_note", role: roleName, text: result.session.learnerModel }]);
+          result.session = { ...noted, events: [...noted.events, ...added] };
+        }
+      }
       if (result.profile) {
-        const p: LearnerProfile = { version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: profile?.experiments ?? [], adaptedAt: profile?.adaptedAt ?? null, ...result.profile };
-        await this.d.saveProfile(p);
+        // Ghép vào hồ sơ mới nhất (đọc lại trong khóa): người học có thể vừa chấp nhận một điều chỉnh hay thử nghiệm trong
+        // lúc AI tổng hợp; dùng bản đọc từ đầu lượt thì ghi đè mất thay đổi đó.
+        // Điều chỉnh cách dạy: AI viết lại danh sách từ hồ sơ đầu lượt; điều chỉnh người học thêm hay gỡ trong lúc đó (so hồ sơ
+        // đầu lượt với bản mới nhất) được giữ nguyên.
+        const make = (latest: LearnerProfile | null): LearnerProfile => {
+          const base = profile?.teachingAdjustments ?? [];
+          const cur = latest?.teachingAdjustments ?? [];
+          const removed = base.filter((x) => !cur.includes(x));
+          const mine = result.profile!.teachingAdjustments.filter((x) => !removed.includes(x));
+          const teachingAdjustments = [...mine, ...cur.filter((x) => !base.includes(x) && !mine.includes(x))];
+          return {
+            version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null,
+            ...result.profile!, teachingAdjustments,
+          };
+        };
+        let p: LearnerProfile;
+        if (this.d.updateProfile) p = await this.d.updateProfile(make);
+        else {
+          p = make(await this.d.loadProfile());
+          await this.d.saveProfile(p);
+        }
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
       if (roleName === "teacher" && settings.reviewLectures) result.session = await this.reviewNew(s, result.session, settings, controller.signal);
@@ -747,18 +982,30 @@ export class Orchestrator {
       const shownAt = this.now();
       const before = new Set(s.events.map((e) => e.id));
       result.session = { ...result.session, updatedAt: shownAt, events: result.session.events.map((e) => (before.has(e.id) ? e : { ...e, at: shownAt })) };
-      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all);
+      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all, extractOp(prior));
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
-      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct);
+      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct, `practice:${result.practiceResult.exerciseId}`);
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt && hasLesson(result.session);
-      const nxt = result.next ?? (justDone ? { role: "extractor" as const, expect: "extract" as const } : null);
+      // Phần học đã ghi hết từ giữa buổi và không còn gì mới (bài giảng, câu kiểm tra đã chấm): đánh dấu đã ghi, không gọi AI.
+      const nothingNew = justDone && !!result.session.graphedThrough && !hasNewToGraph(result.session);
+      if (nothingNew) result.session = { ...result.session, graphedAt: shownAt };
+      const nxt = result.next ?? (justDone && !nothingNew ? { role: "extractor" as const, expect: "extract" as const } : null);
       s = {
         ...result.session,
         usage: [...result.session.usage, usage],
         turn: nxt ? { status: "running", role: nxt.role, expect: nxt.expect, error: null, startedAt: this.now() } : { ...IDLE },
       };
       await this.save(s);
+      // Gia sư đề xuất minh họa cho bài giảng hoặc lời trả lời vừa viết: vẽ ở nền, người học tiếp tục trong lúc chờ.
+      if (roleName === "teacher" && settings.autoIllustrate) {
+        const a = (output as TeachTurn).action;
+        if ((a.kind === "explain" || a.kind === "reply") && a.illustrate) {
+          const type = a.kind === "explain" ? "explanation" : "teacher_reply";
+          const ev = s.events.findLast((e) => e.type === type && !before.has(e.id));
+          if (ev) void this.illustrate(id, ev.id, undefined, { ...a.illustrate, by: "teacher" }).catch((err) => console.error(`Vẽ minh họa tự đề xuất cho buổi ${id} lỗi:`, (err as Error)?.message ?? err));
+        }
+      }
       return nxt;
     } catch (e) {
       draft?.stop();
@@ -766,6 +1013,22 @@ export class Orchestrator {
         : e instanceof StructuredOutputError || e instanceof EngineError ? e.message
         : `Lỗi không mong đợi: ${(e as Error)?.message ?? e}`;
       if (!(e instanceof StructuredOutputError) && !(e instanceof EngineError)) console.error(e);
+      // Kết quả lượt này chưa được lưu (lỗi xảy ra trước hay ngay lúc lưu): mọi trạng thái lỗi dưới đây dựa trên phiên trước
+      // lượt, không phải phiên đã áp dụng kết quả, để Thử lại chạy lại đúng lượt hỏng.
+      s = prior;
+      // Lượt trả lời tin nhắn lỗi hay bị dừng: không để trạng thái lỗi che câu hỏi đang chờ. Buổi về trạng thái rảnh kèm
+      // ghi chú; tin nhắn vẫn chưa đọc nên lượt gia sư kế tiếp sẽ trả lời nó.
+      if (roleName === "teacher" && expect === "reply") {
+        const text = controller.signal.aborted
+          ? "Đã dừng trả lời tin nhắn. Gia sư sẽ đọc tin nhắn đó ở lượt sau."
+          : `Chưa trả lời được tin nhắn (${message}). Gia sư sẽ đọc tin nhắn đó ở lượt sau, hoặc bạn gửi lại.`;
+        try {
+          await this.save(this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text }]));
+        } catch (saveErr) {
+          console.error("Không lưu được trạng thái lỗi của lượt:", saveErr);
+        }
+        return null;
+      }
       if (roleName === "extractor") {
         const text = controller.signal.aborted
           ? 'Đã dừng ghi buổi này vào đồ thị tri thức. Bấm "Ghi vào đồ thị" khi muốn ghi.'
@@ -818,9 +1081,9 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
-      completedNodeIds: [], pending: null, openQuestions: [], events: [], turn: { ...IDLE }, usage: [], ...over,
+      completedNodeIds: [], pending: null, openQuestions: [], unreadMessages: [], events: [], turn: { ...IDLE }, usage: [], modelOverride: null, ...over,
     };
   }
 }

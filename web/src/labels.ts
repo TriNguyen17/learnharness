@@ -1,4 +1,6 @@
 import type { Assessment, GoalType, Phase, ProfileDimension } from "../../shared/schemas";
+import type { SessionSummary } from "../../shared/summary";
+import type { Status } from "../../server/status";
 
 export const PHASE: Record<Phase, string> = {
   interview: "Khám phá bạn", probe: "Đo hiểu biết", report: "Kết quả kiểm tra", plan: "Lộ trình", teach: "Đang dạy", wrapup: "Tổng kết", practice: "Đang luyện", done: "Hoàn thành",
@@ -59,4 +61,20 @@ export function dueLabel(iso: string, now = Date.now()): string {
   if (days === 0) return "hôm nay";
   if (days === 1) return "ngày mai";
   return `sau ${days} ngày`;
+}
+
+/** Dòng trạng thái của một buổi trong thanh bên: đang chờ ai, và đã bao lâu. */
+export function sessionStatusLine(s: Pick<SessionSummary, "status" | "phase" | "updatedAt">, now = Date.now()): string {
+  if (s.status === "running") return "AI đang làm…";
+  if (s.status === "error") return "Lượt AI bị lỗi";
+  const when = relTime(s.updatedAt, now);
+  if (s.status === "waiting") return `Chờ bạn trả lời · ${when}`;
+  return `${s.phase === "done" ? "Xong" : PHASE[s.phase]} · ${when}`;
+}
+
+/** Dòng trạng thái server ở cuối thanh bên. Demo chỉ hứa "dữ liệu riêng" khi đúng là đang dùng thư mục riêng của demo. */
+export function serverStatusLine(status: Status | null): string {
+  if (status === null) return "Đang kiểm tra…";
+  if (status.demo) return status.demoDataSeparate ? "DEMO · dữ liệu riêng" : "DEMO · dùng LH_DATA_DIR";
+  return status.claude.ok ? "Claude sẵn sàng" : "Claude chưa sẵn sàng";
 }

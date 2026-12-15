@@ -17,6 +17,7 @@ import { libraryChanged, useLibrary } from "../library";
 import { cn } from "../lib/cn";
 import { go } from "../router";
 import { askConfirm } from "../components/ConfirmDialog";
+import { focusGoal } from "@/focusGoal";
 
 function Metric({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -72,7 +73,7 @@ export function SubjectPage({ id }: { id: string }) {
               setActing(true);
               try { go(`/s/${(await api.practice({ subjectId: subject.id })).id}`); } catch (e) { setErr((e as Error).message); setActing(false); }
             }}><Dumbbell />Luyện chỗ yếu</Button>
-            <Button variant="primary" onClick={() => { go(`/?m=${subject.id}`); setTimeout(() => document.getElementById("goal")?.focus(), 80); }}><Plus />Buổi học mới</Button>
+            <Button variant="primary" onClick={() => { go(`/?m=${subject.id}`); focusGoal(); }}><Plus />Buổi học mới</Button>
           </div>
         )}
       />

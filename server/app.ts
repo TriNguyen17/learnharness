@@ -5,10 +5,14 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
 import { isNoteFile } from "../shared/filetypes";
 import { computeCalibration } from "../shared/grading";
+import { premisesOf } from "../shared/graph";
+import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, savePrompt } from "./prompt-files";
 import { reviewSchedule } from "../shared/review";
-import { GoalType, LearnerInput, LearnerProfile, Settings, Trait, type Session } from "../shared/schemas";
+import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, SessionModel, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
-import { ACCEPTED_EXTENSIONS, MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, extractText } from "./materials";
+import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, detectFormat } from "./materials";
+import type { MediaJobs } from "./media/jobs";
+import { MAX_MEDIA_MB } from "../shared/filetypes";
 import { METHODS } from "./methods/catalog";
 import { StructuredOutputError } from "./engines/structured";
 import { EngineError } from "./engines/types";
@@ -17,11 +21,11 @@ import type { Status } from "./status";
 import { loadProfile, updateProfile } from "./store/profile";
 import { VoiceRelay } from "./voice";
 import type { ObsidianSync } from "./obsidian-sync";
-import { piModels } from "./engines/pi";
+import { engineModels } from "./engines/models";
+import { MAIN_ROLES, checkSessionModel } from "../shared/session-model";
 import { KeyProvider, KeyStore } from "./store/keys";
 
-const CLAUDE_MODELS = ["opus", "sonnet", "haiku", "fable"];
-import { CardInput, CardNotFound, CardStore } from "./store/cards";
+import { CardInput, CardNotFound, CardStore, ReviewConflict, type Card } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
 import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
@@ -42,8 +46,12 @@ export type AppDeps = {
   cards?: CardStore;
   /** Cho phép origin của Vite (cổng 5173) gửi lệnh ghi; mặc định chỉ khi không chạy production. */
   devOrigins?: boolean;
+  /** Server chạy engine giả (demo). Lệnh ghi gửi kèm x-lh-demo khác chế độ này thì bị từ chối (tab còn hiện chế độ cũ). */
+  demo?: boolean;
   /** API key của engine qua pi-ai; thiếu thì dùng kho trong dir. */
   keys?: KeyStore;
+  /** Chép lời âm thanh/video (job chạy nền); thiếu thì các route âm thanh/video báo chưa bật. */
+  media?: MediaJobs | null;
 };
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -67,8 +75,23 @@ const NewSession = z.strictObject({
   goal: z.string().trim().min(1, "Hãy nhập điều bạn muốn học.").max(2000, "Mục tiêu tối đa 2000 ký tự."),
   context: z.string().max(4000, "Bối cảnh tối đa 4000 ký tự.").default(""),
   goalType: GoalType,
+  model: SessionModel.nullable().default(null),
   subjectId: z.string().min(1).nullable().default(null),
+  /** Bản chép lời âm thanh/video đã xong (id job ở /api/media), thêm làm tài liệu của buổi. */
+  mediaJobs: z.array(z.string().min(1)).max(MAX_MATERIALS_PER_SESSION).default([]),
 });
+/** Thêm tài liệu từ một job chép lời đã xong, thay cho gửi file. */
+const MediaRef = z.strictObject({ mediaJob: z.string().min(1) });
+/** Tên file gửi trong header (đã encodeURIComponent), bỏ phần thư mục. */
+const fileNameOf = (h: string | undefined) => {
+  let n = h ?? "";
+  try {
+    n = decodeURIComponent(n);
+  } catch {
+    // giữ nguyên
+  }
+  return n.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "video";
+};
 const SubjectAssign = z.strictObject({ subjectId: z.string().min(1).nullable() });
 const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
 
@@ -91,7 +114,7 @@ export function createApp(d: AppDeps): Hono {
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
-    if (e instanceof NotFoundError || e instanceof SubjectNotFound || e instanceof CardNotFound) return c.json({ error: e.message }, 404);
+    if (e instanceof NotFoundError || e instanceof SubjectNotFound || e instanceof CardNotFound || e instanceof PromptNotFound) return c.json({ error: e.message }, 404);
     if (e instanceof SubjectInputError) return c.json({ error: e.message }, 400);
     if (e instanceof InputError || e instanceof MaterialError) return c.json({ error: e.message }, 400);
     if (e instanceof TooLarge) return c.json({ error: e.message }, 413);
@@ -107,6 +130,12 @@ export function createApp(d: AppDeps): Hono {
   // Chặn CSRF: lệnh ghi phải đến từ đúng origin của app (kể cả cổng: một web server khác chạy ở localhost:3000
   // cũng là "trang khác"), hoặc từ Vite khi phát triển. Trình duyệt có gửi Sec-Fetch-Site thì phải là same-origin/none.
   const devOrigins = new Set((d.devOrigins ?? process.env.NODE_ENV !== "production") ? ["http://localhost:5173", "http://127.0.0.1:5173"] : []);
+  // Mọi phản hồi API mang chế độ của server: trang ghi nhớ chế độ của dữ liệu nó đã tải, kể cả khi chưa đọc được /status.
+  app.use("/api/*", async (c, next) => {
+    await next();
+    if (d.demo !== undefined) c.header("x-lh-mode", d.demo ? "demo" : "real");
+  });
+
   app.use("*", async (c, next) => {
     if (!LOCAL_HOSTS.has(hostOf(c.req.url))) return c.json({ error: "Chỉ mở được LearnHarness từ chính máy này." }, 403);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -117,11 +146,20 @@ export function createApp(d: AppDeps): Hono {
       if (!sameOrigin || (site && site !== "same-origin" && site !== "none" && !fromDev)) {
         return c.json({ error: "Từ chối request đến từ trang web khác." }, 403);
       }
+      // Trang gửi kèm chế độ nó đang hiện (DEMO hay thật). Server trên cùng cổng đã được bật lại ở chế độ kia thì không ghi,
+      // để thao tác người học tưởng là thử trên demo không rơi vào dữ liệu thật (và ngược lại).
+      const seen = c.req.header("x-lh-demo");
+      if (d.demo !== undefined && seen !== undefined && seen !== (d.demo ? "1" : "0")) {
+        return c.json({ error: d.demo
+          ? "Server vừa được bật lại ở chế độ DEMO (dữ liệu thử), không còn là dữ liệu thật trang đang hiện. Tải lại trang rồi làm lại."
+          : "Server vừa được bật lại với dữ liệu thật, không còn là DEMO trang đang hiện. Tải lại trang rồi làm lại." }, 412);
+      }
     }
     await next();
   });
 
   const body = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json());
+  const isJson = (c: Context) => (c.req.header("content-type") ?? "").startsWith("application/json");
   const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
 
   app.get("/api/health", (c) => c.json({ ok: true }));
@@ -155,7 +193,7 @@ export function createApp(d: AppDeps): Hono {
   app.put("/api/settings", async (c) => {
     const s = await body(c, Settings);
     // Model phải thuộc engine đã chọn; vai tìm nguồn trên web cần công cụ WebSearch của Claude.
-    const models = { claude: CLAUDE_MODELS, gemini: piModels("gemini") };
+    const models = engineModels();
     for (const [role, ref] of Object.entries(s.roles)) {
       if (role === "researcher" && ref.engine !== "claude") throw new InputError("Vai tìm nguồn trên web chỉ chạy được với Claude.");
       if (ref.model !== null && !models[ref.engine].includes(ref.model)) throw new InputError(`Model "${ref.model}" không thuộc engine ${ref.engine} (vai ${role}).`);
@@ -165,7 +203,7 @@ export function createApp(d: AppDeps): Hono {
   });
 
   // Model chọn được cho từng engine; key chỉ trả "đã có hay chưa" và 4 ký tự cuối.
-  app.get("/api/models", (c) => c.json({ claude: CLAUDE_MODELS, gemini: piModels("gemini") }));
+  app.get("/api/models", (c) => c.json(engineModels()));
   app.get("/api/keys", async (c) => c.json(await keys.summary()));
   app.put("/api/keys", async (c) => {
     const i = await body(c, z.strictObject({ engine: KeyProvider, key: z.string().max(500).nullable() }));
@@ -214,16 +252,39 @@ export function createApp(d: AppDeps): Hono {
   });
   /** Tạo buổi trong môn đã chọn (orchestrator gán môn trước lượt AI đầu tiên). */
   /** Đọc lần lượt các file; ảnh/PDF scan gọi Claude nên làm tuần tự để không dồn hạn mức. */
+  const media = () => {
+    if (!d.media) throw new InputError("App chưa bật chép lời âm thanh/video.");
+    return d.media;
+  };
   const readFiles = async (files: File[], signal?: AbortSignal): Promise<MaterialInput[]> => {
     if (files.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
     const out: MaterialInput[] = [];
     for (const f of files) {
       if (f.size > MAX_MATERIAL_BYTES) throw new TooLarge(`File ${f.name} lớn hơn 20 MB.`);
-      out.push(await d.orch.readMaterial(f.name, new Uint8Array(await f.arrayBuffer()), signal));
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      // Âm thanh/video nhỏ đi đường tải thường (ví dụ nằm trong thư mục thả vào): chép lời luôn trong request này.
+      if ((await detectFormat(f.name, bytes).catch(() => null))?.format === "media") {
+        const m = media();
+        const job = m.create(f.name, await m.store(bytes));
+        out.push(await m.wait(job.id, signal));
+      } else out.push(await d.orch.readMaterial(f.name, bytes, signal));
     }
     return out;
   };
-  const createIn = async (info: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
+  /** Bản chép lời của các job đã xong, theo thứ tự id. */
+  const mediaResults = (ids: string[]) => ids.map((id) => media().result(id));
+  const forgetMedia = (ids: string[]) => ids.forEach((id) => d.media?.forget(id));
+  const asList = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string" && !!x);
+  const validateModel = async (model: SessionModel | null, kind: Session["kind"]) => {
+    if (model === null) return;
+    if (kind === "profile") throw new InputError("Chỉ đổi model riêng trong buổi học hoặc buổi luyện.");
+    const settings = await loadSettings(d.dir);
+    // Nhận model thuộc engine của bất kỳ vai chính nào của buổi; vai nào khác engine thì tự bỏ qua model đó (effectiveRef).
+    const engines = [...new Set(MAIN_ROLES[kind].map((r) => settings.roles[r].engine))];
+    const errors = engines.map((engine) => checkSessionModel(model, engine, engineModels()));
+    if (errors.every((e) => e !== null)) throw new InputError(errors[0]!);
+  };
+  const createIn = async ({ mediaJobs: _, ...info }: z.infer<typeof NewSession>, materials?: MaterialInput[]) => {
     return d.orch.createLearnSession({ ...info, materials });
   };
   app.post("/api/sessions", async (c) => {
@@ -231,11 +292,41 @@ export function createApp(d: AppDeps): Hono {
     const type = c.req.header("content-type") ?? "";
     if (type.startsWith("multipart/form-data")) {
       const form = await c.req.parseBody({ all: true });
-      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null });
-      const materials = await readFiles(asFiles(form.files), c.req.raw.signal);
-      return c.json(await createIn(info, materials), 201);
+      let model: unknown = null;
+      if (form.model !== undefined) {
+        try {
+          if (typeof form.model !== "string") throw new Error();
+          model = JSON.parse(form.model);
+        } catch {
+          throw new InputError("Model không hợp lệ.");
+        }
+      }
+      const info = NewSession.parse({ goal: form.goal, context: form.context ?? "", goalType: form.goalType, subjectId: form.subjectId || null, mediaJobs: asList(form.mediaJobs), model });
+      await validateModel(info.model, "learn");
+      const files = asFiles(form.files);
+      if (files.length + info.mediaJobs.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
+      const transcripts = mediaResults(info.mediaJobs);
+      const materials = [...(await readFiles(files, c.req.raw.signal)), ...transcripts];
+      const s = await createIn(info, materials);
+      forgetMedia(info.mediaJobs);
+      return c.json(s, 201);
     }
-    return c.json(await createIn(await body(c, NewSession)), 201);
+    const info = await body(c, NewSession);
+    await validateModel(info.model, "learn");
+    const s = await createIn(info, info.mediaJobs.length ? mediaResults(info.mediaJobs) : undefined);
+    forgetMedia(info.mediaJobs);
+    return c.json(s, 201);
+  });
+  app.put("/api/sessions/:id/title", async (c) => {
+    const { title } = await body(c, z.strictObject({ title: z.string().max(1000) }));
+    return c.json(await d.orch.rename(c.req.param("id"), title));
+  });
+  app.put("/api/sessions/:id/model", async (c) => {
+    const { model } = await body(c, z.strictObject({ model: SessionModel.nullable() }));
+    const s = await store.load(c.req.param("id"));
+    if (!s) throw new NotFoundError();
+    await validateModel(model, s.kind);
+    return c.json(await d.orch.setModel(s.id, model));
   });
   app.put("/api/sessions/:id/subject", async (c) => {
     const { subjectId } = await body(c, SubjectAssign);
@@ -244,7 +335,12 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ ok: true });
   });
   app.post("/api/practice", async (c) => {
-    const i = await body(c, z.strictObject({ claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional() }));
+    const i = await body(c, z.strictObject({
+      claimIds: z.array(z.string()).max(10).optional(), sessionId: z.string().optional(), subjectId: z.string().optional(), interleave: z.boolean().optional(),
+      focus: z.string().max(MAX_PRACTICE_FOCUS).optional(), ownProblem: z.string().max(MAX_OWN_PROBLEM).optional(),
+      model: SessionModel.nullable().default(null), continueOf: z.string().optional(),
+    }));
+    await validateModel(i.model, "practice");
     return c.json(await d.orch.createPracticeSession(i), 201);
   });
   /** Chép chữ từ một file (ảnh bài làm viết tay…) mà không lưu lại; dùng để điền vào ô suy nghĩ. */
@@ -259,7 +355,9 @@ export function createApp(d: AppDeps): Hono {
   const cardsFor = async (i: CardInput) => {
     const g = await graphStore.load();
     const claim = i.claimId ? g.claims.find((c) => c.id === i.claimId) : undefined;
-    return { claim, subjectId: i.subjectId ?? claim?.subjectId ?? null };
+    const subjectId = i.subjectId ?? claim?.subjectId ?? null;
+    // Môn đã xóa (hay đang xóa): thẻ thành "chưa xếp môn", không trỏ tới môn không còn.
+    return { claim, subjectId: subjectId && (await subjects.exists(subjectId)) ? subjectId : null };
   };
   app.get("/api/cards", async (c) => c.json(await cards.all()));
   /** Thẻ đến hạn, sớm nhất trước, kèm lần ôn tới cho từng mức chấm và tiền đề của mệnh đề (cho thẻ phát minh lại). */
@@ -271,23 +369,55 @@ export function createApp(d: AppDeps): Hono {
     return c.json(due.map((x) => ({
       ...x, preview: previewIntervals(x.srs, now),
       claim: x.claimId ? byId.get(x.claimId)?.text ?? null : null,
-      premises: x.claimId ? g.edges.filter((e) => e.to === x.claimId).map((e) => byId.get(e.from)?.text).filter(Boolean) : [],
+      premises: x.claimId ? premisesOf(g.edges, x.claimId).map((id) => byId.get(id)?.text).filter(Boolean) : [],
     })));
   });
   app.post("/api/cards", async (c) => {
     const i = await body(c, CardInput);
-    return c.json(await cards.create(i, (await cardsFor(i)).subjectId), 201);
+    const { claim, subjectId } = await cardsFor(i);
+    // Mệnh đề đã bị xóa (tab khác vừa xác nhận xóa): báo để người học quyết, không tạo thẻ trỏ tới mệnh đề không còn.
+    if (i.claimId && !claim) throw new InputError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
+    const card = await cards.create(i, subjectId);
+    // Môn bị xóa trong lúc đang tạo thẻ (sau lần kiểm môn ở trên): bỏ môn khỏi thẻ, như lần xóa môn đã làm với thẻ khác.
+    if (subjectId && !(await subjects.exists(subjectId))) {
+      await cards.clearSubject(subjectId);
+      return c.json({ ...card, subjectId: null }, 201);
+    }
+    return c.json(card, 201);
   });
   app.put("/api/cards/:id", async (c) => c.json(await cards.update(c.req.param("id"), await body(c, CardInput))));
   app.delete("/api/cards/:id", async (c) => {
     await cards.remove(c.req.param("id"));
     return c.json({ ok: true });
   });
+  /**
+   * Ghi vào đồ thị các kết quả ôn đã lưu trong thẻ mà đồ thị chưa nhận. Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là
+   * đúng, Quên/Khó là chưa. Mã thao tác theo lần ôn của thẻ, nên ghi lại không cộng hai lần.
+   */
+  const settleReviews = async (card: Card) => {
+    for (const p of card.pending ?? []) {
+      await d.orch.recordEvidence([p.claimId], p.correct, p.op);
+      await cards.settled(card.id, p.op);
+    }
+  };
+  // Kết quả ôn bị bỏ dở lần trước (ghi đồ thị lỗi, tắt server): ghi nốt khi server chạy.
+  void cards.all().then(async (all) => { for (const x of all) await settleReviews(x); }).catch((e) => console.error("Ghi nốt kết quả ôn thẻ lỗi:", e));
   app.post("/api/cards/:id/review", async (c) => {
-    const { rating } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }));
-    const card = await cards.review(c.req.param("id"), rating);
-    // Ôn thẻ cũng là một lần kiểm tra mệnh đề: Được/Dễ là đúng, Quên/Khó là chưa.
-    if (card.claimId) await d.orch.recordEvidence([card.claimId], rating >= 3);
+    // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
+    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
+    let card;
+    try {
+      card = await cards.review(c.req.param("id"), rating, new Date(), reps);
+    } catch (e) {
+      if (!(e instanceof ReviewConflict)) throw e;
+      // Thẻ đã được chấm từ trạng thái này (tab khác, hay lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt
+      // kết quả đã lưu (không phải mức chấm của request bị từ chối này) trước khi báo "đã chấm".
+      const now = (await cards.all()).find((x) => x.id === c.req.param("id"));
+      if (now) await settleReviews(now);
+      throw new ConflictError(e.message);
+    }
+    // Ghi đồ thị lỗi: báo lỗi để người học bấm lại; lần bấm đó không chấm thẻ thêm mà chỉ ghi nốt kết quả đã lưu (ở trên).
+    await settleReviews(card);
     // Kèm khoảng ôn dự kiến mới: thẻ "Quên" quay lại cuối hàng trong buổi ôn với lịch đã cập nhật.
     return c.json({ ...card, preview: previewIntervals(card.srs, new Date()) });
   });
@@ -297,9 +427,24 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await cardFeedback(i, claim?.text ?? null, { loadSettings: () => loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal }));
   });
   app.post("/api/sessions/:id/illustrate", async (c) => {
-    const { eventId } = await body(c, z.strictObject({ eventId: z.string() }));
+    const { eventId, request } = await body(c, z.strictObject({
+      eventId: z.string(),
+      request: z.strictObject({ kind: z.enum(["svg", "demo"]).nullable(), idea: z.string().max(500) }).optional(),
+    }));
     // Người học đóng app giữa chừng thì request bị hủy: dừng luôn lượt AI, không tốn token vô ích.
-    return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal), 201);
+    return c.json(await d.orch.illustrate(c.req.param("id"), eventId, c.req.raw.signal, request ? { ...request, by: "learner" } : undefined), 201);
+  });
+  // Prompt hệ thống: xem, sửa, khôi phục bản gốc. Tên chỉ nhận theo danh sách prompt gốc.
+  app.get("/api/prompts", async (c) => c.json(await listPrompts(d.dir)));
+  app.get("/api/prompts/:name", async (c) => c.json(await getPrompt(d.dir, c.req.param("name"))));
+  app.put("/api/prompts/:name", async (c) => {
+    const { text } = await body(c, z.strictObject({ text: z.string().min(1).max(MAX_PROMPT_CHARS) }));
+    await savePrompt(d.dir, c.req.param("name"), text);
+    return c.json(await getPrompt(d.dir, c.req.param("name")));
+  });
+  app.delete("/api/prompts/:name", async (c) => {
+    await resetPrompt(d.dir, c.req.param("name"));
+    return c.json(await getPrompt(d.dir, c.req.param("name")));
   });
   app.post("/api/sessions/:id/research", async (c) => c.json(await d.orch.research(c.req.param("id"), c.req.raw.signal)));
   app.post("/api/subjects/:id/roadmap", async (c) => {
@@ -343,6 +488,12 @@ export function createApp(d: AppDeps): Hono {
     const id = c.req.param("id");
     // Như tài liệu của buổi học: môn còn và kho còn chỗ thì mới đọc file (ảnh, PDF scan tốn một lượt AI chép chữ).
     await subjects.assertCanAddMaterial(id);
+    if (isJson(c)) {
+      const { mediaJob } = await body(c, MediaRef);
+      const out = await subjects.addMaterial(id, media().result(mediaJob));
+      media().forget(mediaJob);
+      return c.json(out, 201);
+    }
     const files = asFiles((await c.req.parseBody({ all: true })).file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");
     const [m] = await readFiles(files, c.req.raw.signal);
@@ -350,12 +501,26 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await subjects.addMaterial(id, m), 201);
   });
   app.delete("/api/subjects/:id/materials/:mid", async (c) => c.json(await subjects.removeMaterial(c.req.param("id"), c.req.param("mid"))));
+  /**
+   * Dọn mệnh đề, thẻ và kho tài liệu của một môn đã gỡ: mệnh đề và thẻ vẫn giữ, thành "chưa xếp môn"; dọn xong thì môn ra
+   * khỏi danh sách "đang xóa".
+   */
+  const clearSubjectRefs = async (id: string) => {
+    await graphStore.change((g) => (g.claims.some((x) => x.subjectId === id)
+      ? { graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }
+      : { graph: g, out: null }));
+    await cards.clearSubject(id);
+    await subjects.removeMaterials(id);
+    await subjects.finishRemove(id);
+  };
+  // Lần xóa môn trước bị cắt ngang (lỗi ghi, tắt server): dọn nốt khi server chạy.
+  void subjects.load().then((f) => Promise.all(f.deleting.map(clearSubjectRefs))).catch((e) => console.error("Dọn môn đã xóa dở lỗi:", e));
   app.delete("/api/subjects/:id", async (c) => {
     const id = c.req.param("id");
+    // Gỡ môn trước (từ đây không gì mới gán được vào môn), rồi dọn mệnh đề và thẻ. Bị cắt ngang giữa chừng thì bấm xóa lại,
+    // hay lần khởi động sau, dọn tiếp.
     await subjects.remove(id);
-    // Mệnh đề và thẻ của môn vẫn giữ, thành "chưa xếp môn".
-    await graphStore.change((g) => ({ graph: { ...g, claims: g.claims.map((x) => (x.subjectId === id ? { ...x, subjectId: null } : x)) }, out: null }));
-    await cards.clearSubject(id);
+    await clearSubjectRefs(id);
     return c.json({ ok: true });
   });
   app.get("/api/sessions/:id", async (c) => {
@@ -363,8 +528,34 @@ export function createApp(d: AppDeps): Hono {
     if (!s) throw new NotFoundError();
     return c.json(s);
   });
+  // Âm thanh/video: tải lên dạng luồng (tới 2 GB, không giữ trong RAM), chép lời chạy nền, giao diện hỏi tiến độ.
+  app.post("/api/media", async (c) => {
+    const max = MAX_MEDIA_MB * 1024 * 1024;
+    if (tooBig(c, max)) throw new TooLarge(`File lớn hơn ${MAX_MEDIA_MB / 1024} GB.`);
+    const raw = c.req.raw.body;
+    if (!raw) throw new InputError("Thiếu nội dung file.");
+    const m = media();
+    const path = await m.receive(raw, max, c.req.raw.signal);
+    return c.json(m.create(fileNameOf(c.req.header("x-file-name")), path), 202);
+  });
+  app.get("/api/media/:id", (c) => {
+    const st = media().status(c.req.param("id"));
+    if (!st) throw new NotFoundError("Không tìm thấy việc chép lời này (có thể đã quá một giờ).");
+    return c.json(st);
+  });
+  app.delete("/api/media/:id", (c) => {
+    media().cancel(c.req.param("id"));
+    return c.json({ ok: true });
+  });
   app.post("/api/sessions/:id/materials", async (c) => {
     if (tooBig(c, MAX_MATERIAL_BYTES + 1_000_000)) throw new TooLarge("File lớn hơn 20 MB.");
+    if (isJson(c)) {
+      const { mediaJob } = await body(c, MediaRef);
+      await d.orch.assertCanAddMaterial(c.req.param("id"));
+      const out = await d.orch.addMaterial(c.req.param("id"), media().result(mediaJob));
+      media().forget(mediaJob);
+      return c.json(out, 201);
+    }
     const form = await c.req.parseBody({ all: true });
     const files = asFiles(form.file);
     if (files.length !== 1) throw new InputError("Gửi đúng một file mỗi lần.");

@@ -32,6 +32,8 @@ const SubjectsFile = z.strictObject({
   subjects: z.array(Subject),
   /** sessionId → subjectId. Lưu riêng khỏi file buổi học để đổi môn không đụng tới lượt AI đang lưu. */
   assignments: z.record(z.string(), z.string()),
+  /** Môn đã gỡ khỏi danh sách mà chưa dọn xong mệnh đề và thẻ của nó: lần xóa lại hay lần khởi động sau dọn nốt. */
+  deleting: z.array(z.string()).default([]),
 });
 export type SubjectsFile = z.infer<typeof SubjectsFile>;
 
@@ -56,7 +58,7 @@ export class SubjectStore {
   }
 
   async load(): Promise<SubjectsFile> {
-    return (await readJson(this.path, SubjectsFile)) ?? { version: 1, subjects: [], assignments: {} };
+    return (await readJson(this.path, SubjectsFile)) ?? { version: 1, subjects: [], assignments: {}, deleting: [] };
   }
 
   /** Ghi tuần tự: mỗi thay đổi đọc bản mới nhất rồi ghi, không ghi đè lẫn nhau. */
@@ -99,16 +101,37 @@ export class SubjectStore {
   }
 
   /**
-   * Xóa môn, gỡ các buổi khỏi môn và xóa kho tài liệu của môn. Môn đã xóa khỏi danh sách thì không gọi lại được
-   * (404), nên lỗi khi xóa file chỉ ghi log: nơi gọi vẫn dọn tiếp mệnh đề và thẻ của môn.
+   * Xóa môn, gỡ các buổi khỏi môn; id vào danh sách "đang xóa" cho tới khi nơi gọi dọn xong kho tài liệu (removeMaterials),
+   * mệnh đề và thẻ (finishRemove). Gỡ môn trước khi dọn: từ lúc này không gì mới gán được vào môn (mọi nơi gán đều kiểm môn còn).
+   * Môn không còn mà đang trong danh sách "đang xóa" (lần xóa trước bị cắt ngang): không lỗi, để nơi gọi dọn tiếp.
    */
   async remove(id: string): Promise<void> {
     await this.change((f) => {
-      if (!f.subjects.some((s) => s.id === id)) throw new SubjectNotFound();
+      if (!f.subjects.some((s) => s.id === id)) {
+        if (f.deleting.includes(id)) return;
+        throw new SubjectNotFound();
+      }
       f.subjects = f.subjects.filter((s) => s.id !== id);
       for (const [k, v] of Object.entries(f.assignments)) if (v === id) delete f.assignments[k];
+      f.deleting = [...f.deleting, id];
     });
-    await deleteAllMaterials(this.dir, subjectOwner(id)).catch((e) => console.error(`Không xóa được kho tài liệu của môn ${id}:`, e));
+  }
+
+  /** Xóa kho tài liệu của một môn đã gỡ; lỗi thì ném, để môn còn trong danh sách "đang xóa" và lần sau xóa lại. */
+  removeMaterials(id: string): Promise<void> {
+    return deleteAllMaterials(this.dir, subjectOwner(id));
+  }
+
+  /** Đã dọn xong mệnh đề và thẻ của môn đã xóa. */
+  async finishRemove(id: string): Promise<void> {
+    await this.change((f) => {
+      f.deleting = f.deleting.filter((x) => x !== id);
+    });
+  }
+
+  /** Môn còn tồn tại (không phải môn đã xóa hay đang xóa). */
+  async exists(id: string): Promise<boolean> {
+    return (await this.load()).subjects.some((s) => s.id === id);
   }
 
   /**

@@ -215,3 +215,110 @@ test("interleaving within one subject (filtered, or all weak claims in one subje
   expect(prompt).toContain("buổi luyện xen kẽ:");
   expect(prompt).not.toContain("nhiều môn");
 });
+
+test("picked claims are all practised (up to 10), and the learner's focus reaches the coach prompt", async () => {
+  const t = await setup();
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return exercise(); });
+  const s = await t.orch.createPracticeSession({ claimIds: ["c1", "c2", "c3", "c4"], focus: "thiên về chứng minh" });
+  await t.orch.idle(s.id);
+  const p = (await t.sessions.load(s.id))!.practice!;
+  expect(p.claimIds.sort()).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(p.focus).toBe("thiên về chứng minh");
+  expect(prompt).toContain('"thiên về chứng minh"');
+});
+
+test("a practice session from the learner's own problem starts with that problem; exercises may target no claim", async () => {
+  const t = await setup();
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return { action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=1} \\frac{dz}{z}$.", claimIds: [] } }; });
+  const s = await t.orch.createPracticeSession({ ownProblem: "Tính tích phân đường của 1/z quanh đường tròn đơn vị." });
+  await t.orch.idle(s.id);
+  const done = (await t.sessions.load(s.id))!;
+  expect(done.title).toContain("Bài của tôi");
+  expect(done.practice).toMatchObject({ claimIds: [], ownProblem: "Tính tích phân đường của 1/z quanh đường tròn đơn vị." });
+  expect(prompt).toContain("<bai_cua_nguoi_hoc>");
+  expect(prompt).toContain("Trình bày lại **đúng** bài người học tự đưa");
+  expect(done.events.some((e) => e.type === "exercise")).toBe(true);
+  expect(done.turn.status).not.toBe("error");
+});
+
+test("Luyện tiếp keeps what the practice was about: the learner's own problem area, the picked claims and the focus", async () => {
+  const t = await setup();
+  const own = "Tính tích phân đường của 1/z quanh đường tròn đơn vị.";
+  t.queue.push({ action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=1} \\frac{dz}{z}$.", claimIds: [] } });
+  const first = await t.orch.createPracticeSession({ ownProblem: own, focus: "thiên về chứng minh", subjectId: t.sub.id });
+  await t.orch.idle(first.id);
+  // Bài tự đưa không gắn mệnh đề nào: trước đây "Luyện tiếp" gửi claimIds rỗng nên app chọn mệnh đề yếu khác.
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return { action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính $\\oint_{|z|=2} \\frac{dz}{z-1}$.", claimIds: [] } }; });
+  const next = await t.orch.createPracticeSession({ continueOf: first.id });
+  await t.orch.idle(next.id);
+  const n = (await t.sessions.load(next.id))!;
+  expect(n.practice).toMatchObject({ claimIds: [], ownProblem: own, focus: "thiên về chứng minh" });
+  expect(n.title).toContain("Bài của tôi");
+  expect((await new SubjectStore(t.dir).load()).assignments[next.id]).toBe(t.sub.id);
+  // Đề đã làm ở buổi trước: buổi tiếp ra bài mới cùng mảng, không trình bày lại đúng đề cũ.
+  expect(prompt).toContain("cùng mảng kiến thức với bài người học tự đưa");
+  expect(prompt).not.toContain("Trình bày lại **đúng**");
+
+  t.queue.push(exercise());
+  const picked = await t.orch.createPracticeSession({ claimIds: ["c1", "c3"], focus: "chỉ bài tính" });
+  await t.orch.idle(picked.id);
+  t.queue.push(exercise());
+  const again = await t.orch.createPracticeSession({ continueOf: picked.id });
+  await t.orch.idle(again.id);
+  expect((await t.sessions.load(again.id))!.practice).toMatchObject({ claimIds: ["c1", "c3"], focus: "chỉ bài tính", ownProblem: null });
+
+  const profile = await t.orch.createProfileSession().catch(() => null);
+  if (profile) await expect(t.orch.createPracticeSession({ continueOf: profile.id })).rejects.toBeInstanceOf(InputError);
+});
+
+test("a retried exercise result that the AI graded differently replaces the first one in the graph instead of being dropped", async () => {
+  const t = await setup();
+  const c2 = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence;
+  const before = await c2();
+  await t.orch.recordEvidence(["c2"], true, "practice:e1");
+  expect((await c2()).correct).toBe(before.correct + 1);
+  // Lưu buổi lỗi, thử lại: lần này người học xem lời giải (sai). Đồ thị phải theo kết quả buổi lưu được, không giữ "đúng".
+  await t.orch.recordEvidence(["c2"], false, "practice:e1");
+  let e = await c2();
+  expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
+  expect(e.recent?.at(-1)).toBe(false);
+  // Thử lại lần nữa với cùng kết quả: không cộng thêm.
+  await t.orch.recordEvidence(["c2"], false, "practice:e1");
+  e = await c2();
+  expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
+});
+
+test("Luyện tiếp of an interleaved practice stays interleaved, on the same claims", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true });
+  await t.orch.idle(s.id);
+  const first = (await t.sessions.load(s.id))!.practice!;
+  let prompt = "";
+  t.queue.push((r: EngineRequest) => { prompt = r.prompt; return exercise(); });
+  const next = await t.orch.createPracticeSession({ continueOf: s.id });
+  await t.orch.idle(next.id);
+  const p = (await t.sessions.load(next.id))!.practice!;
+  expect(p.interleave).toBe(true);
+  expect([...p.claimIds].sort()).toEqual([...first.claimIds].sort());
+  expect(prompt).toContain("xen kẽ");
+});
+
+test("Luyện tiếp of an interleaved practice keeps every claim it had, even when the subjects changed since", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ interleave: true });
+  await t.orch.idle(s.id);
+  // Buổi xen kẽ có 4 ý: c1–c3 cùng môn, c4 chưa xếp môn (ví dụ môn của nó vừa bị xóa). Chọn lại theo "2 ý mỗi môn" sẽ bớt ý.
+  const saved = (await t.sessions.load(s.id))!;
+  await t.sessions.save({ ...saved, practice: { ...saved.practice!, claimIds: ["c1", "c2", "c3", "c4"] } });
+  t.queue.push(exercise());
+  const next = await t.orch.createPracticeSession({ continueOf: s.id });
+  await t.orch.idle(next.id);
+  const p = (await t.sessions.load(next.id))!.practice!;
+  expect(p.interleave).toBe(true);
+  expect([...p.claimIds].sort()).toEqual(["c1", "c2", "c3", "c4"]);
+});

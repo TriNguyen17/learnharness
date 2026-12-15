@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import type { Exporter } from "./orchestrator";
-import { MASTERY_LABEL, mastery, type Claim, type GraphData } from "../shared/graph";
+import { MASTERY_LABEL, conclusionsOf, inferencesOf, mastery, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
 export const NOTES = "## Ghi chú của tôi";
@@ -106,6 +106,10 @@ export function renderSessionNote(s: Session, existing: string | null): string {
       log.push(`### Bài giảng · ${e.nodeId}${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
     } else if (e.type === "feedback") {
       log.push(`> ${e.text}`);
+    } else if (e.type === "learner_message") {
+      log.push(`### Bạn nhắn\n${e.text}`);
+    } else if (e.type === "teacher_reply") {
+      log.push(`### Gia sư trả lời\n${e.markdown}`);
     }
   }
   if (log.length) parts.push(`## Diễn biến\n\n${log.join("\n\n")}`);
@@ -155,15 +159,19 @@ const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
  * link trong ghi chú riêng của người học), nên link phải theo tên file thật chứ không tính lại từ câu mệnh đề.
  */
 export function renderClaimNote(
-  c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string }>, existing: string | null,
+  c: Claim, g: GraphData, sessions: Map<string, { title: string; createdAt: string; file?: string }>, existing: string | null,
   fileOf: (c: Claim) => string = claimFileName,
 ): string {
   const byId = new Map(g.claims.map((x) => [x.id, x]));
-  const pre = g.edges.filter((e) => e.to === c.id).map((e) => byId.get(e.from)).filter((x): x is Claim => !!x);
-  const post = g.edges.filter((e) => e.from === c.id).map((e) => byId.get(e.to)).filter((x): x is Claim => !!x);
+  // Mỗi bước suy luận dẫn tới mệnh đề này là một dòng; bước nhiều tiền đề ghi "[[A]] ∧ [[B]]" (cần cả hai cùng lúc).
+  const pre = inferencesOf(g.edges.filter((e) => e.to === c.id))
+    .map((x) => x.premises.map((id) => byId.get(id)).filter((k): k is Claim => !!k))
+    .filter((xs) => xs.length);
+  const post = conclusionsOf(g.edges, c.id).map((id) => byId.get(id)).filter((x): x is Claim => !!x);
   const srcs = [...new Set(c.sources.map((s) => s.sessionId).filter((x): x is string => !!x))].map((id) => {
     const s = sessions.get(id);
-    return s ? link(noteFileName(s.title, s.createdAt, id)) : null;
+    // Tên thật của note buổi học (có thể giữ tên cũ khi tên mới vướng file khác); chưa xuất lần nào thì suy từ tiêu đề.
+    return s ? link(s.file ?? noteFileName(s.title, s.createdAt, id)) : null;
   }).filter(Boolean);
   // Ghi chú của chính người học trong vault: link tới note gốc (bỏ đuôi .md).
   for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
@@ -176,7 +184,7 @@ export function renderClaimNote(
     }),
     c.text,
     "",
-    pre.length ? `## Tiền đề\n${pre.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
+    pre.length ? `## Tiền đề\n${pre.map((xs) => `- ${xs.map((x) => link(fileOf(x))).join(" ∧ ")}`).join("\n")}\n` : "",
     post.length ? `## Dẫn tới\n${post.map((x) => `- ${link(fileOf(x))}`).join("\n")}\n` : "",
     srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
     c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",
@@ -184,8 +192,17 @@ export function renderClaimNote(
   return withNotes(body, existing);
 }
 
+/**
+ * Đọc file; chỉ khi file không tồn tại (ENOENT) mới trả null. Lỗi khác (không có quyền, ổ Windows đang bận, lỗi đọc…) thì
+ * ném ra: coi một note đọc lỗi là note chưa có thì lần ghi sau sẽ đè mất phần ghi chú người học tự viết.
+ */
 export async function readOrNull(path: string): Promise<string | null> {
-  return readFile(path, "utf8").catch(() => null);
+  try {
+    return await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 /**
@@ -208,12 +225,35 @@ export const isManaged = (text: string): boolean => {
 };
 
 /** Ghi note do app quản lý; trả nội dung đã ghi. Không bao giờ ghi đè file người học tự tạo. */
-export async function writeManaged(path: string, render: (existing: string | null) => string): Promise<string> {
+/** lh_id trong frontmatter của note (mục mà note thuộc về); null nếu không có. */
+export function noteOwner(text: string): string | null {
+  return splitFrontmatter(text).fm?.match(/^lh_id:\s*"?([^"\n]+?)"?\s*$/m)?.[1] ?? null;
+}
+
+/** Note đã khác bản app quét được: không ghi, chờ lần đồng bộ sau đọc chỉnh sửa vào. */
+export class NoteChanged extends Error {}
+
+export async function writeManaged(path: string, render: (existing: string | null) => string, id?: string, unchanged?: (existing: string) => boolean): Promise<string> {
   const existing = await readOrNull(path);
   if (existing !== null && !isManaged(existing)) {
     throw new Error(`Không ghi đè ${path}: file không có lh_managed: true (không phải note do LearnHarness tạo).`);
   }
+  // Note của app nhưng thuộc mục khác (lh_id khác), hay không có lh_id (app luôn ghi lh_id nên đó không phải note của mục
+  // này): không ghi đè, kẻo mất nội dung và ghi chú của nó.
+  const owner = existing === null ? null : noteOwner(existing);
+  if (id && existing !== null && owner !== id) {
+    throw new Error(owner ? `Không ghi đè ${path}: đó là note của mục khác (lh_id ${owner}).` : `Không ghi đè ${path}: note không có lh_id nên không biết là của mục nào.`);
+  }
+  // Note đã khác bản app vừa quét (người học lưu một chỉnh sửa giữa lúc quét và lúc ghi): không dựng lại từ đồ thị cũ đè lên,
+  // để lần đồng bộ sau đọc chỉnh sửa đó vào.
+  if (existing !== null && unchanged && !unchanged(existing)) {
+    throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa sau lần quét; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
+  }
   const text = render(existing);
-  await writeTextAtomic(path, text);
+  // Tên còn trống lúc đọc: tạo mới mà không thay một file người học vừa tạo ở đúng tên đó.
+  await writeTextAtomic(path, text, undefined, existing === null).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "EEXIST") throw new Error(`Chưa ghi ${path}: vừa có file ở tên này; giữ nguyên file đó, sẽ thử lại ở lần đồng bộ sau.`);
+    throw e;
+  });
   return text;
 }

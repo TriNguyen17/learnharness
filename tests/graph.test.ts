@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { depths, mastery, relatedClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { depths, inferencesOf, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -34,11 +34,14 @@ const ex = (o: Partial<Extraction> = {}): Extraction => ({
   sessionId: "s1",
   claims: [
     { key: "k1", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept", nodeId: "a", eventId: "e1", evidence: { correct: 1, total: 1 } },
-    { key: "k2", text: "đạo hàm là độ dốc tức thời", kind: "fact", nodeId: "b", eventId: "e2", evidence: { correct: 0, total: 1 } },
+    { key: "k2", text: "Đạo hàm là độ dốc tức thời", kind: "fact", nodeId: "b", eventId: "e2", evidence: { correct: 0, total: 1 } },
     { key: "k3", text: "Quy tắc lũy thừa", kind: "procedure", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
   ],
   same: [{ key: "k1", id: "old1" }],
-  edges: [{ from: "k1", to: "k3" }, { from: "k3", to: "k1" }, { from: "k3", to: "k3" }, { from: "k1", to: "ghost" }, { from: "k1", to: "k3" }, { from: "old2", to: "k3" }],
+  inferences: [
+    { premises: ["k1"], conclusion: "k3" }, { premises: ["k3"], conclusion: "k1" }, { premises: ["k3"], conclusion: "k3" },
+    { premises: ["k1"], conclusion: "ghost" }, { premises: ["k1"], conclusion: "k3" }, { premises: ["old2"], conclusion: "k3" },
+  ],
   ...o,
 });
 
@@ -60,7 +63,7 @@ test("a later session that checks an existing claim counts as one recent check, 
   const recent = [false, true, true];
   const g: GraphData = { version: 1, claims: [claim("old1", "Định nghĩa đạo hàm", "m", { evidence: { correct: 2, total: 3, recent } })], edges: [] };
   expect(mastery(g.claims[0])).toBe("shaky");
-  const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 2, total: 2 } }], same: [], edges: [] };
+  const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 2, total: 2 } }], same: [], inferences: [] };
   const { graph } = mergeExtraction(g, x, "m", "2026-12-10T00:00:00.000Z", () => "new");
   const c = graph.claims[0];
   expect(c.evidence).toEqual({ correct: 4, total: 5, recent: [false, true, true, true] });
@@ -95,15 +98,15 @@ test("extractor prompt lists learned steps and existing claim ids; check rejects
   expect(p).toContain("Độ dốc là tỉ số thay đổi");
   expect(p).toContain("[old1] Định nghĩa đạo hàm");
   expect(p).toContain("Độ dốc của y=2x? → đúng");
-  const ok = { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [{ key: "k1", id: "old1" }], edges: [] };
+  const ok = { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [{ key: "k1", id: "old1" }], inferences: [] };
   expect(extractor.check(c, ok as never)).toEqual([]);
   expect(extractor.check(c, { ...ok, claims: [{ ...ok.claims[0], nodeId: "zz" }] } as never).join()).toContain("zz");
   expect(extractor.check(c, { ...ok, same: [{ key: "k1", id: "nope" }] } as never).join()).toContain("nope");
-  expect(extractor.check(c, { ...ok, edges: [{ from: "k1", to: "k9" }] } as never).join()).toContain("k9");
+  expect(extractor.check(c, { ...ok, inferences: [{ premises: ["k1"], conclusion: "k9" }] } as never).join()).toContain("k9");
 });
 
 test("extractor apply stamps graphedAt and returns an extraction with the step's explanation event and check evidence", () => {
-  const r = extractor.apply(ctx(learned()), { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  const r = extractor.apply(ctx(learned()), { claims: [{ key: "k1", text: "Độ dốc", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
   expect(r.session.graphedAt).toBe("2026-12-10T00:00:00.000Z");
   expect(r.next).toBeNull();
   expect(r.extraction?.claims[0]).toMatchObject({ eventId: "ex1", evidence: { correct: 1, total: 1 } });
@@ -139,4 +142,243 @@ test("mastery uses the last 5 post-session checks once there are at least 3, oth
   expect(mastery(ev(20, 22, [true, false, false, false]))).toBe("shaky");
   // Mới 2 lần ôn: vẫn dùng tổng.
   expect(mastery(ev(8, 10, [false, false]))).toBe("solid");
+});
+
+test("inferencesOf groups edges sharing inf into one multi-premise step; premisesOf lists each premise once", () => {
+  const edges = [{ from: "a", to: "c", inf: "i1" }, { from: "b", to: "c", inf: "i1" }, { from: "a", to: "c" }, { from: "c", to: "d" }];
+  expect(inferencesOf(edges)).toEqual([
+    { id: "i1", premises: ["a", "b"], conclusion: "c" },
+    { id: "a>c", premises: ["a"], conclusion: "c" },
+    { id: "c>d", premises: ["c"], conclusion: "d" },
+  ]);
+  expect(premisesOf(edges, "c")).toEqual(["a", "b"]);
+});
+
+test("mergeExtraction keeps A ∧ B ⟹ C as one step, skips a repeated step, and drops a whole step that has an unknown premise or would make a cycle", () => {
+  const g: GraphData = { version: 1, claims: [claim("old1", "Ma trận trọng số tách các hàng")], edges: [] };
+  let n = 0;
+  const x: Extraction = {
+    sessionId: "s1", same: [],
+    claims: [
+      { key: "k1", text: "Trộn token", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+      { key: "k2", text: "Chọn theo đầu vào", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+      { key: "k3", text: "Attention là định tuyến theo đầu vào", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } },
+    ],
+    inferences: [
+      { premises: ["k1", "k2"], conclusion: "k3" },
+      { premises: ["k2", "k1"], conclusion: "k3" },
+      { premises: ["old1", "ghost"], conclusion: "k3" },
+      { premises: ["k3", "old1"], conclusion: "k1" },
+      { premises: ["old1"], conclusion: "k1" },
+    ],
+  };
+  const { graph } = mergeExtraction(g, x, null, "t", () => `id${++n}`);
+  const [k1, k2, k3] = ["id1", "id2", "id3"];
+  expect(inferencesOf(graph.edges)).toEqual([
+    { id: "id4", premises: [k1, k2], conclusion: k3 },
+    { id: `old1>${k1}`, premises: ["old1"], conclusion: k1 },
+  ]);
+});
+
+test("parseHash knows the overview page", () => {
+  expect(parseHash("#/overview")).toEqual({ name: "overview" });
+});
+
+test("removeClaims drops a whole reasoning step when one of its premises goes, so A ∧ B ⟹ C never becomes B ⟹ C", () => {
+  const mk = (id: string) => ({ id, text: id, kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" });
+  const g: GraphData = {
+    version: 1,
+    claims: ["A", "B", "C", "D", "E", "F", "G", "H"].map(mk),
+    edges: [
+      { from: "A", to: "C", inf: "i1" }, { from: "B", to: "C", inf: "i1" },
+      { from: "D", to: "C" },
+      { from: "E", to: "H", inf: "i2" }, { from: "F", to: "H", inf: "i2" }, { from: "G", to: "H", inf: "i2" },
+      { from: "B", to: "G" },
+    ],
+  };
+  const r = removeClaims(g, new Set(["A", "F"]));
+  expect(r.claims.map((c) => c.id)).toEqual(["B", "C", "D", "E", "G", "H"]);
+  expect(r.edges).toEqual([{ from: "D", to: "C" }, { from: "B", to: "G" }]);
+  expect(inferencesOf(r.edges).map((x) => `${x.premises.join("∧")}>${x.conclusion}`)).toEqual(["D>C", "B>G"]);
+  expect([...r.touched].sort()).toEqual(["B", "C", "E", "G", "H"]);
+});
+
+const threeNodes = { message: "", bigPicture: "", metalearning: { why: "", concepts: [], facts: [], procedures: [], how: "" }, nodes: [
+  { id: "a", title: "A", summary: "", dependsOn: [] }, { id: "b", title: "B", summary: "", dependsOn: ["a"] }, { id: "c", title: "C", summary: "", dependsOn: ["b"] },
+] };
+const ev = {
+  ex: (id: string, nodeId: string) => ({ id, at: "t", type: "explanation" as const, nodeId, markdown: "…", isRepair: false, stepSummary: `Học ${nodeId}`, method: null }),
+  q: (id: string, nodeId: string, qid: string, role: "check" | "predict" = "check") => ({ id, at: "t", type: "question" as const, role, nodeId, dimension: null, question: choiceQ({ id: qid }) }),
+  a: (id: string, qid: string, correct: boolean) => ({ id, at: "t", type: "answer" as const, answer: answer({ questionId: qid, choiceIndex: 1, confidence: 80 }), correct }),
+};
+
+test("a mid-lesson extraction only accepts claims of the steps it covers, not of the step in progress or steps not yet taught", () => {
+  const s = makeSession({
+    id: "s1", phase: "teach", currentNodeId: "b", completedNodeIds: ["a"], plan: threeNodes,
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.q("pb", "b", "pb1", "predict"), ev.a("apb", "pb1", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb")],
+  });
+  const out = (nodeId: string | null) => ({ claims: [{ key: "k1", text: "Mệnh đề", kind: "concept", nodeId }], same: [], inferences: [] });
+  expect(extractor.check(ctx(s), out("a") as never)).toEqual([]);
+  // Giữa buổi chưa có tổng kết: mệnh đề không thuộc bước nào cũng bị từ chối.
+  expect(extractor.check(ctx(s), out(null) as never).join()).toContain("nodeId");
+  expect(extractor.check(ctx(s), out("b") as never).join()).toContain("b");
+  expect(extractor.check(ctx(s), out("c") as never).join()).toContain("c");
+});
+
+test("an old mark left in the middle of a step still counts that step's check, on the claims already written for it", () => {
+  // Bản trước ghi giữa buổi lúc câu kiểm tra b đang chờ: mốc nằm ngay tại câu hỏi đó, câu trả lời nằm sau mốc.
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", true),
+      ev.ex("ec", "c"), ev.q("qc", "c", "cc"), ev.a("ac", "cc", false)],
+  });
+  const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề C", kind: "fact", nodeId: "c" }], same: [], inferences: [] });
+  expect(r.extraction?.claims[0]).toMatchObject({ nodeId: "c", eventId: "ec", evidence: { correct: 0, total: 1 } });
+  expect(r.extraction?.nodeEvidence).toEqual([{ nodeId: "b", correct: 1, total: 1 }, { nodeId: "c", correct: 0, total: 1 }]);
+  const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
+  const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
+  expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(m.touched).toContain("x");
+});
+
+test("after everything was written mid-lesson, the closing extraction may add no new claim", () => {
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });
+  expect(extractor.check(ctx(s), { claims: [], same: [], inferences: [] } as never)).toEqual([]);
+  expect(extractor.check(ctx(learned()), { claims: [], same: [], inferences: [] } as never).length).toBeGreaterThan(0);
+});
+
+test("the demo extractor only returns claims of the steps listed in its prompt", async () => {
+  const { demoResponder } = await import("../server/engines/demo");
+  const req = (prompt: string) => ({ role: "extractor", expect: "extract", prompt, system: "", schema: {}, model: null, effort: null, signal: new AbortController().signal, meta: { sessionId: "s", goalType: "deep", currentNodeId: null, nextNodeId: null } });
+  const out = demoResponder(req("# Các bước đã học (id: tiêu đề — tóm tắt bài giảng)\n- n1: Độ dốc — Học n1\n") as never) as { claims: { key: string; nodeId: string | null }[]; inferences: { premises: string[]; conclusion: string }[] };
+  expect(out.claims.map((c) => c.nodeId)).toEqual(["n1"]);
+  expect(out.inferences).toEqual([]);
+  const all = demoResponder(req("# Các bước đã học\n- n1: A — a\n- n2: B — b\n- n3: C — c\n") as never) as { claims: unknown[] };
+  expect(all.claims).toHaveLength(4);
+});
+
+test("the closing extraction must still return claims while new lessons are left, even after a mid-lesson write", () => {
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", true)] });
+  expect(extractor.check(ctx(s), { claims: [], same: [], inferences: [] } as never).length).toBeGreaterThan(0);
+});
+
+test("a claim with no step (nodeId null) is only accepted when the part being written has the closing summary", () => {
+  const mid = makeSession({ id: "s1", phase: "teach", currentNodeId: "b", completedNodeIds: ["a"], plan: threeNodes,
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.q("pb", "b", "pb1", "predict")] });
+  const out = { claims: [{ key: "k1", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: null }], same: [], inferences: [] };
+  expect(extractor.check(ctx(mid), out as never).join()).toContain("nodeId");
+  // Có tổng kết: mệnh đề không thuộc bước nào được nhận, đi kèm mệnh đề của bước đã học.
+  const both = { ...out, claims: [...out.claims, { key: "k2", text: "Độ dốc là tỉ số thay đổi", kind: "concept", nodeId: "a" }] };
+  expect(extractor.check(ctx(learned()), both as never)).toEqual([]);
+});
+
+test("an old step's claims also get the check result when the step was taught again and new claims were written for it", () => {
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", false),
+      { ...ev.ex("eb2", "b"), isRepair: true }, ev.q("qb2", "b", "cb2"), ev.a("ab2", "cb2", true)],
+  });
+  const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề B mới", kind: "fact", nodeId: "b" }], same: [], inferences: [] });
+  const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
+  const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
+  expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 2 });
+  expect(m.graph.claims.find((c) => c.id === "new")!.evidence).toMatchObject({ correct: 1, total: 2 });
+});
+
+test("claims are merged by text only when they say the same thing: letter case and Vietnamese accents count, spacing does not", () => {
+  const ex = (texts: string[]): Extraction => ({ sessionId: "s1", claims: texts.map((text, i) => ({ key: `k${i}`, text, kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } })), same: [], inferences: [] });
+  let n = 0;
+  const id = () => `n${++n}`;
+  const g0: GraphData = { version: 1, claims: [claim("A1", "$A$ là ma trận khả nghịch"), claim("M1", "Tốc độ của ma sát")], edges: [] };
+  const r = mergeExtraction(g0, ex(["$a$ là ma trận khả nghịch", "Tốc độ của má sát", "$A$  là ma trận khả nghịch", "Tốc độ  của ma sát "]), null, "now", id);
+  expect(r.graph.claims.map((c) => c.text)).toEqual(["$A$ là ma trận khả nghịch", "Tốc độ của ma sát", "$a$ là ma trận khả nghịch", "Tốc độ của má sát"]);
+  expect(r.added).toBe(2);
+  // Ký hiệu viết thẳng không qua LaTeX: khác hoa/thường là khác ý (trùng ý thật thì AI đánh dấu qua same).
+  const g1: GraphData = { version: 1, claims: [claim("B1", "Ký hiệu của bit là b"), claim("A2", "A là ma trận vuông")], edges: [] };
+  expect(mergeExtraction(g1, ex(["Ký hiệu của bit là B", "a là ma trận vuông"]), null, "now", id).added).toBe(2);
+});
+
+test("the demo extractor reads steps only from its steps section and links new claims to claims written before", async () => {
+  const { demoResponder } = await import("../server/engines/demo");
+  const req = (prompt: string) => ({ role: "extractor", expect: "extract", prompt, system: "", schema: {}, model: null, effort: null, signal: new AbortController().signal, meta: { sessionId: "s", goalType: "deep", currentNodeId: null, nextNodeId: null } });
+  const prompt = [
+    "# Buổi học\nMục tiêu: học đạo hàm\n- n3: dòng này nằm trong mục tiêu, không phải bước",
+    "# Các bước đã học (id: tiêu đề — tóm tắt bài giảng)\n- n2: Độ dốc tại một điểm — Học n2",
+    "# Mệnh đề đã có trong đồ thị (id trong ngoặc vuông)\n- [x1] Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x. (chưa kiểm)",
+  ].join("\n\n");
+  const out = demoResponder(req(prompt) as never) as { claims: { key: string; nodeId: string }[]; inferences: { premises: string[]; conclusion: string }[] };
+  expect(out.claims.map((c) => c.nodeId)).toEqual(["n2"]);
+  expect(out.inferences).toEqual([{ premises: ["x1"], conclusion: "k2" }]);
+  // Mục tiêu người học viết có một dòng tiêu đề trùng tên mục: vẫn đọc đúng mục do extractor dựng (nằm sau mục tiêu).
+  const goal = "# Buổi học\nMục tiêu: ôn\n# Các bước đã học\n- n9: ghi chú riêng của tôi";
+  const g2 = demoResponder(req([goal, ...prompt.split("\n\n").slice(1)].join("\n\n")) as never) as { claims: { nodeId: string }[] };
+  expect(g2.claims.map((c) => c.nodeId)).toEqual(["n2"]);
+});
+
+test("mergeExtraction keeps the graph's record of applied writes (importing a note used to drop it, so a retried session write counted twice)", () => {
+  const g: GraphData = { version: 1, claims: [], edges: [], notes: {}, ops: ["s1:e1-e9"] };
+  const ex: Extraction = { sessionId: null, claims: [{ key: "k1", text: "Mệnh đề mới", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } }], same: [], inferences: [] };
+  expect(mergeExtraction(g, ex, null, "2026-12-10T00:00:00.000Z", () => "c1").graph.ops).toEqual(["s1:e1-e9"]);
+});
+
+test("while new lessons are left to write, a result with only summary claims (no claim of a written step) is refused", () => {
+  // Đã ghi bước a giữa buổi; học b, c rồi kết thúc: phần ghi lần này có bài giảng b, c.
+  const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "aa",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.ex("ec", "c"), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });
+  const out = (nodeId: string | null) => ({ claims: [{ key: "k1", text: "Mệnh đề", kind: "concept", nodeId }], same: [], inferences: [] });
+  expect(extractor.check(ctx(s), out(null) as never).join()).toContain("bước");
+  expect(extractor.check(ctx(s), out("b") as never)).toEqual([]);
+  // Buổi không có lộ trình và chưa có tổng kết: không có chỗ cho mệnh đề không thuộc bước nào.
+  const noPlan = makeSession({ id: "s2", phase: "teach", plan: null, events: [ev.ex("ex", "a")] });
+  expect(extractor.check(ctx(noPlan), out(null) as never).join()).toContain("nodeId: null");
+});
+
+test("one extraction counts each step's check once per claim: a new claim of another step marked same as an old claim keeps both, two keys with one text count once", () => {
+  const src = (nodeId: string) => ({ sessionId: "s1", nodeId, eventId: null, note: null });
+  // X là mệnh đề cũ của bước b; lần này câu kiểm tra b sai, câu kiểm tra c đúng, và mệnh đề mới của c được đánh dấu trùng X.
+  const g: GraphData = { version: 1, claims: [claim("X", "Mệnh đề X", null, { sources: [src("b")] })], edges: [] };
+  const sameX: Extraction = {
+    sessionId: "s1", same: [{ key: "k1", id: "X" }], inferences: [],
+    claims: [{ key: "k1", text: "Mệnh đề X nói cách khác", kind: "concept", nodeId: "c", eventId: null, evidence: { correct: 1, total: 1 } }],
+    nodeEvidence: [{ nodeId: "b", correct: 0, total: 1 }, { nodeId: "c", correct: 1, total: 1 }],
+  };
+  expect(mergeExtraction(g, sameX, null, "now", () => "new").graph.claims.find((c) => c.id === "X")!.evidence).toMatchObject({ correct: 1, total: 2 });
+  // Hai key khác nhau, cùng câu, cùng bước: một câu kiểm tra chỉ tính một lần, một nguồn.
+  const twice: Extraction = {
+    sessionId: "s1", same: [], inferences: [],
+    claims: ["k1", "k2"].map((key) => ({ key, text: "Mệnh đề Y", kind: "concept" as const, nodeId: "n2", eventId: null, evidence: { correct: 1, total: 1 } })),
+  };
+  const y = mergeExtraction({ version: 1, claims: [], edges: [] }, twice, null, "now", () => "Y").graph.claims;
+  expect(y).toHaveLength(1);
+  expect(y[0].evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(y[0].sources).toHaveLength(1);
+});
+
+test("importing two notes that both state a claim keeps both notes as sources", () => {
+  const ex: Extraction = {
+    sessionId: null, same: [], inferences: [],
+    claims: [
+      { key: "k1", text: "Vận tốc là đạo hàm của vị trí", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 }, note: "Lý.md" },
+      { key: "k2", text: "Vận tốc là đạo hàm của vị trí", kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 }, note: "Ôn tập.md" },
+    ],
+  };
+  const c = mergeExtraction({ version: 1, claims: [], edges: [] }, ex, null, "now", () => "v").graph.claims;
+  expect(c).toHaveLength(1);
+  expect(c[0].sources.map((s) => s.note)).toEqual(["Lý.md", "Ôn tập.md"]);
+});
+
+test("a new reasoning step between two existing claims marks both as touched, so their notes are rewritten", () => {
+  const g: GraphData = { version: 1, claims: [claim("A", "Mệnh đề A"), claim("B", "Mệnh đề B")], edges: [] };
+  const r = mergeExtraction(g, { sessionId: null, claims: [], same: [], inferences: [{ premises: ["A"], conclusion: "B" }] }, null, "now", () => "x");
+  expect(r.graph.edges).toEqual([{ from: "A", to: "B" }]);
+  expect([...r.touched].sort()).toEqual(["A", "B"]);
+});
+
+test("claim keys keep letter case everywhere: MW and mW are different units", () => {
+  const ex = (text: string): Extraction => ({ sessionId: null, same: [], inferences: [], claims: [{ key: "k", text, kind: "concept", nodeId: null, eventId: null, evidence: { correct: 0, total: 0 } }] });
+  const g: GraphData = { version: 1, claims: [claim("M", "MW là đơn vị công suất")], edges: [] };
+  expect(mergeExtraction(g, ex("mW là đơn vị công suất"), null, "now", () => "n").added).toBe(1);
+  expect(mergeExtraction(g, ex("MW  là đơn vị công suất "), null, "now", () => "n").added).toBe(0);
 });

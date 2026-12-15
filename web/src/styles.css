@@ -11,17 +11,18 @@
 @import "highlight.js/styles/github-dark.css";
 
 @theme {
-  /* Nền đen, các lớp tách nhau bằng độ sáng rất nhỏ và đường viền mảnh. */
-  --color-void: #07080b;
-  --color-surface: #0d0f13;
-  --color-raised: #13161b;
-  --color-line: #1e222a;
-  --color-line-strong: #2a2f39;
+  /* Nền xám đen trung tính (không ngả xanh), các lớp tách nhau bằng độ sáng rất nhỏ và đường viền trắng rất mờ. */
+  --color-void: #0e0e0f;
+  --color-surface: #141415;
+  --color-raised: #1a1a1c;
+  --color-line: #ffffff12;
+  --color-line-strong: #ffffff1f;
   /* Chữ dịu: không dùng trắng tinh, tiêu đề chỉ sáng hơn chữ thường một nấc. */
   --color-bright: #d9dde4;
   --color-text: #bfc4cd;
-  --color-muted: #7a8291;
-  --color-faint: #535a67;
+  /* Chữ phụ vẫn phải đọc được: faint đạt tối thiểu 4,5:1 (WCAG AA) trên cả ba nền tối, muted sáng hơn faint một nấc. */
+  --color-muted: #9098a6;
+  --color-faint: #7c8493;
   /* Một màu nhấn hổ phách dịu cho hành động chính và bước đang học; xanh thép cho thông tin phụ. */
   --color-star: #d2a85b;
   --color-star-dim: #d2a85b1c;
@@ -32,6 +33,41 @@
   --font-sans: "Be Vietnam Pro", system-ui, sans-serif;
   --font-serif: "Literata", Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --animate-shiny-text: shiny-text 8s infinite;
+}
+
+/* Tên màu mà component shadcn/ui dùng, trỏ về màu của app. */
+@theme inline {
+  --color-background: var(--color-void);
+  --color-foreground: var(--color-text);
+  --color-popover: var(--color-surface);
+  --color-popover-foreground: var(--color-text);
+  --color-primary: var(--color-star);
+  --color-primary-foreground: var(--color-void);
+  --color-muted-foreground: var(--color-muted);
+  --color-accent: var(--color-raised);
+  --color-accent-foreground: var(--color-bright);
+  --color-destructive: var(--color-bad);
+  --color-border: var(--color-line);
+  --color-input: var(--color-line-strong);
+  --color-ring: var(--color-star);
+  --radius: 0.5rem;
+}
+
+/* Nhãn nhỏ viết hoa kiểu kỹ thuật (PROBE, CONFIDENCE… trong video). */
+.label-mono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-faint);
+}
+
+/* Chữ có vệt sáng chạy qua (AnimatedShinyText). */
+@keyframes shiny-text {
+  0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0; }
+  30%, 60% { background-position: calc(100% + var(--shiny-width)) 0; }
 }
 
 :root {
@@ -69,9 +105,12 @@ h1, h2, h3 {
   letter-spacing: -0.01em;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-star);
-  outline-offset: 2px;
+/* Trong layer base để lớp tiện ích (focus-visible:outline-none của ô nhập không viền) ghi đè được. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-star);
+    outline-offset: 2px;
+  }
 }
 
 ::-webkit-scrollbar {

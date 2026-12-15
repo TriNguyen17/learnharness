@@ -65,19 +65,43 @@ export function demoResponder(req: EngineRequest): unknown {
     case "extractor":
       if (req.expect === "notes") {
         const labels = [...req.prompt.matchAll(/^## \[(n\d+)\] (.+)$/gm)];
-        return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], edges: [] };
+        return { claims: labels.map((m, i) => ({ key: `k${i + 1}`, text: `(Demo) Ý chính của ghi chú ${m[2]}`, kind: "concept", nodeId: m[1] })), same: [], inferences: [] };
       }
-      return {
-        claims: [
+      {
+        // Chỉ trả mệnh đề của các bước trong mục "Các bước đã học" (phần đang ghi), như extractor thật phải làm.
+        // Mục do extractor dựng nằm sau mục tiêu của người học (có thể chứa dòng "# …" trùng tên): lấy mục cuối cùng khớp.
+        const section = (title: string) => req.prompt.split(/^# /m).findLast((x) => x.startsWith(title)) ?? "";
+        const steps = new Set([...section("Các bước đã học").matchAll(/^- (n\d+): /gm)].map((m) => m[1]));
+        // Mệnh đề đã ghi từ lần trước (mục "Mệnh đề đã có trong đồ thị"): nối bước suy luận tới đúng id của chúng.
+        const written = new Map([...section("Mệnh đề đã có").matchAll(/^- \[([^\]]+)\] (.+?)(?: \([^()]*\))?(?: — .*)?$/gm)].map((m) => [m[2].trim(), m[1]]));
+        const claims = [
           { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x.", kind: "concept", nodeId: "n1" },
           { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại.", kind: "concept", nodeId: "n2" },
           { key: "k3", text: "Đạo hàm của $x^2$ là $2x$.", kind: "fact", nodeId: "n3" },
           { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0.", kind: "procedure", nodeId: "n3" },
-        ],
-        same: [],
-        edges: [{ from: "k1", to: "k2" }, { from: "k2", to: "k4" }, { from: "k4", to: "k3" }],
-      };
+        ].filter((c) => steps.has(c.nodeId));
+        const keys = new Set(claims.map((c) => c.key));
+        const all = [
+          { key: "k1", text: "Độ dốc của đường thẳng là tỉ số giữa độ thay đổi của y và độ thay đổi của x." },
+          { key: "k2", text: "Độ dốc tại một điểm của đường cong là giới hạn của độ dốc cát tuyến khi hai điểm sát lại." },
+          { key: "k3", text: "Đạo hàm của $x^2$ là $2x$." },
+          { key: "k4", text: "Để tính đạo hàm từ định nghĩa, lập tỉ số $(f(x+h)-f(x))/h$ rồi cho $h$ tiến về 0." },
+        ];
+        // Đầu mút của bước: mệnh đề mới lần này (key), hay mệnh đề cùng câu đã ghi từ trước (id); không có thì bỏ bước.
+        const end = (k: string) => (keys.has(k) ? k : written.get(all.find((x) => x.key === k)?.text ?? "") ?? null);
+        const inferences = [
+          { premises: ["k1"], conclusion: "k2" },
+          { premises: ["k2"], conclusion: "k4" },
+          { premises: ["k4", "k1"], conclusion: "k3" },
+        ].filter((x) => [x.conclusion, ...x.premises].some((k) => keys.has(k)) && [x.conclusion, ...x.premises].every((k) => end(k) !== null))
+          .map((x) => ({ premises: x.premises.map((k) => end(k)!), conclusion: end(x.conclusion)! }));
+        return { claims, same: [], inferences };
+      }
     case "reader":
+      // Đọc khung hình video (server/media/frames.ts): một mục cho mỗi ảnh gửi kèm.
+      if ("frames" in ((req.schema as { properties?: object }).properties ?? {})) {
+        return { frames: (req.attachments ?? []).map((_, i) => ({ index: i + 1, text: `(Demo) Chữ trên slide ${i + 1}: đạo hàm của $x^2$ là $2x$.` })) };
+      }
       return { text: "(Demo) Nội dung chép từ ảnh: đạo hàm của $x^2$ là $2x$.\n\n[Hình: đồ thị parabol và tiếp tuyến tại x = 1]" };
     case "profiler": {
       const i = req.expect === "done" ? PROFILE_DIMENSIONS.length : tick(`${sessionId}:profiler`);
@@ -160,6 +184,12 @@ export function demoResponder(req: EngineRequest): unknown {
     case "teacher": {
       const predict = (id: string) => choice(`(Demo) Đoán trước về "${NODES[id] ?? id}": độ dốc của $y = x^2$ tại $x = 1$ gần với số nào?`, ["1", "2", "4"], 1, "Đạo hàm $2x$ tại 1 bằng 2.", "intuition");
       switch (req.expect) {
+        case "reply":
+          return {
+            learnerModel: "Người học đang hỏi thêm để nối ý vừa học.", questionUpdates: [],
+            action: { kind: "reply", markdown: "(Demo) Mình có thể thêm ví dụ hoặc đổi cách giải thích. Với đạo hàm, hãy hình dung độ dốc của một con đường ngay tại chỗ bạn đứng: thử dịch một đoạn thật nhỏ rồi xem độ cao thay đổi ra sao.", illustrate: null },
+            check: null,
+          };
         case "predict":
           return { learnerModel: "Đang vào nút đầu.", questionUpdates: [], action: { kind: "predict", nodeId: node, question: predict(node) }, check: null };
         case "explain":

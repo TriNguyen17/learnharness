@@ -6,18 +6,18 @@ import { demoResponder } from "../server/engines/demo";
 import { FakeEngine } from "../server/engines/fake";
 import { EngineError, type EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
-import { ConflictError, InputError, Orchestrator, draftSink, type Exporter } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { ConflictError, InputError, Orchestrator, draftSink, type Exporter, type OrchestratorDeps } from "../server/orchestrator";
+import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { GraphStore } from "../server/store/graph";
-import { loadSettings } from "../server/store/settings";
+import { loadSettings, saveSettings } from "../server/store/settings";
 import type { Answer, Assessment, LearnerProfile, Question, RoleName, Session } from "../shared/schemas";
 import { choiceQ, makeSession as makeSessionForTest, openQ } from "./helpers";
 import { shuffleChoices } from "../server/agents/role";
 
 type Out = unknown | ((req: EngineRequest) => unknown);
 
-async function setup(opts: { exporterFails?: boolean; now?: () => string } = {}) {
+async function setup(opts: { exporterFails?: boolean; now?: () => string; autoResearch?: boolean; models?: OrchestratorDeps["models"] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-orch-"));
   const queues: Record<RoleName, Out[]> = { profiler: [], prober: [], planner: [], teacher: [], reader: [], extractor: [], coach: [], carder: [], reviewer: [], researcher: [], curriculum: [], illustrator: [], adapter: [] };
   const engine = new FakeEngine((req) => {
@@ -40,8 +40,9 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string } = {})
   let id = 0;
   const sessions = new SessionStore(dir);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
+    autoResearch: opts.autoResearch, models: opts.models, checkLinks: async (urls) => urls.map(() => "ok" as const),
   });
   return { dir, queues, engine, hub, published, exported, orch, sessions };
 }
@@ -56,6 +57,64 @@ const advance = (from: string, to: string | null) => ({ learnerModel: "lm", ques
 const explainBack = { learnerModel: "lm", questionUpdates: [], action: { kind: "explain_back", question: openQ({ method: "feynman" }) }, check: null };
 const finish = { learnerModel: "lm", questionUpdates: [], action: { kind: "finish", feedback: "Xong", gaps: ["thiếu bước 2"], nextSteps: ["làm bài"] }, check: null };
 const assessment: Assessment = { level: "basic", summary: "Cơ bản", topics: [{ name: "A", status: "solid", evidence: "đúng" }, { name: "B", status: "shaky", evidence: "sai" }], continueFrom: "B", suggestions: ["Ôn B"] };
+
+test("creating a learn session applies its model and effort to the first prober request", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  const model = { model: "haiku", effort: "low" as const };
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ role: "prober", ...model });
+  expect((await t.sessions.load(s.id))?.modelOverride).toEqual(model);
+});
+
+test("a main role on another engine keeps its model but applies the session effort", async () => {
+  const t = await setup();
+  const settings = await loadSettings(t.dir);
+  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, prober: { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } } });
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model: { model: "opus", effort: "low" } });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ role: "prober", model: "gemini-2.5-pro", effort: "low" });
+  expect((await t.sessions.load(s.id))?.turn.status).toBe("idle");
+});
+
+test("turn model compatibility uses the injected model catalog", async () => {
+  const t = await setup({ models: { claude: [], gemini: [] } });
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep", model: { model: "haiku", effort: "low" } });
+  await t.orch.idle(s.id);
+  expect(t.engine.calls[0]).toMatchObject({ model: (await loadSettings(t.dir)).roles.prober.model, effort: "low" });
+});
+
+test("setModel refuses a persisted running turn without changing the session", async () => {
+  const t = await setup();
+  const s = makeSessionForTest();
+  await t.sessions.save({ ...s, turn: { ...s.turn, status: "running" } });
+  await expect(t.orch.setModel(s.id, { model: "haiku", effort: "low" })).rejects.toBeInstanceOf(ConflictError);
+  expect((await t.sessions.load(s.id))?.modelOverride).toBeNull();
+  expect(t.published).toHaveLength(0);
+});
+
+test("setModel publishes the saved session and the next turn uses it; clearing restores settings", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSessionForTest());
+  const model = { model: "haiku", effort: "low" as const };
+  const changed = await t.orch.setModel("s1", model);
+  expect(changed.updatedAt).toBe("2026-12-10T10:00:00.000Z");
+  expect(t.published.at(-1)?.modelOverride).toEqual(model);
+  t.queues.prober.push(probeAsk(1), probeAsk(1), probeAsk(1));
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  await t.orch.setModel(s.id, model);
+  let next = await step(t, s.id, { type: "answers", answers: answersFor((await t.sessions.load(s.id))!) });
+  expect(t.engine.calls.at(-1)).toMatchObject(model);
+  await t.orch.setModel(s.id, null);
+  next = await step(t, s.id, { type: "answers", answers: answersFor(next) });
+  const ref = (await loadSettings(t.dir)).roles.prober;
+  expect(t.engine.calls.at(-1)).toMatchObject({ model: ref.model, effort: ref.effort });
+  expect(next.modelOverride).toBeNull();
+});
 
 function answersFor(s: Session, extra: Partial<Answer> = {}): Answer[] {
   return s.pending!.questions.map((q: Question) => ({
@@ -100,7 +159,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   t.queues.prober.push(probeAsk(), probeDone());
   t.queues.planner.push(planOut());
   t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
-  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], edges: [{ from: "k1", to: "k2" }] });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [{ premises: ["k1"], conclusion: "k2" }] });
   let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
   expect(s.turn.status).toBe("running");
   await t.orch.idle(s.id);
@@ -131,7 +190,7 @@ test("learn flow end to end: probe ask → answers → done → plan → accept 
   expect(g.edges).toHaveLength(1);
   expect(s.usage.at(-1)?.role).toBe("extractor");
   const types = s.events.map((e) => e.type);
-  expect(types.slice(0, 2)).toEqual(["goal", "question"]);
+  expect(types.slice(0, 3)).toEqual(["goal", "agent_note", "question"]);
   expect(types).toContain("probe_done");
   expect(types.indexOf("plan")).toBeLessThan(types.indexOf("plan_accepted"));
   expect(types.filter((x) => x === "node_done").length).toBe(2);
@@ -560,7 +619,7 @@ test("a failed graph extraction leaves the session done and idle with a note; ex
   expect(s.turn.status).toBe("idle");
   expect(s.graphedAt).toBeNull();
   expect(s.events.at(-1)).toMatchObject({ type: "feedback" });
-  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], edges: [] });
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
   await t.orch.extract(s.id);
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.graphedAt).not.toBeNull();
@@ -609,4 +668,308 @@ test("a review session's extractor sees the original session's claims first, so 
   const related = await (t.orch as unknown as { context: { relatedFor(s: Session): Promise<{ id: string }[]> } }).context.relatedFor(review);
   expect(related[0].id).toBe("c1");
   expect(related.map((c) => c.id)).not.toContain("c2");
+});
+
+test("part of a session can be written to the graph mid-lesson; the final write only sends what came after, and counts each check once", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const prompts: string[] = [];
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  // Trước bài giảng đầu tiên thì chưa có gì để ghi.
+  await expect(t.orch.extract(s.id)).rejects.toBeInstanceOf(InputError);
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.currentNodeId).toBe("b");
+  const pendingBefore = s.pending;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.phase).toBe("teach");
+  expect(s.graphedAt).toBeNull();
+  // Chỉ ghi các bước đã xong: mốc dừng ngay trước sự kiện đầu tiên của nút b đang học (câu đoán của b).
+  const firstB = s.events.findIndex((e) => e.type === "question" && e.nodeId === "b");
+  expect(s.graphedThrough).toBe(s.events[firstB - 1].id);
+  expect(s.pending).toEqual(pendingBefore);
+  expect(prompts[0]).toContain("Buổi đang học dở");
+  let g = await new GraphStore(t.dir).load();
+  expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A"]);
+  const a = g.claims[0];
+  expect(a.evidence).toMatchObject({ correct: 1, total: 1 });
+  // Không có bài giảng mới thì chưa ghi tiếp được.
+  await expect(t.orch.extract(s.id)).rejects.toBeInstanceOf(InputError);
+  // Học nốt; lần ghi cuối buổi chỉ thấy bước b và mệnh đề A đã ghi.
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [{ premises: [a.id], conclusion: "k1" }] }; });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.graphedAt).not.toBeNull();
+  expect(prompts[1]).toContain("Học b");
+  expect(prompts[1]).not.toContain("Học a");
+  expect(prompts[1]).toContain(`[${a.id}] Mệnh đề A`);
+  g = await new GraphStore(t.dir).load();
+  expect(g.claims.map((c) => c.text)).toEqual(["Mệnh đề A", "Mệnh đề B"]);
+  expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 1 });
+  expect(g.edges).toEqual([{ from: a.id, to: g.claims[1].id }]);
+});
+
+async function until(check: () => Promise<boolean>) {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("hết giờ chờ");
+}
+
+test("a new learn session sends the researcher off in the background; the probe runs meanwhile and the sources land on the session", async () => {
+  const t = await setup({ autoResearch: true });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const src = (i: number) => ({ title: `Nguồn ${i}`, url: `https://example.org/${i}`, type: "article", why: "tốt", level: "beginner", priority: 1 });
+  t.queues.researcher.push(async () => { await gate; return { sources: [src(1), src(2), src(3)] }; });
+  t.queues.prober.push(probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "Hiểu transformer", context: "", goalType: "deep" });
+  expect(s0.researchStartedAt).not.toBeNull();
+  await t.orch.idle(s0.id);
+  // Câu dò đã ra trong lúc tìm nguồn còn chạy.
+  let s = (await t.sessions.load(s0.id))!;
+  expect(s.pending?.role).toBe("probe");
+  expect(s.researchStartedAt).not.toBeNull();
+  release();
+  await until(async () => (await t.sessions.load(s0.id))!.researchStartedAt === null);
+  s = (await t.sessions.load(s0.id))!;
+  expect(s.sources.map((x) => x.title)).toEqual(["Nguồn 1", "Nguồn 2", "Nguồn 3"]);
+  expect(s.pending?.role).toBe("probe");
+  expect(s.usage.some((u) => u.role === "researcher")).toBe(true);
+});
+
+test("background research that fails only clears its flag; nothing is sent when the setting is off", async () => {
+  const t = await setup({ autoResearch: true });
+  t.queues.researcher.push(() => { throw new EngineError("mạng hỏng", false); });
+  t.queues.prober.push(probeAsk(), probeAsk());
+  const s0 = await t.orch.createLearnSession({ goal: "Hiểu transformer", context: "", goalType: "deep" });
+  await until(async () => (await t.sessions.load(s0.id))!.researchStartedAt === null);
+  await t.orch.idle(s0.id);
+  const s = (await t.sessions.load(s0.id))!;
+  expect(s.sources).toEqual([]);
+  expect(s.turn.status).toBe("idle");
+  const { saveSettings } = await import("../server/store/settings");
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), autoResearch: false });
+  const s1 = await t.orch.createLearnSession({ goal: "Học B", context: "", goalType: "deep" });
+  expect(s1.researchStartedAt).toBeNull();
+});
+
+test("a lecture the teacher marks for illustration is drawn in the background and tied to that lecture", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  const withPicture = { ...explain("a"), action: { ...explain("a").action, illustrate: { kind: "svg", idea: "Vẽ cát tuyến tiến về tiếp tuyến" } } };
+  t.queues.teacher.push(predict("a"), withPicture);
+  let idea = "";
+  t.queues.illustrator.push((r: EngineRequest) => { idea = r.prompt; return { kind: "svg", title: "Cát tuyến", caption: "c", content: '<svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" stroke="white"/></svg>' }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const lecture = s.events.findLast((e) => e.type === "explanation")!;
+  await until(async () => (await t.sessions.load(s.id))!.events.some((e) => e.type === "illustration"));
+  s = (await t.sessions.load(s.id))!;
+  expect(s.events.find((e) => e.type === "illustration")).toMatchObject({ forEventId: lecture.id, kind: "svg" });
+  expect(idea).toContain("Gia sư đề xuất");
+  expect(s.pending?.role).toBe("check");
+});
+
+test("writing to the graph mid-lesson leaves the step in progress for later, so its pending check still counts once answered", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const prompts: string[] = [];
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] }; });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Nút a đã giảng, câu kiểm tra a đang chờ, chưa nút nào xong: chưa có gì để ghi.
+  expect(s.pending?.role).toBe("check");
+  await expect(t.orch.extract(s.id)).rejects.toThrow("Học xong bước này rồi mới ghi được");
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Nút a xong; nút b đã giảng và câu kiểm tra b đang chờ.
+  expect(s.currentNodeId).toBe("b");
+  expect(s.pending?.role).toBe("check");
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  expect(prompts[0]).toContain("Học a");
+  expect(prompts[0]).not.toContain("Học b");
+  t.queues.extractor.push((r: EngineRequest) => { prompts.push(r.prompt); return { claims: [{ key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [] }; });
+  s = (await t.sessions.load(s.id))!;
+  // Trả lời câu kiểm tra b (đúng), rồi phần tổng kết.
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(prompts[1]).toContain("Học b");
+  const g = await new GraphStore(t.dir).load();
+  expect(g.claims.find((c) => c.text === "Mệnh đề B")!.evidence).toMatchObject({ correct: 1, total: 1 });
+});
+
+test("after writing everything to the graph while wrapping up, finishing the session marks it written without another AI call", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  for (let i = 0; i < 4; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("wrapup");
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }, { key: "k2", text: "Mệnh đề B", kind: "fact", nodeId: "b" }], same: [], inferences: [] });
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  // Không còn output nào cho extractor: nếu app gọi lần nữa thì lượt đó lỗi.
+  s = await step(t, (await t.sessions.load(s.id))!.id, { type: "answers", answers: answersFor((await t.sessions.load(s.id))!) });
+  expect(s.phase).toBe("done");
+  expect(s.turn.status).toBe("idle");
+  expect(s.graphedAt).not.toBeNull();
+  expect(t.engine.calls.filter((c) => c.role === "extractor")).toHaveLength(1);
+});
+
+test("finishing the profile interview keeps changes saved to the profile while the AI was summarising", async () => {
+  const t = await setup();
+  const { updateProfile: updateStored } = await import("../server/store/profile");
+  await saveProfile(t.dir, { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: ["bỏ đi"], experiments: [], adaptedAt: null });
+  const done = { notes: "n", action: { kind: "done", profile: { summary: "Bạn thích ví dụ", traits: [1, 2, 3].map((i) => ({ dimension: "goals", label: `t${i}`, value: "v", evidence: "e", confidence: "low" })), teachingAdjustments: ["a", "b", "c", "bỏ đi"] } } };
+  const pAsk = { notes: "n", action: { kind: "ask", dimension: "goals", questions: [choiceQ({ correctIndex: null, explanation: null })] } };
+  t.queues.profiler.push(pAsk, pAsk, async () => {
+    // Trong lúc AI đang tổng hợp, người học chấp nhận một đề xuất điều chỉnh: thêm một điều chỉnh, gỡ một điều chỉnh cũ.
+    await updateStored(t.dir, (old) => ({ ...old!, adaptedAt: "2026-12-12T09:00:00.000Z", teachingAdjustments: ["thêm ví dụ số"] }));
+    return done;
+  });
+  const s0 = await t.orch.createProfileSession();
+  await t.orch.idle(s0.id);
+  let s = (await t.sessions.load(s0.id))!;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  s = await step(t, s.id, { type: "stop_interview" });
+  expect(s.phase).toBe("done");
+  const p = await loadProfile(t.dir);
+  expect(p).toMatchObject({ summary: "Bạn thích ví dụ", adaptedAt: "2026-12-12T09:00:00.000Z" });
+  expect(p!.teachingAdjustments).toEqual(["a", "b", "c", "thêm ví dụ số"]);
+});
+
+test("if saving the session fails after a tutor turn, Thử lại runs that same turn again, not the next one on top of it", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), explain("a"));
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.events.some((e) => e.type === "explanation")) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.turn).toMatchObject({ status: "error", expect: "explain" });
+  expect(s.events.filter((e) => e.type === "explanation")).toHaveLength(0);
+  s = await step(t, s.id, { type: "retry" });
+  expect(s.turn.status).toBe("idle");
+  expect(s.events.filter((e) => e.type === "explanation")).toHaveLength(1);
+});
+
+test("an extraction already written to the graph is not written again when the session save failed and the write is retried", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  const out = { claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] };
+  t.queues.extractor.push(out, out);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.graphedAt) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  for (let i = 0; i < 5; i++) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  expect(s.phase).toBe("done");
+  expect(s.graphedAt).toBeNull();
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedAt).not.toBeNull();
+  const g = await new GraphStore(t.dir).load();
+  expect(g.claims).toHaveLength(1);
+  expect(g.claims[0].sources).toHaveLength(1);
+  expect(g.claims[0].evidence.total).toBe(1);
+});
+
+test("a mid-session graph write whose session save failed is not counted again when more is learned before the next write", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  // Extractor trả mệnh đề cho đúng các bước có trong mục "Các bước đã học" của prompt.
+  const byPrompt = (r: EngineRequest) => {
+    const sec = r.prompt.split(/^# /m).find((x) => x.startsWith("Các bước đã học")) ?? "";
+    const ids = [...sec.matchAll(/^- (\w+): /gm)].map((m) => m[1]);
+    return { claims: ids.map((n) => ({ key: `k${n}`, text: `Mệnh đề ${n.toUpperCase()}`, kind: "concept", nodeId: n })), same: [], inferences: [] };
+  };
+  t.queues.extractor.push(byPrompt, byPrompt, byPrompt);
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  while (!s.completedNodeIds.includes("a")) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  // Ghi phần đã học (bước a) vào đồ thị thành công, nhưng lưu buổi lỗi: buổi không biết là đã ghi.
+  const realSave = t.sessions.save.bind(t.sessions);
+  let armed = true;
+  t.sessions.save = (async (x: Session) => {
+    if (armed && x.graphedThrough) { armed = false; throw Object.assign(new Error("EBUSY: sessions"), { code: "EBUSY" }); }
+    return realSave(x);
+  }) as typeof t.sessions.save;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedThrough).toBeNull();
+  // Học tiếp bước b tới hết buổi; buổi xong tự ghi phần còn lại.
+  while (s.phase !== "done") s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  await t.orch.idle(s.id);
+  const g = await new GraphStore(t.dir).load();
+  const A = g.claims.find((c) => c.text === "Mệnh đề A")!;
+  expect(A.sources).toHaveLength(1);
+  expect(A.evidence.total).toBeLessThanOrEqual(1);
+  expect(g.claims.some((c) => c.text === "Mệnh đề B")).toBe(true);
+});
+
+test("a graph read error at the start of a graph write does not leave the session stuck running; writing again works", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeDone());
+  t.queues.planner.push(planOut());
+  t.queues.teacher.push(predict("a"), explain("a"), advance("a", "b"), explain("b"), advance("b", null), explainBack, finish);
+  t.queues.extractor.push({ claims: [{ key: "k1", text: "Mệnh đề A", kind: "concept", nodeId: "a" }], same: [], inferences: [] });
+  let s = await t.orch.createLearnSession({ goal: "Hiểu đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = await step(t, s.id, { type: "plan_accept" });
+  while (!s.completedNodeIds.includes("a")) s = await step(t, s.id, { type: "answers", answers: answersFor(s) });
+  const graph = (t.orch as unknown as { graph: GraphStore }).graph;
+  const realLoad = graph.load.bind(graph);
+  let fail = true;
+  graph.load = (async () => { if (fail) { fail = false; throw Object.assign(new Error("EIO: graph.json"), { code: "EIO" }); } return realLoad(); }) as typeof graph.load;
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  // Lượt ghi đồ thị lỗi: buổi về trạng thái rảnh kèm ghi chú, bấm "Ghi vào đồ thị" lại được (không kẹt "đang chạy").
+  expect(s.turn.status).toBe("idle");
+  await t.orch.extract(s.id);
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.graphedThrough).not.toBeNull();
 });

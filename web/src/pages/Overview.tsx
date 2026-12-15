@@ -1,177 +1,17 @@
-import { Activity as ActivityIcon, BookOpen, CalendarClock, FlaskConical, FileText, Layers, Loader2, Paperclip, Plus, RotateCcw, Sparkles, UserRound, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Activity as ActivityIcon, CalendarClock, FlaskConical, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { ReviewItem } from "../../../shared/review";
-import type { GoalType } from "../../../shared/schemas";
 import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
-import { suggestSubject } from "../../../shared/subjects";
-import { ACCEPT_ATTR, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../shared/filetypes";
-import { useDropTarget, usePending } from "../drop";
 import { SessionTable } from "../components/SessionTable";
-import { SubjectPicker } from "../components/SubjectPicker";
-import { libraryChanged, useLibrary } from "../library";
+import { useLibrary } from "../library";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
-import { Input, Label, Textarea } from "../components/ui/field";
-import { GOAL_TYPE, PHASE, dueLabel, relTime } from "../labels";
+import { PHASE, dueLabel } from "../labels";
 import { cn } from "../lib/cn";
 import { go } from "../router";
-
-
-function ProfileBanner({ onSkip }: { onSkip: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <div className="flex items-center gap-5 rounded-xl border border-nebula/25 bg-[linear-gradient(90deg,var(--color-nebula-dim),transparent_70%)] px-5 py-4">
-      <UserRound className="size-5 shrink-0 text-nebula" />
-      <div className="flex-1">
-        <p className="font-medium text-bright">Chưa có hồ sơ học. Dành khoảng 10 phút để AI hiểu cách bạn học</p>
-        <p className="mt-0.5 text-[13px] text-muted">AI hỏi vài câu về mục tiêu, nhịp độ và thói quen của bạn để dạy hợp với bạn hơn.</p>
-        <ErrorNote message={error} />
-      </div>
-      <Button variant="ghost" onClick={onSkip}>Bỏ qua</Button>
-      <Button
-        variant="primary"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            go(`/s/${(await api.startInterview()).id}`);
-          } catch (e) {
-            setError((e as Error).message);
-            setBusy(false);
-          }
-        }}
-      >
-        {busy && <Loader2 className="animate-spin" />}
-        Bắt đầu
-      </Button>
-    </div>
-  );
-}
-
-function NewSessionForm({ subjects, sessions, initialSubject, onSubjectCreated }: {
-  subjects: Subject[];
-  sessions: SessionSummary[];
-  initialSubject: string | null;
-  onSubjectCreated: () => void;
-}) {
-  const [subjectId, setSubjectId] = useState<string | null>(initialSubject);
-  useEffect(() => setSubjectId(initialSubject), [initialSubject]);
-  const [goal, setGoal] = useState("");
-  const [context, setContext] = useState("");
-  const [goalType, setGoalType] = useState<GoalType>("deep");
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const suggestion = useMemo(() => (goal.trim().length > 3 ? suggestSubject(goal, subjects, sessions) : null), [goal, subjects, sessions]);
-
-  const addFiles = (list: FileList | File[] | null) => {
-    if (!list) return;
-    const picked = [...list];
-    const big = picked.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
-    if (big) return setError(`File ${big.name} lớn hơn ${MAX_FILE_MB} MB.`);
-    // Hàm cập nhật của setFiles phải thuần (React có thể gọi nó lúc render, hai lần trong StrictMode), nên thông báo
-    // tính từ danh sách đang có, bên ngoài hàm đó.
-    setError(files.length + picked.length > MAX_MATERIALS_PER_SESSION ? `Mỗi buổi nhận tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu.` : null);
-    setFiles((old) => [...old, ...picked].slice(0, MAX_MATERIALS_PER_SESSION));
-  };
-  useDropTarget({ label: "Thả để đính vào buổi học mới", onFiles: addFiles, limit: Math.max(0, MAX_MATERIALS_PER_SESSION - files.length) });
-  usePending(addFiles);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!goal.trim()) return setError("Hãy nhập điều bạn muốn học.");
-    setBusy(true);
-    setError(null);
-    try {
-      go(`/s/${(await api.createSession({ goal, context, goalType, files, subjectId })).id}`);
-    } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Textarea
-        aria-label="Điều bạn muốn học"
-        value={goal}
-        onChange={(e) => setGoal(e.target.value)}
-        maxLength={2000}
-        rows={2}
-        placeholder="Ví dụ: Hiểu đạo hàm đủ để đọc bài báo về học máy"
-        id="goal"
-        className="min-h-[84px] resize-none rounded-lg px-4 py-3 text-[16px] text-bright"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy) void submit(e);
-        }}
-      />
-      <div role="radiogroup" aria-label="Kiểu mục tiêu" className="grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-line-strong bg-line-strong">
-        {(Object.keys(GOAL_TYPE) as GoalType[]).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="radio"
-            aria-checked={goalType === t}
-            onClick={() => setGoalType(t)}
-            className={cn(
-              "relative cursor-pointer px-3.5 py-2.5 text-left transition-colors",
-              goalType === t ? "bg-raised after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-star" : "bg-surface hover:bg-raised/60",
-            )}
-          >
-            <span className={cn("block text-[13px] font-medium", goalType === t ? "text-bright" : "text-text")}>{GOAL_TYPE[t].label}</span>
-            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted">{GOAL_TYPE[t].hint}</span>
-          </button>
-        ))}
-      </div>
-      <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)_auto] items-start gap-3">
-        <div>
-          <Label htmlFor="subject">Môn học</Label>
-          <SubjectPicker subjects={subjects} value={subjectId} onChange={setSubjectId} suggestion={suggestion} onCreated={onSubjectCreated} />
-        </div>
-        <div>
-          <Label htmlFor="ctx">Bối cảnh <span className="font-normal text-muted">(không bắt buộc)</span></Label>
-          <Input id="ctx" value={context} onChange={(e) => setContext(e.target.value)} maxLength={4000} placeholder="Bạn đã biết gì, học để làm gì" />
-        </div>
-        <Button variant="secondary" onClick={() => fileInput.current?.click()} className="mt-[26px] h-9">
-          <Paperclip />
-          Tài liệu
-        </Button>
-        <input ref={fileInput} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-      </div>
-      {goalType === "check" && files.length === 0 && (
-        <p className="-mt-2 text-sm text-muted">Tải tài liệu bạn đang học dở lên, app sẽ hỏi để biết bạn đang ở đâu.</p>
-      )}
-      {files.length > 0 && (
-        <ul className="-mt-1 flex flex-wrap gap-2">
-          {files.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="flex items-center gap-1.5 rounded-md border border-line-strong bg-raised py-1 pr-1.5 pl-2.5 text-[13px]">
-              <FileText className="size-3.5 text-muted" />
-              {f.name}
-              <button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))} className="rounded-full p-0.5 text-muted hover:text-text cursor-pointer">
-                <X className="size-3.5" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <ErrorNote message={error} />
-      <div className="flex items-center gap-4 border-t border-line pt-4">
-        <Button type="submit" variant="primary" size="lg" disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />}
-          {busy ? (files.length ? "Đang đọc tài liệu…" : "Đang tạo…") : "Bắt đầu học"}
-        </Button>
-        <span className="text-xs text-faint"><kbd className="tabular rounded border border-line-strong px-1.5 py-0.5 text-[11px] text-muted">Ctrl</kbd> + <kbd className="tabular rounded border border-line-strong px-1.5 py-0.5 text-[11px] text-muted">Enter</kbd></span>
-      </div>
-    </form>
-  );
-}
-
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -370,55 +210,43 @@ function Reviews({ items, onError }: { items: ReviewItem[]; onError: (m: string)
   );
 }
 
-export function Home({ subjectId }: { subjectId: string | null }) {
+export function Overview() {
   const lib = useLibrary();
   const { sessions, subjects, reviews } = lib;
-  const [hasProfile, setHasProfile] = useState(true);
   const [adaptedAt, setAdaptedAt] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const [skipped, setSkipped] = useState(() => localStorage.getItem("lh.skipProfile") === "1");
 
   useEffect(() => {
-    api.profile()
-      .then((p) => { setHasProfile(p.profile !== null); setAdaptedAt(p.profile ? p.profile.adaptedAt : undefined); })
-      .catch((e) => setError((e as Error).message));
+    api.profile().then((p) => setAdaptedAt(p.profile ? p.profile.adaptedAt : undefined)).catch((e) => setError((e as Error).message));
   }, []);
-  const interviewing = sessions.some((x) => x.kind === "profile" && x.phase !== "done");
 
   const today = new Date().toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4 px-10 pt-6 pb-6">
       <header className="animate-rise flex items-end justify-between gap-6">
         <div>
-          <p className="text-[13px] text-muted">{greeting()}</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold tracking-[-0.02em]">Hôm nay bạn muốn hiểu điều gì?</h1>
+          <p className="label-mono">{greeting()}</p>
+          <h1 className="mt-1 font-serif text-[28px] leading-tight tracking-[-0.01em]">Tổng quan</h1>
         </div>
-        <p className="pb-1 text-[13px] text-faint first-letter:uppercase">{today}</p>
+        <p className="pb-1 font-mono text-[11px] text-faint first-letter:uppercase">{today}</p>
       </header>
       <ErrorNote message={error ?? lib.error} />
-      {!hasProfile && !interviewing && !skipped && (
-        <ProfileBanner onSkip={() => { localStorage.setItem("lh.skipProfile", "1"); setSkipped(true); }} />
-      )}
       {adaptedAt !== undefined && sessions.filter((x) => x.kind === "learn" && x.phase === "done" && (!adaptedAt || x.updatedAt > adaptedAt)).length >= 3 && (
-        <a href="#/profile" className="flex items-center gap-4 rounded-xl border border-nebula/25 bg-[linear-gradient(90deg,var(--color-nebula-dim),transparent_70%)] px-5 py-3.5 text-[13.5px] transition-colors hover:border-nebula/50">
+        <a href="#/profile" className="flex items-center gap-4 rounded-lg border border-nebula/25 bg-[linear-gradient(90deg,var(--color-nebula-dim),transparent_70%)] px-5 py-3.5 text-[13.5px] transition-colors hover:border-nebula/50">
           <FlaskConical className="size-5 shrink-0 text-nebula" />
           <span className="flex-1"><span className="text-bright">Bạn đã học thêm vài buổi.</span> <span className="text-muted">Xem AI đề xuất chỉnh cách dạy dựa trên hành vi học thật của bạn.</span></span>
           <span className="text-xs text-muted">Thử nghiệm cách học</span>
         </a>
       )}
       <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-4 [animation-delay:60ms]">
-        <Card>
-          <CardHeader icon={<Plus />} meta="AI đo, lập lộ trình, rồi dạy từng bước"><CardTitle>Buổi học mới</CardTitle></CardHeader>
-          <CardContent><NewSessionForm subjects={subjects} sessions={sessions} initialSubject={subjectId} onSubjectCreated={libraryChanged} /></CardContent>
-        </Card>
         <SkyPanel sessions={sessions} subjects={subjects} />
-      </div>
-      <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-4 [animation-delay:120ms]">
-        <Activity sessions={sessions} />
         <Reviews items={reviews} onError={setError} />
       </div>
+      <div className="animate-rise [animation-delay:120ms]">
+        <Activity sessions={sessions} />
+      </div>
       <div className="animate-rise [animation-delay:180ms]">
-        <SessionTable sessions={sessions} subjects={subjects} empty="Chưa có buổi học nào. Viết điều bạn muốn học ở khung phía trên để bắt đầu." />
+        <SessionTable sessions={sessions} subjects={subjects} empty="Chưa có buổi học nào. Viết điều bạn muốn học ở thanh nhập trên màn đồ thị để bắt đầu." />
       </div>
     </div>
   );

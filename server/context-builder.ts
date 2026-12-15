@@ -80,7 +80,8 @@ export class ContextBuilder {
     const steps = s.events.filter((e) => e.type === "explanation").map((e) => (e.type === "explanation" ? e.stepSummary : "")).join(" ");
     const query = `${s.goal} ${(s.plan?.nodes ?? []).map((n) => n.title).join(" ")} ${steps}`;
     // Buổi ôn: mệnh đề của buổi gốc đứng đầu, để extractor gộp vào chúng thay vì tạo mệnh đề trùng.
-    const fromRoot = s.reviewOf ? graph.claims.filter((c) => c.sources.some((x) => x.sessionId === s.reviewOf)) : [];
+    // Đã rút một phần giữa buổi: mệnh đề đã ghi của chính buổi này cũng đứng đầu, để lần rút sau nối vào thay vì ghi lại.
+    const fromRoot = graph.claims.filter((c) => c.sources.some((x) => (s.reviewOf && x.sessionId === s.reviewOf) || (s.graphedThrough && x.sessionId === s.id)));
     const seen = new Set(fromRoot.map((c) => c.id));
     return [...fromRoot, ...relatedClaims(graph, query, subjectOf(s), 60).filter((c) => !seen.has(c.id))].slice(0, 60);
   }

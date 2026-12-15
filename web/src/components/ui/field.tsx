@@ -2,7 +2,7 @@ import type { InputHTMLAttributes, LabelHTMLAttributes, SelectHTMLAttributes, Te
 import { cn } from "../../lib/cn";
 
 const box =
-  "w-full rounded-md border border-line-strong bg-void/70 px-3 text-[13.5px] text-text placeholder:text-faint transition-colors hover:border-faint focus:border-star/60 focus:bg-void focus:outline-none";
+  "w-full rounded-md border border-line bg-void/70 px-3 text-[13.5px] text-text placeholder:text-faint transition-colors hover:border-line-strong focus:border-white/25 focus:bg-void focus:outline-none";
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn(box, "h-9", className)} {...props} />;
@@ -31,7 +31,7 @@ export function Switch({ checked, onChange, label, className }: { checked: boole
       onClick={onChange}
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
-        checked ? "border-star/60 bg-star/80" : "border-line-strong bg-raised",
+        checked ? "border-bright/60 bg-bright/85" : "border-line-strong bg-raised",
         className,
       )}
     >

@@ -2,6 +2,8 @@
 import type { Session } from "./schemas";
 
 export type SessionSummary = Pick<Session, "id" | "kind" | "title" | "phase" | "goalType" | "createdAt" | "updatedAt" | "reviewOf"> & {
+  /** Tính từ lượt AI và việc đang chờ người học, không lưu riêng trong file buổi. */
+  status: "running" | "error" | "waiting" | "idle";
   /** Số bước trong lộ trình và số bước đã học xong (0 khi chưa có lộ trình). */
   nodes: number;
   done: number;

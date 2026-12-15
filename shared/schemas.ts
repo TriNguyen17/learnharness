@@ -1,11 +1,15 @@
 // Mọi kiểu dữ liệu dùng chung giữa server và web. Object do model trả về dùng z.strictObject.
 import { z } from "zod";
+import { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS } from "./practice";
 
 // claude: gói thuê bao qua Claude Code. gemini: API key Google qua pi-ai (server/engines/pi.ts).
 export const EngineId = z.enum(["claude", "gemini"]);
 export type EngineId = z.infer<typeof EngineId>;
 export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type Effort = z.infer<typeof Effort>;
+/** Model và mức suy nghĩ riêng của buổi; null ở trường nào thì vai đó giữ giá trị trong Cài đặt. */
+export const SessionModel = z.strictObject({ model: z.string().min(1).nullable(), effort: Effort.nullable() });
+export type SessionModel = z.infer<typeof SessionModel>;
 export const ModelRef = z.strictObject({ engine: EngineId, model: z.string().nullable(), effort: Effort.nullable() });
 export type ModelRef = z.infer<typeof ModelRef>;
 export const RoleName = z.enum(["profiler", "prober", "planner", "teacher", "reader", "extractor", "coach", "carder", "reviewer", "researcher", "curriculum", "illustrator", "adapter"]);
@@ -44,6 +48,10 @@ export const Settings = z.strictObject({
     .default({ enabled: true, workMinutes: 25, breakMinutes: 5 }),
   /** Một model khác đọc soát từng bài giảng trước khi người học thấy. */
   reviewLectures: z.boolean().default(true),
+  /** Bắt đầu buổi học thì tự gửi vai tìm nguồn chạy nền (song song lúc đo hiểu biết), để lộ trình và bài giảng dựa trên nguồn đã kiểm. */
+  autoResearch: z.boolean().default(true),
+  /** Teacher được tự đề xuất minh họa (sơ đồ SVG hoặc demo tương tác) khi bài giảng cần; vẽ ở nền. */
+  autoIllustrate: z.boolean().default(true),
   enabledMethods: z.array(MethodId),
   /** Các phương pháp người dùng đã từng thấy; phương pháp mới thêm sau được bật sẵn một lần. */
   knownMethods: z.array(z.string()).default([]),
@@ -131,6 +139,7 @@ export const CoachTurn = z.strictObject({
   ]),
 });
 export type CoachTurn = z.infer<typeof CoachTurn>;
+export { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS };
 export const PracticeState = z.strictObject({
   claimIds: z.array(z.string()),
   level: z.number().int().min(1).max(5),
@@ -142,6 +151,12 @@ export const PracticeState = z.strictObject({
   exOffTrack: z.number().int(),
   /** Luyện xen kẽ nhiều môn/chủ đề (Rohrer). */
   interleave: z.boolean().default(false),
+  /** Trọng tâm người học muốn cho buổi luyện ("thiên về toán", "chỉ bài code"…). */
+  focus: z.string().max(MAX_PRACTICE_FOCUS).nullable().default(null),
+  /** Đề bài người học tự đưa (dán hoặc chép từ file); bài đầu tiên của buổi là đúng đề này. */
+  ownProblem: z.string().max(MAX_OWN_PROBLEM).nullable().default(null),
+  /** Buổi "Luyện tiếp" của bài tự đưa: đề đã làm ở buổi trước, nên bài đầu là bài mới cùng mảng, không lặp lại đề. */
+  ownShown: z.boolean().default(false),
 });
 export type PracticeState = z.infer<typeof PracticeState>;
 
@@ -154,7 +169,8 @@ export const ExtractTurn = z.strictObject({
     nodeId: z.string().nullable(),
   })),
   same: z.array(z.strictObject({ key: z.string(), id: z.string() })),
-  edges: z.array(z.strictObject({ from: z.string(), to: z.string() })),
+  /** Bước suy luận: các tiền đề cùng nhau dẫn tới kết luận (A ∧ B ⟹ C). */
+  inferences: z.array(z.strictObject({ premises: z.array(z.string()), conclusion: z.string() })),
 });
 export type ExtractTurn = z.infer<typeof ExtractTurn>;
 
@@ -170,7 +186,7 @@ export type ProbeTurn = z.infer<typeof ProbeTurn>;
 export const MaterialMeta = z.strictObject({
   id: z.string(),
   name: z.string(),
-  kind: z.enum(["text", "pdf", "docx", "slides", "ebook", "web", "code", "notebook", "image", "scan"]),
+  kind: z.enum(["text", "pdf", "docx", "document", "slides", "sheet", "ebook", "web", "code", "notebook", "image", "scan", "archive", "audio", "video"]),
   chars: z.number().int(),
   truncated: z.boolean(),
   addedAt: z.string(),
@@ -199,12 +215,17 @@ export type PlanTurn = z.infer<typeof PlanTurn>;
 export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]) });
 export type QuestionUpdate = z.infer<typeof QuestionUpdate>;
 
+export const IllustrateRequest = z.strictObject({ kind: z.enum(["svg", "demo"]), idea: z.string() });
+export type IllustrateRequest = z.infer<typeof IllustrateRequest>;
+
 /** Từng loại hành động của teacher, theo kind: mỗi lượt chỉ gửi cho engine các loại lượt đó được dùng. */
 export const TEACH_ACTIONS = {
   predict: z.strictObject({ kind: z.literal("predict"), nodeId: z.string(), question: Question }),
   explain: z.strictObject({
     kind: z.literal("explain"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
     method: MethodId.nullable(),
+    /** Teacher đề xuất vẽ minh họa cho bài giảng này (vẽ ở nền, không chặn người học); null khi chữ là đủ. */
+    illustrate: IllustrateRequest.nullable().default(null),
   }),
   advance: z.strictObject({
     kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
@@ -212,15 +233,23 @@ export const TEACH_ACTIONS = {
   }),
   explain_back: z.strictObject({ kind: z.literal("explain_back"), question: Question }),
   finish: z.strictObject({ kind: z.literal("finish"), feedback: z.string(), gaps: z.array(z.string()), nextSteps: z.array(z.string()) }),
+  reply: z.strictObject({ kind: z.literal("reply"), markdown: z.string(), illustrate: IllustrateRequest.nullable().default(null) }),
 };
 export const TeachAction = z.discriminatedUnion("kind", [
-  TEACH_ACTIONS.predict, TEACH_ACTIONS.explain, TEACH_ACTIONS.advance, TEACH_ACTIONS.explain_back, TEACH_ACTIONS.finish,
+  TEACH_ACTIONS.predict, TEACH_ACTIONS.explain, TEACH_ACTIONS.advance, TEACH_ACTIONS.explain_back, TEACH_ACTIONS.finish, TEACH_ACTIONS.reply,
 ]);
 export type TeachAction = z.infer<typeof TeachAction>;
 // questionUpdates nói về cả lượt nên nằm ở gốc, cạnh learnerModel: để trong action thì model hay đặt nhầm ra gốc, SDK bắt viết lại cả lượt.
 // check (câu kiểm tra sau bài giảng) cũng ở gốc vì cùng lý do: model hay đóng action ngay sau bài giảng dài rồi viết check ra ngoài.
 // Có giá trị khi action là explain, còn lại null.
-export const TeachTurn = z.strictObject({ learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable() });
+/**
+ * checkCorrect: điểm của câu kiểm tra mở người học vừa trả lời, do gia sư chấm theo câu trả lời, độc lập với việc giảng lại
+ * hay sang bước (sang bước dù vẫn sai thì false; hỏi thêm dù đã đúng thì true). Các lượt khác để null.
+ */
+export const TeachTurn = z.strictObject({
+  learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable(),
+  checkCorrect: z.boolean().nullable().default(null),
+});
 export type TeachTurn = z.infer<typeof TeachTurn>;
 
 export const Trait = z.strictObject({
@@ -246,7 +275,7 @@ export const Phase = z.enum(["interview", "probe", "report", "plan", "teach", "w
 export type Phase = z.infer<typeof Phase>;
 export const QuestionRole = z.enum(["profile", "probe", "predict", "check", "explain_back"]);
 export type QuestionRole = z.infer<typeof QuestionRole>;
-export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
+export const Expect = z.enum(["ask_or_done", "done", "plan", "predict", "explain", "explain_or_advance", "explain_back", "finish", "reply", "read", "extract", "exercise", "coach", "practice_finish", "card", "review", "research", "roadmap", "notes", "illustrate", "adapt"]);
 export type Expect = z.infer<typeof Expect>;
 
 export const OpenQuestion = z.strictObject({
@@ -263,6 +292,9 @@ export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question }),
   ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable() }),
   ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),
+  ev({ type: z.literal("learner_message"), text: z.string() }),
+  ev({ type: z.literal("teacher_reply"), markdown: z.string() }),
+  ev({ type: z.literal("agent_note"), role: RoleName, text: z.string() }),
   ev({
     type: z.literal("explanation"), nodeId: z.string(), markdown: z.string(), isRepair: z.boolean(), stepSummary: z.string(),
     method: MethodId.nullable(),
@@ -328,12 +360,18 @@ export const Session = z.strictObject({
   goal: z.string(),
   context: z.string(),
   goalType: GoalType,
+  /** Model và mức suy nghĩ riêng của buổi; file cũ dùng Cài đặt. */
+  modelOverride: SessionModel.nullable().default(null),
   /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
   reviewOf: z.string().nullable().default(null),
   /** Lúc buổi chuyển sang "xong", ghi một lần. Lịch ôn tính từ đây, không trôi theo các thao tác sau đó (ghi đồ thị, minh họa…). */
   completedAt: z.string().nullable().default(null),
   /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */
   graphedAt: z.string().nullable().default(null),
+  /** Rút mệnh đề giữa buổi: id của event cuối đã được ghi vào đồ thị. Lần rút sau (kể cả cuối buổi) chỉ lấy phần sau nó. */
+  graphedThrough: z.string().nullable().default(null),
+  /** Lúc vai tìm nguồn bắt đầu chạy nền cho buổi này; null khi không chạy. */
+  researchStartedAt: z.string().nullable().default(null),
   /** Trạng thái buổi luyện tập; null với buổi học và phỏng vấn. */
   practice: PracticeState.nullable().default(null),
   /** Nguồn đọc thêm đã tìm cho buổi này. */
@@ -351,6 +389,8 @@ export const Session = z.strictObject({
   completedNodeIds: z.array(z.string()),
   pending: z.strictObject({ role: QuestionRole, nodeId: z.string().nullable(), questions: z.array(Question) }).nullable(),
   openQuestions: z.array(OpenQuestion),
+  /** Id các tin nhắn người học chưa được đưa vào một lượt thành công. */
+  unreadMessages: z.array(z.string()).default([]),
   events: z.array(SessionEvent),
   turn: TurnState,
   usage: z.array(UsageEntry),
@@ -358,6 +398,7 @@ export const Session = z.strictObject({
 export type Session = z.infer<typeof Session>;
 
 export const LearnerInput = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("message"), text: z.string().max(4000) }),
   z.strictObject({ type: z.literal("answers"), answers: z.array(AnswerInput).max(10) }),
   z.strictObject({ type: z.literal("stop_probe") }),
   z.strictObject({ type: z.literal("stop_interview") }),

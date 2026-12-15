@@ -20,27 +20,39 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "@fontsource/be-vietnam-pro": "^5.3.1",
     "@fontsource/literata": "^5.3.1",
+    "@fugood/whisper.node": "1.2.0-rc.3",
     "@hono/node-server": "^2.1.11",
     "@mariozechner/pi-ai": "^0.73.1",
+    "7z-wasm": "^1.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "d3-force": "^3.0.1",
+    "ffmpeg-static": "5.3.0",
+    "heic-decode": "^2.1.0",
     "highlight.js": "^11.12.0",
     "hono": "^5.0.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.89.0",
     "mammoth": "^1.13.1",
+    "motion": "^15.0.2",
     "pdf-lib": "^1.17.1",
+    "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-force-graph-2d": "^1.29.3",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "sharp": "^0.35.6",
     "tailwind-merge": "^3.7.3",
     "ts-fsrs": "^6.0.1",
     "unpdf": "^3.0.0",
+    "word-extractor": "^1.0.4",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yauzl": "2.10.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -66,5 +78,8 @@
   },
   "overrides": {
     "katex": "$katex"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true
   }
 }

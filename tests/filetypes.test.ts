@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { expect, test } from "vitest";
-import { ACCEPT_ATTR, fileKind, isAccepted } from "../shared/filetypes";
+import { fileKind, isAccepted } from "../shared/filetypes";
 import { extractText, htmlToText, MaterialError } from "../server/materials";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -14,7 +14,6 @@ test("fileKind maps extensions to kinds, case-insensitively, and isAccepted reje
   expect(fileKind("photo.JPG")).toBe("image");
   expect(fileKind("data.csv")).toBe("text");
   expect(isAccepted("x.exe")).toBe(false);
-  expect(ACCEPT_ATTR).toContain(".pptx");
 });
 
 test("htmlToText drops script/style, keeps paragraph breaks and decodes entities", () => {

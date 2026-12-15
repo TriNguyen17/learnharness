@@ -55,11 +55,14 @@ test("extractText reads a minimal pdf and a minimal docx built in the test", asy
   expect(docx.text).toContain("Chương 2: Đạo hàm");
 });
 
-test("extractText rejects an unknown extension and an empty pdf with MaterialError messages in Vietnamese", async () => {
-  await expect(extractText("anh.png", enc("x"))).rejects.toThrow(MaterialError);
-  await expect(extractText("anh.png", enc("x"))).rejects.toThrow("Chưa hỗ trợ loại file .png");
+test("extractText leaves images to the reader and rejects an empty pdf and unrecognised bytes with MaterialError messages in Vietnamese", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  await expect(extractText("anh.png", png)).rejects.toThrow(MaterialError);
+  await expect(extractText("anh.png", png)).rejects.toThrow("anh.png là ảnh");
   await expect(extractText("scan.pdf", makePdf([]))).rejects.toThrow("Không lấy được chữ từ scan.pdf");
-  await expect(extractText("hong.pdf", enc("không phải pdf"))).rejects.toThrow(MaterialError);
+  await expect(extractText("hong.pdf", new Uint8Array([0, 1, 2, 3, 0, 9, 8]))).rejects.toThrow(MaterialError);
+  // Đuôi .pdf nhưng nội dung là chữ: đọc theo nội dung.
+  expect((await extractText("thuc-ra-la-chu.pdf", enc("Ghi chú về đạo hàm"))).kind).toBe("text");
 });
 
 test("extractText truncates at 400000 chars and sets truncated", async () => {

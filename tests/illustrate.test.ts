@@ -103,3 +103,27 @@ test("an illustration finishing while another request holds the session lock wai
   expect((await drawing).status).toBe(201);
   expect((await t.sessions.load("s1"))!.events.at(-1)!.type).toBe("illustration");
 });
+
+test("a learner's own request and chosen kind reach the illustrator; a drawing of the wrong kind is sent back", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-ill-"));
+  const prompts: string[] = [];
+  const outs = [
+    { kind: "svg", title: "t", caption: "c", content: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="2"/></svg>' },
+    { kind: "interactive", title: "SGD", caption: "Kéo learning rate", content: "<input type=range><script>1</script>" },
+  ];
+  const engine = new FakeEngine((req: EngineRequest) => { prompts.push(req.prompt); return outs.shift(); });
+  const sessions = new SessionStore(dir);
+  await sessions.save(makeSession({ id: "s1", phase: "done", events: [
+    { id: "ex1", at: "t", type: "explanation", nodeId: "a", markdown: "SGD đi theo gradient ngẫu nhiên.", isRepair: false, stepSummary: "s", method: null },
+  ] }));
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub: new SessionHub(), exporter: null });
+  const app = createApp({ orch, dir, hub: new SessionHub(), staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  const r = await app.request("/api/sessions/s1/illustrate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ eventId: "ex1", request: { kind: "demo", idea: "Demo SGD chỉnh được điểm xuất phát" } }) });
+  expect(r.status).toBe(201);
+  expect(prompts[0]).toContain("Người học yêu cầu");
+  expect(prompts[0]).toContain("Demo SGD chỉnh được điểm xuất phát");
+  // Lần đầu vẽ SVG trong khi cần demo: bị trả về và vẽ lại.
+  expect(prompts).toHaveLength(2);
+  const s = (await sessions.load("s1"))!;
+  expect(s.events.find((e) => e.type === "illustration")).toMatchObject({ kind: "interactive", forEventId: "ex1" });
+});

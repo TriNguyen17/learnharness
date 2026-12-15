@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Cpu, Library, Loader2, Power, TriangleAlert } from "lucide-react";
+import { Bot, CheckCircle2, Cpu, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
@@ -9,11 +9,14 @@ import { ErrorNote } from "../components/ErrorNote";
 import { ObsidianSyncRow } from "../components/ObsidianSync";
 import { requestShutdown } from "../components/Shutdown";
 import { PageHeader } from "../components/PageHeader";
+import { PromptEditor } from "../components/PromptEditor";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader, CardTitle } from "../components/ui/card";
 import { Input, Select, Switch } from "../components/ui/field";
 import { ROLE } from "../labels";
 import { cn } from "../lib/cn";
+import { COLOR_BY_KEY, PHYSICS_KEY, type ColorBy } from "../graphView";
+import { modelLabel } from "@/modelNames";
 
 // Kẹp số phút khi rời ô hoặc lúc lưu (kẹp ngay khi gõ thì không gõ được "15": gõ "1" đã bị đổi thành 5).
 const clampWork = (n: number) => Math.max(5, Math.min(120, Math.round(n) || 25));
@@ -86,10 +89,34 @@ function Row({ title, hint, children }: { title: string; hint?: ReactNode; child
   );
 }
 
+/** Mục "Đồ thị": chế độ tô màu mặc định và lực của đồ thị lưu trong trình duyệt, không cần bấm Lưu cài đặt. */
+function GraphSettings() {
+  const [colorBy, setColorBy] = useState<ColorBy>(() => (localStorage.getItem(COLOR_BY_KEY) === "subject" ? "subject" : "session"));
+  const [reset, setReset] = useState(false);
+  const pick = (c: ColorBy) => { setColorBy(c); try { localStorage.setItem(COLOR_BY_KEY, c); } catch { /* không lưu được thì thôi */ } };
+  return (
+    <div className="divide-y divide-line">
+      <Row title="Tô màu cụm" hint="Mỗi cụm trên đồ thị là một buổi học (hoặc ghi chú nhập), hay một môn học. Đổi được ngay ở thanh công cụ của đồ thị.">
+        <div role="radiogroup" aria-label="Tô màu cụm" className="flex gap-0.5 rounded-md border border-line p-0.5">
+          {([["session", "Theo buổi học"], ["subject", "Theo môn"]] as const).map(([c, label]) => (
+            <button key={c} type="button" role="radio" aria-checked={colorBy === c} onClick={() => pick(c)}
+              className={cn("h-7 cursor-pointer rounded px-2.5 font-mono text-[11px]", colorBy === c ? "bg-raised text-bright" : "text-muted hover:text-text")}>{label}</button>
+          ))}
+        </div>
+      </Row>
+      <Row title="Lực của đồ thị" hint="Các thanh trượt ở nút “Lực” trên đồ thị được nhớ trong trình duyệt. Khôi phục để về mặc định.">
+        <Button size="sm" onClick={() => { try { localStorage.removeItem(PHYSICS_KEY); } catch { /* bỏ qua */ } setReset(true); }}>{reset ? "Đã khôi phục" : "Khôi phục lực mặc định"}</Button>
+      </Row>
+    </div>
+  );
+}
+
 const SECTIONS = [
   { id: "system", label: "Hệ thống", icon: <Cpu /> },
   { id: "models", label: "Model AI", icon: <Bot /> },
   { id: "methods", label: "Phương pháp học", icon: <Library /> },
+  { id: "graph", label: "Đồ thị", icon: <Network /> },
+  { id: "prompts", label: "Prompt hệ thống", icon: <FileCode2 /> },
 ];
 
 export function Settings() {
@@ -181,6 +208,12 @@ export function Settings() {
               <Row title="Soát bài giảng" hint="Một model khác đọc lại từng bài giảng trước khi bạn thấy, sửa lỗi sai kiến thức. Tốn thêm một lượt AI mỗi bài.">
                 <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
               </Row>
+              <Row title="Tự tìm nguồn khi bắt đầu học" hint="Vừa tạo buổi học, AI tìm nguồn đáng tin trên web ở nền (trong lúc bạn trả lời câu dò), kiểm từng link, rồi lộ trình và bài giảng dựa trên các nguồn đó. Chủ đề học được gửi thành câu tìm kiếm; tốn thêm một lượt AI mỗi buổi. Chỉ chạy khi vai Tìm nguồn dùng Claude.">
+                <Switch checked={s.autoResearch} onChange={() => update({ ...s, autoResearch: !s.autoResearch })} label="Tự tìm nguồn khi bắt đầu học" />
+              </Row>
+              <Row title="Gia sư tự đề xuất minh họa" hint="Khi một hình giúp hiểu hơn chữ, gia sư đề xuất sơ đồ hoặc demo tương tác và AI vẽ ở nền; bạn vẫn học tiếp trong lúc chờ. Tốn thêm một lượt AI mỗi minh họa.">
+                <Switch checked={s.autoIllustrate} onChange={() => update({ ...s, autoIllustrate: !s.autoIllustrate })} label="Gia sư tự đề xuất minh họa" />
+              </Row>
               {ROLES.map((r) => (
                 <Row key={r} title={ROLE[r].label} hint={ROLE[r].hint}>
                   <div className="grid grid-cols-3 gap-3">
@@ -192,7 +225,7 @@ export function Settings() {
                       {(Object.keys(ENGINE_LABEL) as EngineId[]).map((x) => <option key={x} value={x} disabled={r === "researcher" && x !== "claude"}>{ENGINE_LABEL[x]}</option>)}
                     </Select>
                     <Select aria-label={`Model cho ${ROLE[r].label}`} value={s.roles[r].model ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], model: e.target.value || null } } })}>
-                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m || "mặc định"}</option>)}
+                      {(models[s.roles[r].engine].includes(s.roles[r].model ?? "") ? models[s.roles[r].engine] : [s.roles[r].model ?? "", ...models[s.roles[r].engine]]).map((m) => <option key={m} value={m}>{m ? modelLabel(m) : "mặc định"}</option>)}
                     </Select>
                     <Select aria-label={`Mức suy nghĩ cho ${ROLE[r].label}`} value={s.roles[r].effort ?? ""} onChange={(e) => update({ ...s, roles: { ...s.roles, [r]: { ...s.roles[r], effort: (e.target.value || null) as Effort | null } } })}>
                       {s.roles[r].effort === null && <option value="">mặc định</option>}
@@ -221,9 +254,19 @@ export function Settings() {
               })}
             </ul>
           </Card>
+
+          <Card id="graph" className="scroll-mt-8">
+            <CardHeader icon={<Network />} meta="Lưu trong trình duyệt"><CardTitle>Đồ thị</CardTitle></CardHeader>
+            <GraphSettings />
+          </Card>
+
+          <Card id="prompts" className="scroll-mt-8">
+            <CardHeader icon={<FileCode2 />} meta="Lưu riêng từng prompt, không cần bấm Lưu cài đặt"><CardTitle>Prompt hệ thống</CardTitle></CardHeader>
+            <PromptEditor />
+          </Card>
         </div>
       </div>
-      <div className={cn("fixed right-0 bottom-0 left-[240px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
+      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
         <div className="mx-auto flex max-w-[1240px] items-center justify-end gap-4 px-10 py-3">
           {saved ? <span className="flex items-center gap-1.5 text-[13px] text-good"><CheckCircle2 className="size-4" />Đã lưu</span> : <span className="text-[13px] text-muted">Có thay đổi chưa lưu</span>}
           <Button variant="primary" onClick={save} disabled={saving || !dirty}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>

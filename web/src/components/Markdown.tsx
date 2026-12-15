@@ -6,6 +6,7 @@ import remarkMath from "remark-math";
 import type { Components } from "react-markdown";
 import { memo } from "react";
 import { cn } from "../lib/cn";
+import { fixMathEscapes } from "../mathText";
 
 // Không tải ảnh từ ngoài: tài liệu tải lên có thể chứa lệnh khiến AI chèn ảnh dùng để gửi dữ liệu ra ngoài.
 const components: Components = {
@@ -23,7 +24,7 @@ export const Markdown = memo(function Markdown({ children, className }: { childr
   return (
     <div className={cn("prose-lesson", className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[KATEX as never, rehypeHighlight]} components={components}>
-        {children}
+        {fixMathEscapes(children)}
       </ReactMarkdown>
     </div>
   );
@@ -34,7 +35,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({ children, className
   return (
     <span className={cn("[&_p]:inline [&_.katex]:text-[1.02em]", className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[KATEX as never]} components={components}>
-        {children}
+        {fixMathEscapes(children)}
       </ReactMarkdown>
     </span>
   );

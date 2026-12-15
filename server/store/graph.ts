@@ -17,8 +17,9 @@ const Claim = z.strictObject({
 const GraphFile = z.strictObject({
   version: z.literal(1),
   claims: z.array(Claim),
-  edges: z.array(z.strictObject({ from: z.string(), to: z.string() })),
+  edges: z.array(z.strictObject({ from: z.string(), to: z.string(), inf: z.string().optional() })),
   notes: z.record(z.string(), z.string()).default({}),
+  ops: z.array(z.string()).optional(),
 });
 
 /** Đồ thị tri thức chung của mọi buổi học, lưu ở <dir>/graph.json; ghi tuần tự. */

@@ -1,16 +1,48 @@
-import { Check, FileText, Loader2, Paperclip, X } from "lucide-react";
+import { Check, FileText, Loader2, Network, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { plainMath, topoOrder } from "../../../../shared/plan";
+import { graphWindow, plainMath, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
-import { ACCEPT_ATTR, KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION } from "../../../../shared/filetypes";
+import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION, isMediaFile } from "../../../../shared/filetypes";
 import { api } from "../../api";
 import { useDropTarget, useUploader } from "../../drop";
+import { transcribeMedia } from "../../media";
 import { UploadQueue } from "../UploadQueue";
 import { SourceList } from "../Sources";
 import { cn } from "../../lib/cn";
 import { InlineMarkdown } from "../Markdown";
 
 type Status = "done" | "current" | "todo";
+
+/**
+ * Ghi phần đã học tới giờ vào đồ thị tri thức khi buổi còn đang dạy. Cuối buổi app vẫn tự ghi nốt phần còn lại.
+ * Chỉ bấm được khi có bài giảng mới từ lần ghi trước và không có lượt nào đang chạy hay đang lỗi.
+ */
+function GraphSoFar({ s }: { s: Session }) {
+  const [err, setErr] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  if (s.kind !== "learn" || (s.phase !== "teach" && s.phase !== "wrapup")) return null;
+  // Cùng cửa sổ với server: chỉ các bước đã học xong; bước đang học dở ghi được khi xong.
+  const w = graphWindow(s);
+  const fresh = s.events.slice(w.start, w.end).filter((e) => e.type === "explanation").length;
+  const inProgress = s.events.slice(w.end).some((e) => e.type === "explanation");
+  const running = s.turn.status === "running" && s.turn.role === "extractor";
+  return (
+    <div className="mt-3 flex flex-col gap-1.5">
+      <button type="button" disabled={!fresh || s.turn.status !== "idle" || asked}
+        onClick={async () => { setAsked(true); setErr(null); try { await api.extract(s.id); } catch (e) { setErr((e as Error).message); } finally { setAsked(false); } }}
+        className="flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-1.5 text-xs text-muted transition-colors hover:border-star/50 hover:text-text disabled:cursor-default disabled:opacity-50 disabled:hover:border-line-strong disabled:hover:text-muted">
+        {running || asked ? <Loader2 className="size-3.5 animate-spin" /> : <Network className="size-3.5" />}
+        {running ? "Đang rút mệnh đề phần đã học…" : "Ghi phần đã học vào đồ thị"}
+      </button>
+      <p className="text-[11px] text-faint">
+        {fresh
+          ? s.graphedThrough ? `${fresh} bài giảng mới chưa ghi.` : "Cuối buổi app tự ghi; bấm để ghi sớm các bước đã học xong và luyện ngay."
+          : inProgress ? "Bước đang học sẽ ghi được khi bạn học xong bước đó." : s.graphedThrough ? "Đã ghi hết phần đã học." : "Cuối buổi app tự ghi vào đồ thị."}
+      </p>
+      {err && <p className="text-[11px] text-bad">{err}</p>}
+    </div>
+  );
+}
 const statusOf = (s: Session, id: string): Status => (s.completedNodeIds.includes(id) ? "done" : s.currentNodeId === id ? "current" : "todo");
 
 /** Lộ trình vẽ thành chòm sao: hàng theo độ sâu phụ thuộc, nút đã học sáng, nút đang học vàng. */
@@ -51,8 +83,8 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
           <g key={n.id}>
             <title>{`${plainMath(n.title)}\n${plainMath(n.summary)}`}</title>
             {st === "current" && <circle cx={p.x} cy={p.y} r={17} fill="url(#glow)" className="plan-glow" />}
-            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} stroke={st === "todo" ? "#535a67" : "none"} strokeWidth={1.2} />
-            <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" fill={st === "todo" ? "#535a67" : st === "current" ? "#d9dde4" : "#7a8291"} fontFamily="Be Vietnam Pro, sans-serif">
+            <circle cx={p.x} cy={p.y} r={st === "current" ? 6 : st === "done" ? 4.5 : 3.5} fill={st === "current" ? "#d2a85b" : st === "done" ? "#bfc4cd" : "#0d0f13"} className={st === "todo" ? "stroke-faint" : undefined} strokeWidth={1.2} />
+            <text x={p.x} y={p.above ? p.y - 11 : p.y + 19} textAnchor="middle" fontSize="10.5" className={st === "todo" ? "fill-faint" : st === "current" ? "fill-bright" : "fill-muted"} fontFamily="Be Vietnam Pro, sans-serif">
               {(() => { const t = plainMath(n.title); return t.length > p.chars ? `${t.slice(0, p.chars - 1)}…` : t; })()}
             </text>
           </g>
@@ -62,20 +94,25 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** Một mục của cột phải; mặc định thu gọn (chỉ lộ trình mở sẵn) để cột gọn như video. */
+function Section({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
   return (
-    <section className="border-b border-line px-5 py-4">
-      <h3 className="mb-2.5 text-xs text-faint">{title}</h3>
-      {children}
-    </section>
+    <details open={open} className="group border-b border-line px-4 py-3">
+      <summary className="label-mono flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
+        <span className="inline-block transition-transform group-open:rotate-90">›</span>{title}
+      </summary>
+      <div className="mt-2.5">{children}</div>
+    </details>
   );
 }
 
 function MaterialsPanel({ s }: { s: Session }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const up = useUploader((f) => {
-    if (f.size > MAX_FILE_MB * 1024 * 1024) return Promise.reject(new Error(`Lớn hơn ${MAX_FILE_MB} MB.`));
+  const up = useUploader(async (f, report, signal) => {
+    // Âm thanh/video: chép lời trên máy (vài phút) rồi mới thêm bản chép lời làm tài liệu.
+    if (isMediaFile(f.name, f.type)) return api.addMaterialFromJob(s.id, await transcribeMedia(f, report, signal));
+    if (f.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`Lớn hơn ${MAX_FILE_MB} MB.`);
     return api.addMaterial(s.id, f);
   });
   const closed = s.turn.status === "running" || s.phase === "done" || s.kind !== "learn";
@@ -108,12 +145,12 @@ function MaterialsPanel({ s }: { s: Session }) {
           ))}
         </ul>
       )}
-      <UploadQueue items={up.items} onDismiss={up.dismiss} className="mb-2" />
+      <UploadQueue items={up.items} onDismiss={up.dismiss} onCancel={up.cancel} className="mb-2" />
       <button type="button" disabled={closed || room <= 0} onClick={() => input.current?.click()} className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-muted hover:text-text disabled:cursor-default disabled:opacity-40">
         {up.busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />}
         Đính kèm hoặc thả file vào đây
       </button>
-      <input ref={input} type="file" multiple accept={ACCEPT_ATTR} hidden onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+      <input ref={input} type="file" multiple hidden onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       {error && <p className="mt-2 text-xs text-bad">{error}</p>}
     </Section>
   );
@@ -124,11 +161,11 @@ export function PlanPanel({ s }: { s: Session }) {
   const open = s.openQuestions.filter((q) => q.status !== "answered");
   const order = plan ? topoOrder(plan.nodes) : [];
   return (
-    <aside className="flex h-screen w-[360px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#090a0d]">
+    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
       {plan ? (
         <>
           <Section title="Bức tranh lớn"><p className="font-serif text-[14.5px] leading-relaxed text-text"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
-          <Section title="Lộ trình">
+          <Section title="Lộ trình" open>
             <div className="mb-3 flex items-center gap-3">
               <div className="h-1 flex-1 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-star/80 transition-[width] duration-500" style={{ width: `${(s.completedNodeIds.length / Math.max(1, plan.nodes.length)) * 100}%` }} /></div>
               <span className="tabular text-xs text-muted">{s.completedNodeIds.length}/{plan.nodes.length}</span>
@@ -154,6 +191,7 @@ export function PlanPanel({ s }: { s: Session }) {
                 );
               })}
             </ol>
+            <GraphSoFar s={s} />
           </Section>
           <Section title="Học cách học chủ đề này">
             <dl className="flex flex-col gap-2 text-sm">
@@ -166,15 +204,15 @@ export function PlanPanel({ s }: { s: Session }) {
           </Section>
         </>
       ) : (
-        <Section title="Lộ trình"><p className="text-sm text-muted">{s.kind === "profile" ? "Buổi phỏng vấn không có lộ trình." : "Lộ trình sẽ hiện ở đây sau khi AI đo xong hiểu biết của bạn."}</p></Section>
+        <Section title="Lộ trình" open><p className="text-sm text-muted">{s.kind === "profile" ? "Buổi phỏng vấn không có lộ trình." : "Lộ trình sẽ hiện ở đây sau khi AI đo xong hiểu biết của bạn."}</p></Section>
       )}
-      <Section title={`Câu hỏi đang mở (${open.length})`}>
+      <Section title={`Câu hỏi đang mở (${open.length})`} open={open.length > 0}>
         {open.length ? (
           <ul className="flex flex-col gap-1.5 text-sm">{open.map((q) => <li key={q.id} className="flex gap-2"><span className="text-nebula">?</span><span className={cn(q.status === "parked" && "text-muted")}>{q.text}{q.status === "parked" ? " (để sau)" : ""}</span></li>)}</ul>
         ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}
       </Section>
       {s.kind === "learn" && <MaterialsPanel s={s} />}
-      {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact /></Section>}
+      {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact background={!!s.researchStartedAt} /></Section>}
     </aside>
   );
 }

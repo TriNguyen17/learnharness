@@ -18,10 +18,10 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
   session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
   expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
 });
-const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null): TeachTurn =>
-  ({ learnerModel: "lm mới", questionUpdates, action, check });
+const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null, checkCorrect: boolean | null = null): TeachTurn =>
+  ({ learnerModel: "lm mới", questionUpdates, action, check, checkCorrect });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
-  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", ...over,
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, ...over,
 });
 const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
   kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), ...over,
@@ -98,10 +98,34 @@ test("each teacher turn gets a schema with only the action kinds that turn may u
   expect(kinds("explain_or_advance")).toEqual(["explain", "advance"]);
   expect(kinds("explain_back")).toEqual(["explain_back"]);
   expect(kinds("finish")).toEqual(["finish"]);
+  expect(kinds("reply")).toEqual(["reply"]);
   // Lượt chỉ giảng thì câu kiểm tra ở gốc là bắt buộc; lượt có thể sang bước mới thì được null.
   expect(teacher.schemaFor!("explain").safeParse(turn(explain(), [], null)).success).toBe(false);
   expect(teacher.schemaFor!("explain_or_advance").safeParse(turn(advance(), [], null)).success).toBe(true);
   expect(teacher.schemaFor!("explain").safeParse(turn(advance())).success).toBe(false);
+});
+
+test("expect reply: nonempty markdown up to 4000 chars; illustrate defaults to null", () => {
+  const c = ctx(teachSession(), "reply");
+  const reply = (markdown: string) => turn({ kind: "reply", markdown, illustrate: null });
+  expect(teacher.check(c, reply("Trả lời"))).toEqual([]);
+  expect(teacher.check(c, reply(" \n ")).length).toBeGreaterThan(0);
+  expect(teacher.check(c, reply("x".repeat(4000)))).toEqual([]);
+  expect(teacher.check(c, reply("x".repeat(4001))).length).toBeGreaterThan(0);
+  expect(teacher.check(c, turn(explain())).length).toBeGreaterThan(0);
+  expect(teacher.schemaFor!("reply").parse({ ...reply("Trả lời"), action: { kind: "reply", markdown: "Trả lời" } }).action).toMatchObject({ illustrate: null });
+});
+
+test("apply reply appends teacher_reply without changing pending, phase or progress", () => {
+  const s = teachSession({ pending: { role: "check", nodeId: "a", questions: [choiceQ()] } });
+  const r = teacher.apply(ctx(s, "reply"), turn({ kind: "reply", markdown: "Trả lời", illustrate: null }));
+  expect(r.session.events.at(-1)).toMatchObject({ type: "teacher_reply", markdown: "Trả lời" });
+  expect(r.session.pending).toEqual(s.pending);
+  expect(r.session.phase).toBe(s.phase);
+  expect(r.session.currentNodeId).toBe(s.currentNodeId);
+  expect(r.session.completedNodeIds).toEqual(s.completedNodeIds);
+  expect(r.session.learnerModel).toBe("lm mới");
+  expect(r.next).toBeNull();
 });
 
 test("apply predict: question event role 'predict', pending role 'predict'", () => {
@@ -133,7 +157,35 @@ test("apply advance (not last): node_done event, completedNodeIds grows, current
   expect(r.next).toBeNull();
 });
 
-test("an open check is graded by the teacher's decision: advance marks the answer correct, a repair marks it wrong", () => {
+test("an open check is graded by checkCorrect, not by whether the teacher moves on or explains again", () => {
+  const withOpenCheck = (): Session => teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
+  ] });
+  // Vẫn sai sau nhiều lần giảng lại, gia sư cho sang bước để khỏi kẹt: câu trả lời vẫn là sai.
+  const movedOn = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(advance(), [], null, false));
+  expect(movedOn.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
+  // Đúng nhưng trả lời quá nhanh, gia sư hỏi thêm cho chắc: câu trả lời vẫn là đúng.
+  const askedMore = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(explain({ isRepair: true }), [], choiceQ(), true));
+  expect(askedMore.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: true });
+});
+
+test("the turn right after an open check must grade it in checkCorrect; a choice check or an open 'Không biết' needs no grade", () => {
+  const open = (a: Partial<Parameters<typeof answer>[0]> = { text: "giải thích" }): Session => teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", ...a }), correct: null },
+  ] });
+  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance())).join()).toMatch(/checkCorrect/);
+  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance(), [], null, true))).toEqual([]);
+  expect(teacher.check(ctx(open({ dontKnow: true, text: null }), "explain_or_advance"), turn(advance()))).toEqual([]);
+  const choice = teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: 1 }), correct: true },
+  ] });
+  expect(teacher.check(ctx(choice, "explain_or_advance"), turn(advance()))).toEqual([]);
+});
+
+test("without checkCorrect (older output), an open check falls back to the teacher's decision: advance marks the answer correct, a repair marks it wrong", () => {
   const withOpenCheck = (): Session => teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
@@ -283,4 +335,27 @@ test("the teacher sees how long the learner took to answer", () => {
     { id: "ans", at: "2026-12-10T09:00:30.000Z", type: "answer", answer: answer({ questionId: "c1", choiceIndex: 1, confidence: 90 }), correct: true },
   ] });
   expect(teacher.prompt(ctx(s, "explain_or_advance"))).toContain("Thời gian từ lúc câu hỏi hiện tới lúc gửi: 30 giây");
+});
+
+test("the explain_or_advance task asks for checkCorrect only after an open check", () => {
+  const open = teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
+  ] });
+  expect(teacher.prompt(ctx(open, "explain_or_advance"))).toContain("checkCorrect");
+  const choice = teachSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
+    { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: 1 }), correct: true },
+  ] });
+  expect(teacher.prompt(ctx(choice, "explain_or_advance"))).not.toContain("checkCorrect");
+});
+
+test("the teacher prompt names every root field of the JSON it must return", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { TeachTurn: schema } = await import("../shared/schemas");
+  const md = await readFile(new URL("../server/prompts/vi/teacher.md", import.meta.url), "utf8");
+  const line = md.split("\n").find((l) => l.startsWith("Gốc JSON có đúng"))!;
+  const keys = Object.keys(schema.shape);
+  expect(line).toContain(`${keys.length} trường`);
+  for (const k of keys) expect(line).toContain(`\`${k}\``);
 });

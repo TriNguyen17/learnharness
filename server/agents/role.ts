@@ -31,7 +31,7 @@ export type RoleContext = {
   practice?: { claims: Claim[]; premises: Claim[] };
 };
 
-export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis; extraction?: Extraction; practiceResult?: { claimIds: string[]; correct: boolean } };
+export type ApplyResult = { session: Session; next: { role: RoleName; expect: Expect } | null; profile?: ProfileSynthesis; extraction?: Extraction; practiceResult?: { claimIds: string[]; correct: boolean; exerciseId: string } };
 
 export interface Role<T> {
   name: RoleName;

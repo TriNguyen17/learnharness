@@ -28,12 +28,24 @@ const Card = z.strictObject({
   srs: SrsSchema,
   createdAt: z.string(),
   updatedAt: z.string(),
+  /**
+   * Kết quả ôn chưa ghi vào đồ thị: lưu cùng lần chấm, xóa khi đồ thị đã nhận. Ghi đồ thị lỗi (hay server tắt giữa chừng) thì
+   * lần chấm lại bị từ chối, hay lần khởi động sau, ghi nốt đúng kết quả này (mã thao tác op không cho cộng hai lần).
+   */
+  pending: z.array(z.strictObject({ op: z.string(), claimId: z.string(), correct: z.boolean() })).default([]),
 });
 export type Card = z.infer<typeof Card> & { srs: Srs };
 const CardsFile = z.strictObject({ version: z.literal(1), cards: z.array(Card) });
 
 export class CardNotFound extends Error {
   constructor() { super("Không tìm thấy thẻ."); }
+}
+
+/** Thẻ đã được chấm sau lúc người học xem nó (bấm lại, hay chấm ở tab khác). */
+export class ReviewConflict extends Error {
+  constructor() {
+    super("Thẻ này vừa được chấm rồi (lần bấm trước, hay ở tab khác); không chấm thêm lần nữa.");
+  }
 }
 
 /** Thẻ ôn do người học tự viết, lưu ở <dir>/cards.json; ghi tuần tự. */
@@ -63,7 +75,7 @@ export class CardStore {
     const now = new Date();
     const c: Card = {
       id: randomUUID().replace(/-/g, "").slice(0, 16), subjectId, claimId: i.claimId ?? null, sessionId: i.sessionId ?? null,
-      kind: i.kind, front: i.front, back: i.back, srs: newSrs(now), createdAt: now.toISOString(), updatedAt: now.toISOString(),
+      kind: i.kind, front: i.front, back: i.back, srs: newSrs(now), createdAt: now.toISOString(), updatedAt: now.toISOString(), pending: [],
     };
     return this.change((cards) => { cards.push(c); return c; });
   }
@@ -85,13 +97,27 @@ export class CardStore {
     });
   }
 
-  review(id: string, rating: Rating, now = new Date()): Promise<Card> {
+  /**
+   * Chấm một lần ôn. expectReps: số lần ôn của thẻ lúc người học xem nó; thẻ đã được chấm từ đó (bấm lại sau lỗi mạng, hay
+   * tab khác) thì ném ReviewConflict, không chấm thêm lần nữa.
+   */
+  review(id: string, rating: Rating, now = new Date(), expectReps?: number): Promise<Card> {
     return this.change((cards) => {
       const c = cards.find((x) => x.id === id);
       if (!c) throw new CardNotFound();
+      if (expectReps !== undefined && c.srs.reps !== expectReps) throw new ReviewConflict();
       c.srs = rateSrs(c.srs, rating, now);
       c.updatedAt = now.toISOString();
+      if (c.claimId) c.pending = [...(c.pending ?? []), { op: `review:${c.id}:${c.srs.reps}`, claimId: c.claimId, correct: rating >= 3 }];
       return c;
+    });
+  }
+
+  /** Đồ thị đã nhận kết quả ôn op của thẻ: bỏ khỏi danh sách chờ. */
+  settled(id: string, op: string): Promise<void> {
+    return this.change((cards) => {
+      const c = cards.find((x) => x.id === id);
+      if (c) c.pending = (c.pending ?? []).filter((x) => x.op !== op);
     });
   }
 

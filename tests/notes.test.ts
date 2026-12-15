@@ -29,7 +29,7 @@ async function setup(respond?: (req: EngineRequest) => unknown) {
     const labels = [...req.prompt.matchAll(/^## \[(n\d+)\]/gm)].map((m) => m[1]);
     return {
       claims: labels.map((l, i) => ({ key: `k${i + 1}`, text: `Mệnh đề từ ${l}`, kind: "concept", nodeId: l })),
-      same: [], edges: labels.length > 1 ? [{ from: "k2", to: "k1" }] : [],
+      same: [], inferences: labels.length > 1 ? [{ premises: ["k2"], conclusion: "k1" }] : [],
     };
   }));
   const hub = new SessionHub();
@@ -97,8 +97,8 @@ test("notes written on Windows (CRLF, BOM) lose their YAML frontmatter before go
 test("an import with empty claims or duplicate keys is sent back to the model instead of being written", async () => {
   let n = 0;
   const t = await setup(() => (++n === 1
-    ? { claims: [{ key: "k1", text: "  ", kind: "concept", nodeId: "n1" }, { key: "k1", text: "Trùng key", kind: "fact", nodeId: "n1" }], same: [], edges: [{ from: "k1", to: "k1" }] }
-    : { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], edges: [] }));
+    ? { claims: [{ key: "k1", text: "  ", kind: "concept", nodeId: "n1" }, { key: "k1", text: "Trùng key", kind: "fact", nodeId: "n1" }], same: [], inferences: [{ premises: ["k1"], conclusion: "k1" }] }
+    : { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], inferences: [] }));
   const r = await (await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null })).json();
   expect(r.added).toBe(1);
   expect(t.engine.calls).toHaveLength(2);
@@ -111,7 +111,7 @@ test("a subject deleted while its notes are being read is not written onto the n
   let subjectId = "";
   t = await setup(async () => {
     expect((await t.json("DELETE", `/api/subjects/${subjectId}`)).status).toBe(200);
-    return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], edges: [] };
+    return { claims: [{ key: "k1", text: "Đạo hàm là độ dốc tức thời", kind: "concept", nodeId: "n1" }], same: [], inferences: [] };
   });
   subjectId = (await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json()).id;
   expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId })).status).toBe(200);

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { effectivePrompt, onPromptsChanged } from "../prompt-files";
 import type { MethodId, RoleName } from "../../shared/schemas";
 import { METHODS, renderMethodCard, type MethodPhase } from "../methods/catalog";
 
@@ -28,14 +28,19 @@ const GRADED_CHOICE = new Set<RoleName>(["prober", "teacher"]);
 const METHOD_FIELD = new Set<RoleName>(["prober", "profiler", "teacher"]);
 
 const cache = new Map<string, string>();
+// Người học sửa prompt trong Cài đặt: bỏ cache để lượt sau dùng bản mới.
+onPromptsChanged(() => cache.clear());
 async function doc(name: string): Promise<string> {
   let text = cache.get(name);
   if (text === undefined) {
-    text = await readFile(new URL(`../prompts/vi/${name}.md`, import.meta.url), "utf8");
+    text = await effectivePrompt(name);
     cache.set(name, text);
   }
   return text;
 }
+
+/** Lời dặn riêng cho việc đọc chữ trên khung hình video (vẫn chạy bằng model của vai "reader"). */
+export const framesPrompt = () => doc("frames");
 
 /** shared.md + <role>.md + các thẻ phương pháp đang bật có phase khớp vai trò. */
 export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Promise<string> {

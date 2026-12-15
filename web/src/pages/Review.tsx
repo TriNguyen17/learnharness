@@ -8,6 +8,8 @@ import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/field";
 import { libraryChanged } from "../library";
 import { cn } from "../lib/cn";
+import { loadState } from "../lib/loadState";
+import { isControl, isTyping } from "../lib/keys";
 import { go } from "../router";
 
 const RATINGS = [
@@ -34,7 +36,8 @@ export function ReviewPage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.dueCards().then(setQueue).catch((e) => setError((e as Error).message)); }, []);
+  const loadQueue = () => { setError(null); api.dueCards().then(setQueue).catch((e) => setError((e as Error).message)); };
+  useEffect(loadQueue, []);
   const card = queue?.[0];
 
   const rate = async (r: 1 | 2 | 3 | 4) => {
@@ -42,7 +45,18 @@ export function ReviewPage() {
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.reviewCard(card.id, r);
+      const updated = await api.reviewCard(card.id, r, card.srs.reps).catch((e: Error & { status?: number }) => {
+        // Thẻ đã được chấm (lần bấm trước tưởng lỗi, hay tab khác): coi như xong thẻ này, sang thẻ kế.
+        if (e.status === 409) return null;
+        throw e;
+      });
+      if (!updated) {
+        setShown(false);
+        setAttempt("");
+        setQueue((q) => (q ? q.slice(1) : q));
+        libraryChanged();
+        return;
+      }
       setDone((n) => n + 1);
       setShown(false);
       setAttempt("");
@@ -59,9 +73,10 @@ export function ReviewPage() {
     const key = (e: KeyboardEvent) => {
       // Phím gõ vào ô nhập (kể cả ô tìm nhanh Ctrl+F/Ctrl+K) hay trong hộp thoại đang mở không phải để lật hay chấm thẻ.
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (isTyping(el)) return;
       if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
-      if (!shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setShown(true); }
+      // Enter/Space trên nút hay link (Về danh sách thẻ…) là bấm nút đó, không lật thẻ.
+      if (!shown && (e.key === " " || e.key === "Enter") && !isControl(el)) { e.preventDefault(); setShown(true); }
       // Đang gửi thì bỏ qua phím: bấm hai lần không chấm một thẻ hai lần.
       if (shown && !busy && ["1", "2", "3", "4"].includes(e.key)) void rate(Number(e.key) as 1 | 2 | 3 | 4);
     };
@@ -77,7 +92,8 @@ export function ReviewPage() {
         <Button size="sm" variant="ghost" onClick={() => go("/cards")}>Về danh sách thẻ</Button>
       </div>
       <ErrorNote message={error} />
-      {!queue ? <p className="flex items-center gap-2 text-muted"><Loader2 className="size-4 animate-spin" />Đang tải…</p> : !card ? (
+      {loadState(queue, error) === "error" ? <div><Button variant="ghost" onClick={loadQueue}>Thử lại</Button></div>
+        : !queue ? <p className="flex items-center gap-2 text-muted"><Loader2 className="size-4 animate-spin" />Đang tải…</p> : !card ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface px-6 py-16 text-center">
           <CheckCircle2 className="size-9 text-good" />
           <p className="text-[16px] font-medium text-bright">{done ? `Xong ${done} thẻ. Hết thẻ đến hạn hôm nay.` : "Chưa có thẻ nào đến hạn."}</p>

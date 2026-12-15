@@ -10,7 +10,7 @@ import { Orchestrator } from "../server/orchestrator";
 import { getStatus } from "../server/status";
 import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
-import { loadSettings } from "../server/store/settings";
+import { loadSettings, saveSettings } from "../server/store/settings";
 import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
@@ -30,6 +30,105 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   return { dir, app, orch, json, sessions, hub, engine };
 }
 const goal = { goal: "Hiểu đạo hàm", context: "", goalType: "deep" };
+
+test("PUT /api/sessions/:id/model persists and clears an override, and refuses unknown models", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession());
+  const model = { model: "sonnet", effort: "low" };
+  const r = await t.json("PUT", "/api/sessions/s1/model", { model });
+  expect(r.status).toBe(200);
+  expect((await r.json()).modelOverride).toEqual(model);
+  expect((await t.sessions.load("s1"))?.modelOverride).toEqual(model);
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: { ...model, model: "gpt-5" } })).status).toBe(400);
+  expect((await t.sessions.load("s1"))?.modelOverride).toEqual(model);
+  const cleared = await t.json("PUT", "/api/sessions/s1/model", { model: null });
+  expect(cleared.status).toBe(200);
+  expect((await cleared.json()).modelOverride).toBeNull();
+  expect((await t.sessions.load("s1"))?.modelOverride).toBeNull();
+});
+
+test("PUT /api/sessions/:id/model rejects malformed bodies and unknown sessions", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession());
+  for (const payload of [{}, { model: {} }, { model: { model: "", effort: "low" } }, { model: { model: "opus", effort: "invalid" } }, { model: null, extra: true }]) {
+    expect((await t.json("PUT", "/api/sessions/s1/model", payload)).status).toBe(400);
+  }
+  expect((await t.json("PUT", "/api/sessions/missing/model", { model: null })).status).toBe(404);
+});
+
+test("profile sessions refuse an override because they have no main roles", async () => {
+  const t = await setup();
+  await t.sessions.save(makeSession({ kind: "profile" }));
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: { model: "sonnet", effort: "low" } })).status).toBe(400);
+  expect((await t.json("PUT", "/api/sessions/s1/model", { model: null })).status).toBe(200);
+});
+
+test("PUT /api/sessions/:id/model returns 409 during a turn without changing the session", async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const inEngine = new Promise<void>((r) => { entered = r; });
+  const gate = new Promise<void>((r) => { release = r; });
+  const t = await setup(async () => { entered(); await gate; return { learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }; });
+  const s = await t.orch.createLearnSession(goal as Parameters<Orchestrator["createLearnSession"]>[0]);
+  await inEngine;
+  try {
+    expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "haiku", effort: "low" } })).status).toBe(409);
+    expect((await t.sessions.load(s.id))?.modelOverride).toBeNull();
+  } finally {
+    release();
+    await t.orch.idle(s.id);
+  }
+});
+
+test("session model validation refuses a model no main role's engine has (learn: prober/planner/teacher; practice: coach)", async () => {
+  const t = await setup();
+  const settings = await loadSettings(t.dir);
+  const gem = { engine: "gemini", model: "gemini-2.5-pro", effort: "high" } as const;
+  await saveSettings(t.dir, { ...settings, roles: { ...settings.roles, prober: gem, planner: gem, teacher: gem, coach: gem } });
+  await t.sessions.save(makeSession());
+  await t.sessions.save(makeSession({ id: "practice", kind: "practice", phase: "practice" }));
+  const model = { model: "opus", effort: "low" };
+  for (const id of ["s1", "practice"]) {
+    expect((await t.json("PUT", `/api/sessions/${id}/model`, { model })).status).toBe(400);
+    expect((await t.json("PUT", `/api/sessions/${id}/model`, { model: { model: null, effort: "low" } })).status).toBe(200);
+  }
+  expect((await t.json("POST", "/api/sessions", { ...goal, model })).status).toBe(400);
+  expect((await t.json("POST", "/api/practice", { ownProblem: "Tính 2 + 2", model })).status).toBe(400);
+  expect(t.engine.calls).toHaveLength(0);
+});
+
+test("POST /api/sessions accepts a model in JSON and multipart and rejects malformed multipart JSON", async () => {
+  const t = await setup();
+  const model = { model: "haiku", effort: "low" };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(goal)) form.set(key, value);
+  form.set("model", JSON.stringify(model));
+  for (const request of [() => t.json("POST", "/api/sessions", { ...goal, model }), () => t.app.request("/api/sessions", { method: "POST", body: form })]) {
+    const r = await request();
+    expect(r.status).toBe(201);
+    const s = await r.json() as Session;
+    await t.orch.idle(s.id);
+    expect(s.modelOverride).toEqual(model);
+    expect((await t.sessions.load(s.id))?.modelOverride).toEqual(model);
+    expect(t.engine.calls.at(-1)).toMatchObject({ role: "prober", ...model });
+  }
+  form.set("model", "{bad");
+  const bad = await t.app.request("/api/sessions", { method: "POST", body: form });
+  expect(bad.status).toBe(400);
+  expect(await bad.json()).toEqual({ error: "Model không hợp lệ." });
+});
+
+test("POST /api/practice applies the model before the first coach turn for an own problem", async () => {
+  const t = await setup(() => ({ action: { kind: "exercise", exerciseKind: "apply", markdown: "Tính 2 + 2", claimIds: [] } }));
+  const model = { model: "haiku", effort: "low" };
+  const r = await t.json("POST", "/api/practice", { ownProblem: "Tính 2 + 2", model });
+  expect(r.status).toBe(201);
+  const s = await r.json() as Session;
+  await t.orch.idle(s.id);
+  expect(s.modelOverride).toEqual(model);
+  expect(t.engine.calls[0]).toMatchObject({ role: "coach", ...model });
+  expect((await t.sessions.load(s.id))?.turn.status).toBe("idle");
+});
 
 test("POST /api/sessions rejects empty or >2000-char goal (400) and returns 201 with the session", async () => {
   const t = await setup();
@@ -377,4 +476,221 @@ test("closing the request stops a side-role model call (research): the engine se
   await r;
   expect(seen).not.toBeNull();
   expect(seen!.aborted).toBe(true);
+});
+
+test("PUT /api/sessions/:id/title renames a session; an empty or too long title is refused", async () => {
+  const t = await setup();
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "   " })).status).toBe(400);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "x".repeat(121) })).status).toBe(400);
+  const r = await t.json("PUT", `/api/sessions/${s.id}/title`, { title: "  LLM:   toán  " });
+  expect(r.status).toBe(200);
+  expect((await t.sessions.load(s.id))!.title).toBe("LLM: toán");
+  expect((await t.json("PUT", "/api/sessions/nope/title", { title: "x" })).status).toBe(404);
+});
+
+test("system prompts: list, edit (used by the next turn), reset to the original; unknown names are 404", async () => {
+  const { setPromptOverrideDir } = await import("../server/prompt-files");
+  const { buildSystemPrompt } = await import("../server/agents/prompts");
+  const t = await setup();
+  setPromptOverrideDir(t.dir);
+  try {
+    const list = await (await t.json("GET", "/api/prompts")).json() as { name: string; edited: boolean }[];
+    expect(list.map((p) => p.name)).toContain("teacher");
+    expect(list.every((p) => !p.edited)).toBe(true);
+    const before = await buildSystemPrompt("reviewer", []);
+    const got = await (await t.json("GET", "/api/prompts/reviewer")).json();
+    expect(got).toMatchObject({ name: "reviewer", edited: false });
+    expect(before).toContain(got.original.trim().slice(0, 40));
+    const saved = await (await t.json("PUT", "/api/prompts/reviewer", { text: "Prompt soát bài của tôi." })).json();
+    expect(saved).toMatchObject({ edited: true, text: "Prompt soát bài của tôi." });
+    expect(await buildSystemPrompt("reviewer", [])).toContain("Prompt soát bài của tôi.");
+    const reset = await (await t.json("DELETE", "/api/prompts/reviewer")).json();
+    expect(reset.edited).toBe(false);
+    expect(await buildSystemPrompt("reviewer", [])).toBe(before);
+    expect((await t.json("GET", "/api/prompts/..%2Fsettings")).status).toBe(404);
+    expect((await t.json("PUT", "/api/prompts/nope", { text: "x" })).status).toBe(404);
+    expect((await t.json("PUT", "/api/prompts/reviewer", { text: "" })).status).toBe(400);
+  } finally {
+    setPromptOverrideDir(null);
+  }
+});
+
+test("session model validation accepts a model from the engine of any main role of the session", async () => {
+  const t = await setup();
+  const { saveSettings } = await import("../server/store/settings");
+  const { engineModels } = await import("../server/engines/models");
+  const gem = engineModels().gemini[0];
+  const st = await loadSettings(t.dir);
+  await saveSettings(t.dir, { ...st, roles: { ...st.roles, prober: { engine: "gemini", model: gem, effort: "medium" } } });
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: gem, effort: "low" } })).status).toBe(200);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "opus", effort: "low" } })).status).toBe(200);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "gpt-5", effort: "low" } })).status).toBe(400);
+});
+
+test("a session model may leave the effort empty: only the model changes", async () => {
+  const t = await setup();
+  const s = await (await t.json("POST", "/api/sessions", goal)).json();
+  await t.orch.idle(s.id);
+  const r = await t.json("PUT", `/api/sessions/${s.id}/model`, { model: { model: "sonnet", effort: null } });
+  expect(r.status).toBe(200);
+  expect((await t.sessions.load(s.id))!.modelOverride).toEqual({ model: "sonnet", effort: null });
+});
+
+test("deleting a subject that is cut off midway can be run again and clears the claims' and cards' subject", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id })).json();
+  expect(card.subjectId).toBe(sub.id);
+  const real = t.orch.graph.change.bind(t.orch.graph);
+  let fail = true;
+  t.orch.graph.change = (async (fn: Parameters<typeof real>[0]) => {
+    if (fail) { fail = false; throw Object.assign(new Error("EBUSY: graph.json"), { code: "EBUSY" }); }
+    return real(fn);
+  }) as typeof real;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(500);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+  expect((await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id).subjectId).toBeNull();
+  expect((await (await t.json("GET", "/api/subjects")).json()).subjects).toEqual([]);
+});
+
+test("a card review is graded once: a repeated or second-tab grade from the same state is refused, and a graph hiccup does not make the learner grade again", async () => {
+  const t = await setup();
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null })).json();
+  const ok = await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 });
+  expect(ok.status).toBe(200);
+  expect((await ok.json()).srs.reps).toBe(1);
+  // Bấm lại (hay tab khác) từ cùng trạng thái reps 0: không chấm thêm.
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBe(409);
+  const after = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id);
+  expect(after.srs.reps).toBe(1);
+  // Thiếu reps: không biết người học chấm từ trạng thái nào, nên không nhận (hai lần gửi sẽ chấm hai lần).
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3 })).status).toBe(400);
+  // Thẻ gắn mệnh đề; ghi đồ thị lỗi sau khi thẻ đã lưu: báo lỗi để người học bấm lại; lần bấm lại không chấm thẻ thêm (409)
+  // nhưng ghi nốt kết quả vào đồ thị, đúng một lần.
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, { id: "cl1", text: "Mệnh đề", kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  const linked = await (await t.json("POST", "/api/cards", { front: "f2", back: "b2", kind: "basic", claimId: "cl1" })).json();
+  const real = t.orch.recordEvidence.bind(t.orch);
+  let fail = true;
+  t.orch.recordEvidence = (async (...a: Parameters<typeof real>) => { if (fail) { fail = false; throw new Error("EBUSY: graph.json"); } return real(...a); }) as typeof real;
+  const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 });
+  expect(r.status).toBeGreaterThanOrEqual(500);
+  const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
+  expect((await evidence()).total).toBe(0);
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect((await evidence()).total).toBe(1);
+  const card2 = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === linked.id);
+  expect(card2.srs.reps).toBe(1);
+});
+
+test("a tab that saw a demo server cannot write to a real server started on the same port, and the other way round", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
+  const sessions = new SessionStore(dir);
+  const hub = new SessionHub();
+  const orch = new Orchestrator({
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    engineFor: () => new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })), hub, exporter: null,
+  });
+  const make = (demo: boolean) => createApp({ orch, dir, hub, staticDir: null, demo, status: async () => ({ claude: { ok: true, version: "x", error: null }, demo }) });
+  let n = 0;
+  const post = (app: ReturnType<typeof createApp>, expect: string | null) =>
+    app.request("/api/subjects", { method: "POST", headers: { "content-type": "application/json", ...(expect === null ? {} : { "x-lh-demo": expect }) }, body: JSON.stringify({ name: `Toán ${++n}`, field: "Toán" }) });
+  const real = make(false);
+  // 412, không phải 409: 409 ở trang ôn thẻ nghĩa là "thẻ đã được chấm".
+  const r = await post(real, "1");
+  expect(r.status).toBe(412);
+  expect((await r.json()).error).toMatch(/dữ liệu thật/);
+  // Mọi phản hồi API mang chế độ của server.
+  expect(r.headers.get("x-lh-mode")).toBe("real");
+  expect((await make(true).request("/api/health")).headers.get("x-lh-mode")).toBe("demo");
+  expect((await post(make(true), "0")).status).toBe(412);
+  // Đúng chế độ, hoặc trang chưa biết chế độ (chưa đọc được trạng thái): ghi như thường.
+  expect((await post(real, "0")).status).toBe(201);
+  expect((await post(real, null)).status).toBe(201);
+});
+
+test("while a subject is being deleted nothing new can be filed under it", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  const real = t.orch.subjects.remove.bind(t.orch.subjects);
+  t.orch.subjects.remove = (async (id: string) => {
+    // Đúng lúc môn sắp được gỡ (mệnh đề, thẻ có thể đã dọn xong), người học tạo một thẻ trong môn đó.
+    await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id });
+    return real(id);
+  }) as typeof real;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  const cards = await (await t.json("GET", "/api/cards")).json();
+  expect(cards).toHaveLength(1);
+  expect(cards[0].subjectId).toBeNull();
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+});
+
+test("a review's result reaches the graph exactly as graded: a refused grade from another tab cannot change it, and a result left unwritten is finished on the next start", async () => {
+  const t = await setup();
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [...g.claims, { id: "cl1", text: "Mệnh đề", kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }] }, out: null }));
+  const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "cl1" })).json();
+  // Tab A chấm Dễ; tab B (cùng trạng thái) chấm Quên và bị từ chối: đồ thị giữ kết quả của A.
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 })).status).toBe(200);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0 })).status).toBe(409);
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1, recent: [true] });
+  // Lần chấm sau: ghi đồ thị lỗi; người học tải lại trang (không gửi lại). Lần khởi động sau ghi nốt, đúng một lần.
+  const real = t.orch.recordEvidence.bind(t.orch);
+  t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 })).status).toBeGreaterThanOrEqual(500);
+  t.orch.recordEvidence = real;
+  expect((await evidence()).total).toBe(1);
+  createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(await evidence()).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
+});
+
+test("a card is not created for a claim that was deleted meanwhile, nor left in a subject deleted while it was being created", async () => {
+  const t = await setup();
+  const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "da-xoa" });
+  expect(r.status).toBe(400);
+  expect((await r.json()).error).toContain("mệnh đề");
+  // Môn bị xóa trọn (gỡ và dọn xong) đúng lúc thẻ đang được tạo: thẻ không trỏ tới môn đã mất.
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const realExists = t.orch.subjects.exists.bind(t.orch.subjects);
+  t.orch.subjects.exists = (async (id: string) => {
+    const ok = await realExists(id);
+    await t.json("DELETE", `/api/subjects/${sub.id}`);
+    return ok;
+  }) as typeof realExists;
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null, subjectId: sub.id })).json();
+  t.orch.subjects.exists = realExists;
+  expect((await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id).subjectId).toBeNull();
+});
+
+test("a subject whose library files could not be removed stays listed as being deleted, and is cleaned on the next try", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  const realRm = t.orch.subjects.removeMaterials.bind(t.orch.subjects);
+  let fail = true;
+  t.orch.subjects.removeMaterials = (async (id: string) => { if (fail) { fail = false; throw Object.assign(new Error("EBUSY: materials"), { code: "EBUSY" }); } return realRm(id); }) as typeof realRm;
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(500);
+  expect((await t.orch.subjects.load()).deleting).toEqual([sub.id]);
+  expect((await t.json("DELETE", `/api/subjects/${sub.id}`)).status).toBe(200);
+  expect((await t.orch.subjects.load()).deleting).toEqual([]);
+});
+
+test("a subject delete left half done is finished when the server starts", async () => {
+  const t = await setup();
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích", field: "Toán" })).json();
+  await t.orch.graph.change(() => ({ graph: { version: 1, claims: [{ id: "c1", text: "Đạo hàm", kind: "concept", subjectId: sub.id, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" }], edges: [] }, out: null }));
+  // Server tắt ngay sau khi gỡ môn, trước khi dọn mệnh đề.
+  await t.orch.subjects.remove(sub.id);
+  createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  await new Promise((r) => setTimeout(r, 200));
+  expect((await t.orch.graph.load()).claims[0].subjectId).toBeNull();
+  expect((await t.orch.subjects.load()).deleting).toEqual([]);
 });

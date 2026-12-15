@@ -8,7 +8,7 @@ const TYPE = { book: "Sách", paper: "Bài báo", article: "Bài viết", video:
 const PRIORITY = { 1: "Phải đọc", 2: "Nên đọc", 3: "Đọc thêm" } as const;
 
 /** Danh sách nguồn đáng đọc kèm trạng thái link, và nút nhờ AI tìm trên web. */
-export function SourceList({ sources, onSearch, compact }: { sources: Source[]; onSearch: () => Promise<unknown>; compact?: boolean }) {
+export function SourceList({ sources, onSearch, compact, background }: { sources: Source[]; onSearch: () => Promise<unknown>; compact?: boolean; background?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
@@ -38,7 +38,8 @@ export function SourceList({ sources, onSearch, compact }: { sources: Source[]; 
           ))}
         </ul>
       )}
-      <Button size="sm" variant={sources.length ? "ghost" : "secondary"} className="self-start" disabled={busy} onClick={run}
+      {background && <p className="flex items-center gap-1.5 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" />AI đang tìm và kiểm nguồn ở nền; bạn cứ học tiếp.</p>}
+      <Button size="sm" variant={sources.length ? "ghost" : "secondary"} className="self-start" disabled={busy || background} onClick={run}
         title="AI tìm trên web (chủ đề học được gửi thành câu tìm kiếm), rồi app tự mở kiểm từng link.">
         {busy ? <Loader2 className="animate-spin" /> : sources.length ? <Search /> : <BookMarked />}
         {busy ? "Đang tìm và kiểm link… (khoảng 1 phút)" : sources.length ? "Tìm lại" : "Tìm nguồn đáng đọc"}

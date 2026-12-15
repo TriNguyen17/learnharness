@@ -1,5 +1,5 @@
 import type { ReviewItem } from "../../shared/review";
-import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, Settings, Trait } from "../../shared/schemas";
+import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, SessionModel, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
@@ -25,30 +25,69 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method };
-  if (body instanceof FormData) init.body = body;
-  else if (body !== undefined) {
+/**
+ * Chế độ server (DEMO hay thật) của trang: theo phản hồi đầu tiên trang nhận được (mọi phản hồi API mang header x-lh-mode;
+ * /status cũng báo), tức là chế độ của dữ liệu trang đã tải; về sau không ghi đè. Gửi kèm mọi lệnh ghi để server từ chối nếu
+ * đã đổi chế độ (412). Một phản hồi sau thấy chế độ khác, hay server trả 412: trang không ghi gì nữa cho tới khi tải lại.
+ */
+let pageDemo: boolean | null = null;
+let modeChanged = false;
+function sawMode(demo: boolean): void {
+  if (pageDemo === null) pageDemo = demo;
+  else if (pageDemo !== demo) markModeChanged();
+}
+const MODE_CHANGED = "Server vừa được bật lại ở chế độ khác (DEMO hay dữ liệu thật) với trang đang hiện. Tải lại trang rồi làm lại.";
+function markModeChanged(): void {
+  if (modeChanged) return;
+  modeChanged = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("lh:mode-changed"));
+}
+/** Server đã đổi chế độ so với trang (cần tải lại trang). */
+export const serverModeChanged = (): boolean => modeChanged;
+
+async function call<T>(method: string, path: string, body?: unknown, extra: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<T> {
+  if (method !== "GET" && modeChanged) throw new ApiError(MODE_CHANGED, 412);
+  if (method !== "GET" && pageDemo !== null) extra = { ...extra, headers: { ...extra.headers, "x-lh-demo": pageDemo ? "1" : "0" } };
+  const init: RequestInit = { method, signal: extra.signal };
+  // File (Blob) gửi nguyên làm thân request: trình duyệt đọc dần từ đĩa, không nạp cả file vào bộ nhớ.
+  if (body instanceof FormData || body instanceof Blob) {
+    init.body = body;
+    init.headers = extra.headers;
+  } else if (body !== undefined) {
     init.body = JSON.stringify(body);
-    init.headers = { "content-type": "application/json" };
+    init.headers = { "content-type": "application/json", ...extra.headers };
+  } else {
+    init.headers = extra.headers;
   }
   let r: Response;
   try {
     r = await fetch(`/api${path}`, init);
-  } catch {
+  } catch (e) {
+    if (extra.signal?.aborted) throw new ApiError("Đã hủy.", 0);
     throw new ApiError("Không kết nối được máy chủ LearnHarness. Kiểm tra server còn chạy không.", 0);
   }
   if (r.status === 204) return undefined as T;
+  const mode = r.headers.get("x-lh-mode");
+  if (mode === "demo" || mode === "real") sawMode(mode === "demo");
   const data = await r.json().catch(() => null);
+  if (r.status === 412) markModeChanged();
   if (!r.ok) throw new ApiError(data?.error ?? `Lỗi ${r.status}`, r.status);
   return data as T;
 }
 
-export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null };
+export type NewSessionInput = { goal: string; context: string; goalType: GoalType; files: File[]; subjectId: string | null; mediaJobs?: string[]; model?: SessionModel | null };
+/** Trạng thái một việc chép lời âm thanh/video (server/media/jobs.ts). */
+export type MediaStatus = {
+  id: string; name: string; stage: "queued" | "model" | "audio" | "transcribing" | "frames" | "reading" | "done" | "error" | "canceled";
+  progress: number | null; label: string; error: string | null; kind: "audio" | "video" | null;
+};
 export type SubjectEdit = { name: string; field: string; color?: string };
 
 export const api = {
-  status: () => call<Status>("GET", "/status"),
+  status: () => call<Status>("GET", "/status").then((s) => {
+    sawMode(!!s.demo);
+    return s;
+  }),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (s: Settings) => call<Settings>("PUT", "/settings", s),
   models: () => call<Record<EngineId, string[]>>("GET", "/models"),
@@ -61,15 +100,26 @@ export const api = {
   sessions: () => call<SessionSummary[]>("GET", "/sessions"),
   session: (id: string) => call<Session>("GET", `/sessions/${id}`),
   createSession: (i: NewSessionInput) => {
-    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId });
+    const mediaJobs = i.mediaJobs ?? [];
+    const model = i.model ?? null;
+    if (!i.files.length) return call<Session>("POST", "/sessions", { goal: i.goal, context: i.context, goalType: i.goalType, subjectId: i.subjectId, mediaJobs, model });
     const f = new FormData();
     f.append("goal", i.goal);
     f.append("context", i.context);
     f.append("goalType", i.goalType);
     if (i.subjectId) f.append("subjectId", i.subjectId);
+    if (model) f.append("model", JSON.stringify(model));
     for (const file of i.files) f.append("files", file);
+    for (const id of mediaJobs) f.append("mediaJobs", id);
     return call<Session>("POST", "/sessions", f);
   },
+  /** Gửi file âm thanh/video để chép lời (chạy nền); trả trạng thái job. */
+  uploadMedia: (file: File, signal?: AbortSignal) =>
+    call<MediaStatus>("POST", "/media", file, { signal, headers: { "x-file-name": encodeURIComponent(file.name), "content-type": file.type || "application/octet-stream" } }),
+  mediaStatus: (id: string) => call<MediaStatus>("GET", `/media/${id}`),
+  cancelMedia: (id: string) => call<{ ok: boolean }>("DELETE", `/media/${id}`),
+  addMaterialFromJob: (id: string, mediaJob: string) => call<Session>("POST", `/sessions/${id}/materials`, { mediaJob }),
+  addSubjectMaterialFromJob: (id: string, mediaJob: string) => call<Subject>("POST", `/subjects/${id}/materials`, { mediaJob }),
   addMaterial: (id: string, file: File) => {
     const f = new FormData();
     f.append("file", file);
@@ -91,7 +141,9 @@ export const api = {
   removeSubjectMaterial: (id: string, mid: string) => call<Subject>("DELETE", `/subjects/${id}/materials/${mid}`),
   deleteSubject: (id: string) => call<{ ok: boolean }>("DELETE", `/subjects/${id}`),
   setSessionSubject: (id: string, subjectId: string | null) => call<{ ok: boolean }>("PUT", `/sessions/${id}/subject`, { subjectId }),
-  practice: (i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean }) => call<Session>("POST", "/practice", i),
+  practice: (i: { claimIds?: string[]; sessionId?: string; subjectId?: string; interleave?: boolean; focus?: string; ownProblem?: string; model?: SessionModel | null; continueOf?: string }) => call<Session>("POST", "/practice", i),
+  setModel: (id: string, model: SessionModel | null) => call<Session>("PUT", `/sessions/${id}/model`, { model }),
+  message: (id: string, text: string) => call<Session>("POST", `/sessions/${id}/input`, { type: "message", text }),
   transcribe: (file: File) => {
     const f = new FormData();
     f.append("file", file);
@@ -102,11 +154,13 @@ export const api = {
   createCard: (c: CardDraft) => call<Card>("POST", "/cards", c),
   updateCard: (id: string, c: CardDraft) => call<Card>("PUT", `/cards/${id}`, c),
   deleteCard: (id: string) => call<{ ok: boolean }>("DELETE", `/cards/${id}`),
-  reviewCard: (id: string, rating: 1 | 2 | 3 | 4) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating }),
+  /** reps: số lần ôn của thẻ lúc người học xem; thẻ đã được chấm từ đó thì server trả 409, không chấm lại. */
+  reviewCard: (id: string, rating: 1 | 2 | 3 | 4, reps: number) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating, reps }),
   cardFeedback: (c: CardDraft) => call<{ ok: boolean; issues: string[]; front: string; back: string }>("POST", "/cards/feedback", c),
   planRoadmap: (id: string, goal: string, feedback: string | null) => call<Subject>("POST", `/subjects/${id}/roadmap`, { goal, feedback }),
   startRoadmapItem: (id: string, item: string) => call<Session>("POST", `/subjects/${id}/roadmap/${item}/start`),
-  illustrate: (id: string, eventId: string) => call<Session>("POST", `/sessions/${id}/illustrate`, { eventId }),
+  illustrate: (id: string, eventId: string, request?: { kind: "svg" | "demo" | null; idea: string }) =>
+    call<Session>("POST", `/sessions/${id}/illustrate`, { eventId, ...(request ? { request } : {}) }),
   research: (id: string) => call<Session>("POST", `/sessions/${id}/research`),
   researchSubject: (id: string) => call<Subject>("POST", `/subjects/${id}/research`),
   vaultNotes: () => call<{ vault: string | null; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", "/notes/vault"),
@@ -128,5 +182,10 @@ export const api = {
   obsidianSyncNow: () => call<SyncStatus>("POST", "/obsidian/sync"),
   obsidianDeletions: (ids: string[], action: "delete" | "restore") => call<SyncStatus>("POST", "/obsidian/deletions", { ids, action }),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
+  rename: (id: string, title: string) => call<Session>("PUT", `/sessions/${id}/title`, { title }),
+  prompts: () => call<{ name: string; edited: boolean }[]>("GET", "/prompts"),
+  prompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean }>("GET", `/prompts/${encodeURIComponent(name)}`),
+  savePrompt: (name: string, text: string) => call<{ name: string; text: string; original: string; edited: boolean }>("PUT", `/prompts/${encodeURIComponent(name)}`, { text }),
+  resetPrompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean }>("DELETE", `/prompts/${encodeURIComponent(name)}`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };

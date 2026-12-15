@@ -7,12 +7,12 @@ const button = cva(
   {
     variants: {
       variant: {
-        primary: "bg-star text-void hover:bg-[#ddb66b] shadow-[inset_0_1px_0_#ffffff33]",
-        secondary: "bg-raised text-text border border-line-strong hover:border-faint hover:text-bright",
+        primary: "bg-bright text-void hover:bg-white",
+        secondary: "bg-raised text-text border border-line-strong hover:border-white/25 hover:text-bright",
         ghost: "text-muted hover:text-bright hover:bg-raised",
         danger: "text-bad border border-bad/35 hover:bg-bad/10",
       },
-      size: { sm: "h-8 px-3 text-[13px]", md: "h-9 px-3.5 text-[13.5px]", lg: "h-11 px-5 text-sm" },
+      size: { sm: "h-7 px-2.5 text-[12.5px]", md: "h-8 px-3 text-[13px]", lg: "h-10 px-4 text-[13.5px]" },
     },
     defaultVariants: { variant: "secondary", size: "md" },
   },

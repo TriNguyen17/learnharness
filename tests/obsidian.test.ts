@@ -125,3 +125,31 @@ test("renderProfileNote groups traits by dimension and shows adjustments and cal
   expect(n.indexOf("Thích hình")).toBeLessThan(n.indexOf("Nhịp ngắn"));
   for (const x of ["Bạn thích ví dụ", "Mở đầu bằng ví dụ", "80%", "60%", "## Ghi chú của tôi"]) expect(n).toContain(x);
 });
+
+test("renderSessionNote keeps the learner's steering messages and the tutor's replies in Diễn biến", () => {
+  const n = renderSessionNote(makeSession({ events: [
+    { id: "m1", at: "t", type: "learner_message", text: "vẽ demo SGD" },
+    { id: "r1", at: "t", type: "teacher_reply", markdown: "SGD đi theo gradient của **một** mẫu." },
+  ] }), null);
+  expect(n).toContain("vẽ demo SGD");
+  expect(n).toContain("SGD đi theo gradient của **một** mẫu.");
+  expect(n.indexOf("vẽ demo SGD")).toBeLessThan(n.indexOf("SGD đi theo gradient"));
+});
+
+test("a note that cannot be read is not treated as missing: writeManaged refuses instead of overwriting the learner's notes", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const { readOrNull, writeManaged } = await import("../server/obsidian");
+  const dir = await mkdtemp(join(tmpdir(), "lh-unreadable-"));
+  const path = join(dir, "note.md");
+  const mine = "---\nlh_managed: true\n---\n# Buổi học\n\n## Ghi chú của tôi\nĐiều tôi tự viết, không được mất.\n";
+  await writeFile(path, mine);
+  await chmod(path, 0o000);
+  try {
+    await expect(readOrNull(path)).rejects.toMatchObject({ code: "EACCES" });
+    await expect(writeManaged(path, () => "---\nlh_managed: true\n---\nbản mới\n")).rejects.toThrow();
+  } finally {
+    await chmod(path, 0o644);
+  }
+  expect(await readFile(path, "utf8")).toBe(mine);
+  expect(await readOrNull(join(dir, "khong-co.md"))).toBeNull();
+});

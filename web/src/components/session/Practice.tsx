@@ -52,7 +52,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
 
   if (finished) {
     return (
-      <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-5">
+      <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-5">
         <p className="flex-1 text-[13.5px] text-muted">{last.verdict === "solved" ? "Giải được rồi. Làm tiếp một bài khó hơn?" : "Đọc kỹ lời giải ở trên, rồi thử một bài tương tự."}</p>
         <Button disabled={busy} onClick={() => send({ type: "practice_end" })}><Flag />Kết thúc buổi luyện</Button>
         <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next" })}><SkipForward />Bài tiếp theo</Button>
@@ -60,10 +60,11 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     );
   }
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-star/30 bg-surface p-5">
-      <div className="flex items-center gap-2 text-[13px] text-muted"><Dumbbell className="size-4 text-star" />Viết suy nghĩ của bạn, gửi từng đoạn. AI xem bạn đang đi đúng hướng chưa, chỉ gợi ý khi cần.</div>
-      <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mình thử… vì…  (thả ảnh bài làm viết tay vào đây để chép thành chữ)"
-        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !busy && !reading) void submit(false); }} />
+    <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-surface p-5">
+      <div className="flex items-center gap-2"><Dumbbell className="size-3.5 text-faint" /><span className="label-mono">Bài luyện · suy nghĩ của bạn</span><span className="text-[12px] text-faint">gửi từng đoạn; AI chỉ gợi ý khi cần</span></div>
+      <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Làm ở đây, nghĩ thành lời… (thả ảnh bài làm viết tay vào đây để chép thành chữ)"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (text.trim() && !busy && !reading) void submit(false); } }} />
+      <p className="-mt-2 font-mono text-[10px] text-faint">↵ gửi · ⇧↵ xuống dòng</p>
       {reading && <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" />Claude đang chép bài làm…</p>}
       {error && <p className="text-xs text-bad">{error}</p>}
       <div className="flex items-center gap-2">
@@ -71,7 +72,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
         <span className="flex-1" />
         <Button variant="ghost" size="sm" disabled={busy} onClick={async () => { if (await askConfirm("Xem lời giải? Bài này sẽ tính là chưa giải được.", { confirmLabel: "Xem lời giải" })) void send({ type: "practice_solution" }); }}><Eye />Xem lời giải</Button>
         <Button size="sm" disabled={busy} onClick={() => submit(true)}><Lightbulb />Xin gợi ý</Button>
-        <Button variant="primary" disabled={busy || !text.trim()} onClick={() => submit(false)}><Send />Gửi</Button>
+        <Button variant="primary" disabled={busy || !text.trim()} onClick={() => submit(false)}><Send />Gửi suy nghĩ</Button>
       </div>
     </div>
   );
@@ -89,9 +90,9 @@ export function PracticePanel({ s }: { s: Session }) {
   const p = s.practice;
   if (!p) return null;
   return (
-    <aside className="flex h-screen w-[340px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#090a0d]">
+    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
       <section className="border-b border-line px-5 py-4">
-        <h3 className="mb-3 text-xs text-faint">Độ khó</h3>
+        <h3 className="label-mono mb-3">Độ khó</h3>
         <div className="flex gap-1">
           {[1, 2, 3, 4, 5].map((n) => <span key={n} className={cn("h-1.5 flex-1 rounded-full", n <= p.level ? "bg-star" : "bg-raised")} />)}
         </div>
@@ -102,7 +103,7 @@ export function PracticePanel({ s }: { s: Session }) {
         </div>
       </section>
       <section className="px-5 py-4">
-        <h3 className="mb-2.5 text-xs text-faint">Đang luyện</h3>
+        <h3 className="label-mono mb-2.5">Đang luyện</h3>
         <ul className="flex flex-col gap-2">
           {claims.map((c) => (
             <li key={c.id}>
