@@ -98,6 +98,8 @@ export interface Exporter {
   /** Ghi note của các mệnh đề (và hàng xóm để link hai chiều đúng); exporter tự đọc đồ thị mới nhất. */
   exportClaims?(ids: string[]): Promise<void>;
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
+  /** Ghi nhận note hồ sơ phải ghi lại ở lượt đồng bộ sau (chưa tính được số liệu để ghi ngay). */
+  profileLater?(): Promise<void>;
 }
 
 export type OrchestratorDeps = {
@@ -235,11 +237,22 @@ export class Orchestrator {
     this.exportClaimIds(claimIds);
   }
 
-  /** Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Lỗi chỉ được ghi log. */
+  /**
+   * Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Không bao giờ ném: hồ sơ đã lưu rồi, lỗi ghi note không
+   * được biến thành lỗi của việc lưu. Chưa đọc được các buổi học (để tính độ tự tin) thì để lượt đồng bộ sau ghi note.
+   */
   async exportProfile(p: LearnerProfile): Promise<void> {
-    if (!this.d.exporter) return;
-    const calibration = computeCalibration(await this.d.sessions.all());
-    await this.d.exporter.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
+    const ex = this.d.exporter;
+    if (!ex) return;
+    let calibration: Calibration;
+    try {
+      calibration = computeCalibration(await this.d.sessions.all());
+    } catch (e) {
+      console.error("Chưa đọc được các buổi học để ghi note hồ sơ; để lượt đồng bộ sau:", e);
+      await ex.profileLater?.().catch((err) => console.error("Không ghi nhận được việc ghi note hồ sơ:", err));
+      return;
+    }
+    await ex.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
   }
 
   private contextBuilder?: ContextBuilder;

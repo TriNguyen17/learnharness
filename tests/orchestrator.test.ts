@@ -1141,3 +1141,14 @@ test("R40b NEW-01: recovering a stuck session waits for the session lock and doe
   expect(after.title).toBe("new");
   expect(after.turn.status).toBe("error");
 });
+
+test("R40b NEW-06: when the sessions cannot be read to export the profile note, the export is owed instead of failing the save", async () => {
+  const t = await setup();
+  let owed = 0;
+  (t.orch as unknown as { d: { exporter: Exporter } }).d.exporter.profileLater = async () => { owed++; };
+  t.sessions.all = async () => { throw new Error("EIO"); };
+  const p = { version: 1 as const, updatedAt: "t", interviewSessionId: null, summary: "s", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null };
+  await expect(t.orch.exportProfile(p)).resolves.toBeUndefined();
+  expect(owed).toBe(1);
+  expect(t.exported.profiles).toEqual([]);
+});

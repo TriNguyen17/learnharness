@@ -562,6 +562,10 @@ export class ObsidianSync implements Exporter {
     });
   }
 
+  profileLater(): Promise<void> {
+    return this.run(() => this.remember({ profile: true }));
+  }
+
   /** Lượt quét: ghi lại note hồ sơ còn nợ từ hồ sơ mới nhất. */
   private async retryProfile(vault: string, st: State, errors: string[]): Promise<void> {
     if (!st.profilePending || !this.d.profile) return;

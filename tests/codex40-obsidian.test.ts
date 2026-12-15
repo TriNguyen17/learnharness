@@ -255,3 +255,11 @@ test("R40b-26: with an earlier conflict copy already there, the old note is stil
   expect(await readFile(first, "utf8")).toBe("bản xung đột cũ");
   expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột 2"))).toEqual([]);
 });
+
+test("R40b NEW-06: a profile note owed through profileLater is written by the next scan", async () => {
+  const t = await setup();
+  (t.sync as unknown as { d: { profile: () => Promise<unknown> } }).d.profile = async () => ({ p: { ...profile, summary: "Hồ sơ hoãn" }, c: calib });
+  await t.sync.profileLater();
+  await t.sync.pull();
+  expect(await readFile(join(t.vault, "LearnHarness", "Hồ sơ của tôi.md"), "utf8")).toContain("Hồ sơ hoãn");
+});
