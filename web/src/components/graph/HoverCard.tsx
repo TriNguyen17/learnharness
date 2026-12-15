@@ -19,6 +19,8 @@ export function placeCard(x: number, y: number, w: number, h: number, boxW: numb
 export function HoverCard({ claim, x, y, places, boxW, boxH }: { claim: Claim; x: number; y: number; places: string[]; boxW: number; boxH: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [card, setCard] = useState({ w: 288, h: 120 });
+  // Đo lại sau mỗi lần render (nội dung đổi theo mệnh đề); chỉ đặt lại khi kích thước khác, nên không lặp.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && (el.offsetWidth !== card.w || el.offsetHeight !== card.h)) setCard({ w: el.offsetWidth, h: el.offsetHeight });

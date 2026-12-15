@@ -8,6 +8,7 @@ import type { Claim, GraphData } from "../shared/graph";
 import { ObsidianSync } from "../server/obsidian-sync";
 import { CardStore } from "../server/store/cards";
 import { GraphStore } from "../server/store/graph";
+import { asRoot } from "./helpers";
 
 const claim = (id: string, text: string, over: Partial<Claim> = {}): Claim => ({
   id, text, kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 },
@@ -124,7 +125,7 @@ test("R40-29: a claim note moved onto the profile note's name is not overwritten
   expect(txt).toContain("ghi chú riêng");
 });
 
-test("R40-03: when the notes folder cannot be created, the claims to export stay owed and are written on the next sync", async () => {
+test.skipIf(asRoot)("R40-03: when the notes folder cannot be created, the claims to export stay owed and are written on the next sync", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lh-sync40-"));
   const vault = await mkdtemp(join(tmpdir(), "lh-vault40-"));
   const graph = new GraphStore(dir);
@@ -211,7 +212,7 @@ test("R40-38: renaming a claim note rewrites the links to it in the related clai
   expect((await t.graph.load()).edges).toEqual([{ from: A.id, to: B.id }]);
 });
 
-test("R40b-01: while the known note cannot be read, a copy with the same lh_id is not followed", async () => {
+test.skipIf(asRoot)("R40b-01: while the known note cannot be read, a copy with the same lh_id is not followed", async () => {
   const t = await setup();
   const orig = await t.pathOf(A.id);
   const copy = join(t.kdir, "Bản sao.md");

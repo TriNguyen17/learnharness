@@ -43,6 +43,8 @@ export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean;
   const { sessions, reviews, reload } = useLibrary(key);
   // Cửa sổ dưới 1100px: thanh bên là lớp phủ, mở bằng nút ở góc trên trái; đổi trang thì đóng.
   const where = JSON.stringify(route);
+  // Chỉ đóng khi đổi trang; setOpen là setter của useState ở App, không đổi.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setOpen(false), [where]);
   useOverlay(open, setOpen, 1100);
   const [tab, setTab] = useState<Tab>(readTab);

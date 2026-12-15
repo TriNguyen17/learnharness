@@ -9,7 +9,7 @@ import { loadProfile, saveProfile, updateProfile } from "../server/store/profile
 import { SessionStore, summarize } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../server/store/settings";
 import type { LearnerProfile, MaterialMeta, Session } from "../shared/schemas";
-import { choiceQ, makeSession } from "./helpers";
+import { choiceQ, makeSession, asRoot } from "./helpers";
 
 let dir: string;
 beforeEach(async () => {
@@ -199,7 +199,7 @@ test("R40-35: a sessions folder that cannot be read is an error, not an empty li
   await expect(new SessionStore(dir).all()).rejects.toThrow();
 });
 
-test("R40b-35: one session file that cannot be read (not corrupt) is an error; a corrupt one is skipped", async () => {
+test.skipIf(asRoot)("R40b-35: one session file that cannot be read (not corrupt) is an error; a corrupt one is skipped", async () => {
   const { mkdtemp, writeFile, mkdir, chmod } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

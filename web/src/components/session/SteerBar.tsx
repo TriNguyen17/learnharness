@@ -58,6 +58,8 @@ export function SteerBar({ s }: { s: Session }) {
     if (!queued || running) return;
     setQueued(false);
     void send();
+    // send đổi mỗi lần render; chỉ cần chạy khi cờ chờ hay trạng thái lượt đổi.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, running]);
   // Câu hỏi gia sư đã hẹn trả lời sau: nhắc ngay dưới ô nhập để người học biết chưa bị quên.
   const parked = s.openQuestions.filter((q) => q.status === "parked").map((q) => (returnStep(s, q) ? `${q.text} (→ ${returnStep(s, q)})` : q.text));
