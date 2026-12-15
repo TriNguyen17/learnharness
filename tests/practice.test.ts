@@ -497,3 +497,22 @@ test("R40-06: a session result written late takes its place by when it was done"
   } as never, null, "2026-12-15T00:00:00.000Z", () => "new");
   expect(r.graph.claims[0].evidence.recent!.map(recentOk)).toEqual([false, true, true, true]);
 });
+
+test("R40-13: a hint request is not a submitted answer: the coach cannot mark it solved and must give a hint", async () => {
+  const t = await setup();
+  const ex = { id: "e1", at: "t", type: "exercise", exerciseKind: "apply", level: 2, markdown: "Bài", claimIds: ["c2"] };
+  const hint = { id: "a1", at: "t", type: "attempt", text: "", wantHint: true, solution: false };
+  const sess = { events: [ex, hint], practice: { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 } };
+  const c = { session: sess as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: await loadSettings(t.dir), expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
+  expect(coach.check(c as never, respond("solved", "gợi ý") as never).join()).toMatch(/solved/);
+  expect(coach.check(c as never, respond("progress", "") as never).join()).toMatch(/hint/);
+  expect(coach.check(c as never, respond("progress", "Thử đạo hàm hàm hợp") as never)).toEqual([]);
+});
+
+test("R40-15: when the practised claims were deleted (through Obsidian), an exercise with no claim ids is accepted and ids of deleted claims are refused", async () => {
+  const t = await setup();
+  const sess = { events: [], practice: { claimIds: ["c2"], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0 } };
+  const c = { session: sess as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: await loadSettings(t.dir), expect: "exercise" as const, now: "n", newId: () => "i", materials: [], practice: { claims: [], premises: [] } };
+  expect(coach.check(c as never, { action: { ...exercise().action, claimIds: [] } } as never)).toEqual([]);
+  expect(coach.check(c as never, exercise() as never).join()).toContain("c2");
+});
