@@ -50,3 +50,14 @@ test("R40b NEW-02: a save answered after the learner opened another prompt does 
   expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa", a)).toEqual({ cur: a, text: "A đã lưu" });
   expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa thêm", a)).toEqual({ cur: a, text: "A sửa thêm" });
 });
+
+test("R40b NEW-03: a search answered from another vault drops the notes picked in the old vault", async () => {
+  const { pickedAfter } = await import("../web/src/components/ImportNotes");
+  const cur = { vault: "/vault-a", picked: new Set(["n.md"]) };
+  expect(pickedAfter(cur, "/vault-a")).toMatchObject({ vault: "/vault-a", notice: null });
+  expect(pickedAfter(cur, "/vault-a").picked).toEqual(new Set(["n.md"]));
+  const moved = pickedAfter(cur, "/vault-b");
+  expect(moved.vault).toBe("/vault-b");
+  expect(moved.picked.size).toBe(0);
+  expect(moved.notice).toContain("Vault Obsidian vừa được đổi");
+});
