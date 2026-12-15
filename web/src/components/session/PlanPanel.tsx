@@ -1,6 +1,6 @@
 import { Check, FileText, Loader2, Network, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { graphWindow, plainMath, topoOrder } from "../../../../shared/plan";
+import { graphWindow, plainMath, returnStep, topoOrder } from "../../../../shared/plan";
 import type { PlanNode, Session } from "../../../../shared/schemas";
 import { KIND_LABEL, MAX_FILE_MB, MAX_MATERIALS_PER_SESSION, isMediaFile } from "../../../../shared/filetypes";
 import { api } from "../../api";
@@ -209,7 +209,7 @@ export function PlanPanel({ s }: { s: Session }) {
       )}
       <Section title={`Câu hỏi đang mở (${open.length})`} open={open.length > 0}>
         {open.length ? (
-          <ul className="flex flex-col gap-1.5 text-sm">{open.map((q) => <li key={q.id} className="flex gap-2"><span className="text-nebula">?</span><span className={cn(q.status === "parked" && "text-muted")}>{q.text}{q.status === "parked" ? " (để sau)" : ""}</span></li>)}</ul>
+          <ul className="flex flex-col gap-1.5 text-sm">{open.map((q) => <li key={q.id} className="flex gap-2"><span className="text-nebula">?</span><span className={cn(q.status === "parked" && "text-muted")}>{q.text}{q.status === "parked" ? ` (để sau${returnStep(s, q) ? `, trả lời ở bước "${returnStep(s, q)}"` : ""})` : ""}</span></li>)}</ul>
         ) : <p className="text-sm text-muted">Có thắc mắc thì ghi vào ô "Câu hỏi của tôi", AI sẽ trả lời khi tới đúng chỗ.</p>}
       </Section>
       {s.kind === "learn" && <MaterialsPanel s={s} />}
