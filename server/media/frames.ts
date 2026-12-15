@@ -90,6 +90,8 @@ export async function readFrames(
     for (const img of images) key.update(img);
     const cachePath = d.cacheDir ? join(d.cacheDir, `khung-${key.digest("hex")}.json`) : null;
     let out = cachePath ? await readJson(cachePath, FrameTexts).catch(() => null) : null;
+    // Bản lưu từ trước khi có kiểm tra chặt (trùng hay thiếu ảnh) thì bỏ, đọc lại.
+    if (out && frameIndexErrors(out.frames, batch.length).length) out = null;
     if (!out) {
       const engine = d.engineFor(ref);
       const where = batch.map((f, i) => `ảnh ${i + 1} lúc ${hms(f.tMs)}`).join(", ");
@@ -99,10 +101,7 @@ export async function readFrames(
         attachments: images.map((img) => ({ mediaType: "image/jpeg", data: img.toString("base64") })),
         model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
         meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
-      }, FrameTexts, (o) => {
-        const bad = o.frames.filter((f) => f.index < 1 || f.index > batch.length).map((f) => `index ${f.index} nằm ngoài 1–${batch.length}.`);
-        return bad.length ? bad : o.frames.length ? [] : ["`frames` đang trống: cần một mục cho mỗi ảnh."];
-      });
+      }, FrameTexts, (o) => frameIndexErrors(o.frames, batch.length));
       out = res.output;
       usage = addUsage(usage, { at: new Date().toISOString(), role: "reader", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage });
       if (cachePath) await writeJsonAtomic(cachePath, out).catch(() => {});
@@ -114,4 +113,17 @@ export async function readFrames(
   }
   d.onProgress?.(frames.length, frames.length);
   return { texts: texts.sort((a, b) => a.tMs - b.tMs), usage };
+}
+
+/** Mỗi ảnh 1..n đúng một mục: index trùng thì chữ của một ảnh bị gắn sang giờ của ảnh khác. */
+export function frameIndexErrors(frames: { index: number }[], n: number): string[] {
+  const errs = frames.filter((f) => f.index < 1 || f.index > n).map((f) => `index ${f.index} nằm ngoài 1–${n}.`);
+  const seen = new Set<number>();
+  for (const f of frames) {
+    if (seen.has(f.index)) errs.push(`index ${f.index} xuất hiện hơn một lần: mỗi ảnh đúng một mục.`);
+    seen.add(f.index);
+  }
+  const missing = Array.from({ length: n }, (_, i) => i + 1).filter((i) => !seen.has(i));
+  if (missing.length) errs.push(`Thiếu mục cho ảnh ${missing.join(", ")}: cần đúng một mục cho mỗi ảnh (chữ rỗng nếu ảnh không có chữ).`);
+  return errs;
 }
