@@ -88,3 +88,16 @@ test("R40b-23 / NEW-08: a stopped batch run reports what the server really did, 
   expect(err).toContain("không khôi phục được");
   expect(seen).toEqual([0]);
 });
+
+test("R40b NEW-10: the activity chart's days follow the local calendar across a daylight-saving change", async () => {
+  const old = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const { calendarDays } = await import("../web/src/pages/Overview");
+    const today = new Date(2026, 2, 15);
+    const keys = calendarDays(today, 10, 11).map((d) => `${d.getMonth() + 1}/${d.getDate()}`);
+    expect(keys).toEqual(["3/5", "3/6", "3/7", "3/8", "3/9", "3/10", "3/11", "3/12", "3/13", "3/14", "3/15"]);
+  } finally {
+    process.env.TZ = old;
+  }
+});
