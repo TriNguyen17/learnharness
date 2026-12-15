@@ -54,18 +54,21 @@ test("cards API: create from a claim (subject comes from the claim), edit, revie
   expect(r.status).toBe(201);
   const card = await r.json();
   expect(card).toMatchObject({ subjectId: t.sub.id, claimId: "c1", kind: "basic" });
-  expect((await t.json("PUT", `/api/cards/${card.id}`, { front: "Đạo hàm tại một điểm là gì?", back: "Độ dốc tiếp tuyến", kind: "basic" })).status).toBe(200);
-  const rev = await (await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).json();
+  const edited = await t.json("PUT", `/api/cards/${card.id}`, { front: "Đạo hàm tại một điểm là gì?", back: "Độ dốc tiếp tuyến", kind: "basic" });
+  expect(edited.status).toBe(200);
+  // Chấm theo nội dung đang hiện (bản đã sửa).
+  Object.assign(card, await edited.json());
+  const rev = await (await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).json();
   expect(rev.srs.reps).toBe(1);
   expect(Date.parse(rev.srs.due)).toBeGreaterThan(Date.now());
-  await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 });
+  await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1, front: card.front, back: card.back });
   const g = await new GraphStore(t.dir).load();
   expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 2 });
   expect(g.claims[0].evidence.recent!.map(recentOk)).toEqual([true, false]);
   const list = await (await t.json("GET", "/api/cards")).json();
   expect(list).toHaveLength(1);
   expect(list[0].front).toBe("Đạo hàm tại một điểm là gì?");
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 7, reps: 2 })).status).toBe(400);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 7, reps: 2, front: card.front, back: card.back })).status).toBe(400);
   expect((await t.json("DELETE", `/api/cards/${card.id}`)).status).toBe(200);
   expect((await t.json("DELETE", `/api/cards/${card.id}`)).status).toBe(404);
 });
@@ -97,7 +100,7 @@ test("GET /api/cards/due lists only due cards with interval previews and the cla
   expect(due).toHaveLength(1);
   expect(due[0]).toMatchObject({ id: card.id, claim: "Đạo hàm là độ dốc", premises: [] });
   expect(Object.keys(due[0].preview)).toEqual(["1", "2", "3", "4"]);
-  await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 });
+  await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0, front: card.front, back: card.back });
   expect(await (await t.json("GET", "/api/cards/due")).json()).toEqual([]);
 });
 
@@ -113,4 +116,11 @@ test("R40-32: a review graded on a card's old question is refused after another 
   expect((await st.all())[0].srs.reps).toBe(0);
   await st.review(c.id, 4, new Date(), 0, { front: "Đạo hàm của x³?", back: "3x²" });
   expect((await st.all())[0].srs.reps).toBe(1);
+});
+
+test("R40b-32: the review API refuses a grade that does not say which question and answer the learner saw", async () => {
+  const t = await setup();
+  const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic" })).json();
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBe(409);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: "f", back: "b" })).status).toBe(200);
 });

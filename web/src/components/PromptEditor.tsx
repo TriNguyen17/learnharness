@@ -9,6 +9,16 @@ import { Textarea } from "./ui/field";
 
 type P = { name: string; text: string; original: string; edited: boolean };
 
+/**
+ * Trình soạn sau khi một lần lưu (hay khôi phục) trả về p. sent: phiên mở và chữ lúc bấm lưu. Người học đã mở prompt khác thì
+ * null: phản hồi không được thay trình soạn, kẻo chữ của prompt kia bị lưu nhầm vào prompt này. Gõ thêm trong lúc lưu thì giữ
+ * chữ đang gõ (vẫn là thay đổi chưa lưu).
+ */
+export function afterSave(sent: { gen: number; before: string }, gen: number, typed: string, p: P): { cur: P; text: string } | null {
+  if (gen !== sent.gen) return null;
+  return { cur: p, text: typed === sent.before ? p.text : typed };
+}
+
 /** Xem và sửa prompt hệ thống của từng vai AI. Bản sửa lưu riêng trong thư mục dữ liệu; khôi phục là về bản gốc. */
 export function PromptEditor() {
   const [list, setList] = useState<{ name: string; edited: boolean }[]>([]);
@@ -36,14 +46,14 @@ export function PromptEditor() {
   const act = async (fn: () => Promise<P>) => {
     setBusy(true);
     setErr(null);
-    const before = text;
+    const sent = { gen: opening.current, before: text };
     try {
       const p = await fn();
-      setCur(p);
-      // Người học gõ thêm trong lúc lưu: giữ chữ đang gõ (vẫn là thay đổi chưa lưu), không thay bằng bản server trả về.
-      setText((t) => (t === before ? p.text : t));
-      setSaved(true);
       void refresh();
+      if (opening.current !== sent.gen) return;
+      setCur(p);
+      setText((t) => afterSave(sent, opening.current, t, p)!.text);
+      setSaved(true);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const dirty = !!cur && text !== cur.text;

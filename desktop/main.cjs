@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { ensureServer: ensureServerWith, healthState, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
+const { ensureServer: ensureServerWith, healthState, ownsFrom, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -32,8 +32,7 @@ async function probe() {
     const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) });
     const json = await r.json().catch(() => null);
     const state = healthState(r.status, json);
-    // Server bản cũ không báo desktop: như trước, coi là của app.
-    if (state === "up") ownsServer = json.desktop ?? true;
+    if (state === "up") ownsServer = ownsFrom(json);
     return state;
   } catch {
     return "down";

@@ -469,3 +469,15 @@ test("R40-18: pptx slides are read in the order of the presentation, not by thei
   });
   expect((await extractText("bai.pptx", pptx)).text).toBe("## Slide 1\nKéo lên đầu\n\n## Slide 2\nKéo xuống sau");
 });
+
+test("R40b NEW-07: a slide whose relationship target has '..' is still read in order, and a slide missing from the list is kept at the end", async () => {
+  const slide = (t: string) => `<p:sld><a:p><a:r><a:t>${t}</a:t></a:r></a:p></p:sld>`;
+  const pptx = await zipOf({
+    "ppt/presentation.xml": '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst></p:presentation>',
+    "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="rId2" Target="./slides/../slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide1.xml"/></Relationships>',
+    "ppt/slides/slide1.xml": slide("Thứ hai"),
+    "ppt/slides/slide2.xml": slide("Thứ nhất"),
+    "ppt/slides/slide3.xml": slide("Ngoài danh sách"),
+  });
+  expect((await extractText("bai.pptx", pptx)).text).toBe("## Slide 1\nThứ nhất\n\n## Slide 2\nThứ hai\n\n## Slide 3\nNgoài danh sách");
+});

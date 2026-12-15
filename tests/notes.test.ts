@@ -175,3 +175,37 @@ test("R40-37: the vault list reports the total and can be searched, so notes bey
   expect(found.notes.map((n: { path: string }) => n.path)).toEqual(["Toán/Giới hạn.md"]);
   expect(found.total).toBe(1);
 });
+
+test("R40b-36: splitting a long note never cuts an emoji (surrogate pair) in half", async () => {
+  const { splitNote } = await import("../server/importer");
+  const parts = splitNote("a".repeat(11999) + "😀z");
+  // Không có nửa cặp surrogate nào lẻ loi ở đầu hay cuối một phần.
+  expect(parts.some((x) => /[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(x))).toBe(false);
+  expect(parts.join("")).toBe("a".repeat(11999) + "😀z");
+});
+
+test("R40b-27: import history from the old version is tied once to the vault in use, so another vault's note at the same path is new", async () => {
+  const t = await setup();
+  await new GraphStore(t.dir).change((g) => ({ graph: { ...g, notes: { "Toán/Đạo hàm.md": "2999-01-01T00:00:00.000Z" } }, out: null }));
+  const a = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(a.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("imported");
+  const other = join(t.dir, "vault-b");
+  await mkdir(join(other, "Toán"), { recursive: true });
+  await writeFile(join(other, "Toán", "Đạo hàm.md"), "Ghi chú của vault B");
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: other });
+  const b = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
+});
+
+test("R40b-37: an exact name match comes first even among 500 newer partial matches, and further pages load with offset", async () => {
+  const t = await setup();
+  const old = new Date("2020-01-01");
+  await writeFile(join(t.vault, "a.md"), "x");
+  await utimes(join(t.vault, "a.md"), old, old);
+  for (let i = 1; i <= 500; i++) await writeFile(join(t.vault, `${i}a.md`), "x");
+  const found = await (await t.json("GET", "/api/notes/vault?q=a.md")).json();
+  expect(found.total).toBe(501);
+  expect(found.notes[0].path).toBe("a.md");
+  const next = await (await t.json("GET", "/api/notes/vault?q=a.md&offset=500")).json();
+  expect(next.notes).toHaveLength(1);
+});

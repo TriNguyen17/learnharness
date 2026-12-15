@@ -1,5 +1,6 @@
 // Lấy chữ từ từng định dạng tài liệu, hoàn toàn trong app: thư viện JS đi kèm (mammoth, word-extractor, SheetJS, unpdf)
 // và các bộ đọc tự viết dưới đây. Không gọi chương trình nào cài ngoài app.
+import { posix } from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText as unpdfText, getDocumentProxy } from "unpdf";
@@ -285,10 +286,12 @@ async function slideOrder(zip: JSZip): Promise<string[]> {
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
     const id = m[0].match(/\bId="([^"]+)"/)?.[1];
     const t = m[0].match(/\bTarget="([^"]+)"/)?.[1];
-    if (id && t) target.set(id, t.startsWith("/") ? t.slice(1) : `ppt/${t.replace(/^\.\//, "")}`);
+    // Đích tương đối với thư mục ppt/ (có thể có "./" hay ".."), hoặc tuyệt đối từ gốc gói.
+    if (id && t) target.set(id, posix.normalize(t.startsWith("/") ? t.slice(1) : `ppt/${t}`));
   }
-  const ordered = [...pres.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((m) => target.get(m[1])).filter((f): f is string => !!f && !!zip.file(f));
-  return ordered.length ? ordered : byName;
+  const ordered = [...new Set([...pres.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((m) => target.get(m[1])).filter((f): f is string => !!f && !!zip.file(f)))];
+  // Slide nào không tra được qua danh sách (quan hệ thiếu hay lạ): vẫn đọc, xếp sau theo tên, không bỏ mất.
+  return [...ordered, ...byName.filter((f) => !ordered.includes(f))];
 }
 
 export async function pptxText(bytes: Uint8Array): Promise<string> {

@@ -458,3 +458,12 @@ test("the extractor logs each check answer: partial stays partial, and a review 
   ]);
   expect(logOf("old")!.map((e) => e.source)).toEqual(["review", "review"]);
 });
+
+test("R40b-06: re-grading an op that has left the recent window changes nothing, even among session results without an op", async () => {
+  const { regradeRecent, recentOk: ok } = await import("../shared/graph");
+  const sessions = Array.from({ length: 10 }, (_, i) => ({ ok: false, at: `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00.000Z` }));
+  expect(regradeRecent(sessions, "practice:da-troi", true).map(ok)).toEqual(sessions.map(() => false));
+  // Đồ thị cũ (true/false) vẫn được đoán như trước; kết quả có giờ bên cạnh không bị đụng.
+  const mixed = [false, { ok: false, at: "2026-12-10T00:00:00.000Z" }];
+  expect(regradeRecent(mixed, "practice:x", true).map(ok)).toEqual([true, false]);
+});

@@ -161,7 +161,7 @@ export const api = {
     call<Session>("POST", `/sessions/${id}/illustrate`, { eventId, ...(request ? { request } : {}) }),
   research: (id: string) => call<Session>("POST", `/sessions/${id}/research`),
   researchSubject: (id: string) => call<Subject>("POST", `/subjects/${id}/research`),
-  vaultNotes: (q = "") => call<{ vault: string | null; total: number; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", `/notes/vault${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  vaultNotes: (q = "", offset = 0) => call<{ vault: string | null; total: number; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", `/notes/vault?q=${encodeURIComponent(q)}&offset=${offset}`),
   importNotes: (i: { paths?: string[]; files?: File[]; subjectId: string | null; vault?: string }) => {
     if (i.files?.length) {
       const f = new FormData();

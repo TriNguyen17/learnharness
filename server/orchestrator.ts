@@ -32,10 +32,10 @@ import { GraphStore } from "./store/graph";
 import { coach, coachExcerpts } from "./agents/coach";
 import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
-import { buildRoadmap, startedOn } from "./curriculum";
+import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
-import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, readVaultNote } from "./importer";
+import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, migrateImportHistory, readVaultNote } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 
@@ -98,6 +98,8 @@ export interface Exporter {
   /** Ghi note của các mệnh đề (và hàng xóm để link hai chiều đúng); exporter tự đọc đồ thị mới nhất. */
   exportClaims?(ids: string[]): Promise<void>;
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void>;
+  /** Ghi nhận note hồ sơ phải ghi lại ở lượt đồng bộ sau (chưa tính được số liệu để ghi ngay). */
+  profileLater?(): Promise<void>;
 }
 
 export type OrchestratorDeps = {
@@ -235,11 +237,22 @@ export class Orchestrator {
     this.exportClaimIds(claimIds);
   }
 
-  /** Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Lỗi chỉ được ghi log. */
+  /**
+   * Ghi lại note "Hồ sơ của tôi" (ví dụ sau khi người học tự sửa hồ sơ). Không bao giờ ném: hồ sơ đã lưu rồi, lỗi ghi note không
+   * được biến thành lỗi của việc lưu. Chưa đọc được các buổi học (để tính độ tự tin) thì để lượt đồng bộ sau ghi note.
+   */
   async exportProfile(p: LearnerProfile): Promise<void> {
-    if (!this.d.exporter) return;
-    const calibration = computeCalibration(await this.d.sessions.all());
-    await this.d.exporter.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
+    const ex = this.d.exporter;
+    if (!ex) return;
+    let calibration: Calibration;
+    try {
+      calibration = computeCalibration(await this.d.sessions.all());
+    } catch (e) {
+      console.error("Chưa đọc được các buổi học để ghi note hồ sơ; để lượt đồng bộ sau:", e);
+      await ex.profileLater?.().catch((err) => console.error("Không ghi nhận được việc ghi note hồ sơ:", err));
+      return;
+    }
+    await ex.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
   }
 
   private contextBuilder?: ContextBuilder;
@@ -583,7 +596,8 @@ export class Orchestrator {
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
     // Trong lúc AI lập lộ trình (khoảng một phút), người học có thể đã bắt đầu một buổi: lấy sessionId từ bản đang lưu.
     return this.subjects.edit(subjectId, (s) => {
-      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: startedOn(s.roadmap?.items, x) ?? x.sessionId })) };
+      // Liên kết buổi chỉ lấy từ bản đang lưu: buổi vừa chuyển môn (đã gỡ khỏi mục) không được bản cũ lúc bắt đầu lập gắn lại.
+      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: startedOn(s.roadmap?.items, x) })) };
     });
   }
 
@@ -607,8 +621,19 @@ export class Orchestrator {
       if (existing && existing.phase !== "done") return existing;
     }
     const s = await this.createLearnSession({ goal: item.goal, context: `Buổi "${item.title}" trong lộ trình dài hạn: ${sub.roadmap!.goal}`, goalType: "deep", subjectId, roadmapItemId: item.id });
-    await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => y.id === itemId); if (it) it.sessionId = s.id; });
+    // Lộ trình có thể vừa được lập lại trong lúc tạo buổi (id cũ dùng cho mục khác): chỉ gắn buổi vào đúng mục đã mở.
+    await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => sameItem(y, item)); if (it) it.sessionId = s.id; });
     return s;
+  }
+
+  /** Lịch sử nhập ghi chú (khóa theo vault), sau khi đã chuyển lịch sử từ bản cũ sang vault đang dùng. */
+  async importHistory(vault: string): Promise<Record<string, string>> {
+    const g = await this.graph.load();
+    if (!migrateImportHistory(g.notes ?? {}, vault)) return g.notes ?? {};
+    return this.graph.change((cur) => {
+      const notes = migrateImportHistory(cur.notes ?? {}, vault) ?? cur.notes ?? {};
+      return { graph: { ...cur, notes }, out: notes };
+    });
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
@@ -793,6 +818,7 @@ export class Orchestrator {
         return this.start(s, "coach", "exercise");
       case "practice_end":
         if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        this.sameExercise(s, input.exerciseId);
         return this.start(s, "coach", "practice_finish");
     }
   }
@@ -814,9 +840,15 @@ export class Orchestrator {
 
   /** Buổi ghi "đang chạy" mà không có lượt nào chạy, không ai giữ khóa: chuyển như khi server khởi động lại giữa lượt. */
   private async unstick(id: string): Promise<void> {
-    if (this.running.has(id) || this.locked.has(id)) return;
-    const s = await this.d.sessions.load(id);
-    if (s?.turn.status === "running" && !this.running.has(id) && !this.locked.has(id)) await this.save(this.interrupted(s, "Lượt bị gián đoạn giữa chừng."));
+    // Giữ khóa buổi suốt lúc đọc, xét và lưu: thao tác khác (đổi tên…) xen vào giữa thì bản phục hồi không ghi đè nó. Buổi
+    // đang bận thì chờ tới khi rảnh rồi xét lại, không bỏ cuộc.
+    const release = await this.lockWhenFree(id);
+    try {
+      const s = await this.d.sessions.load(id);
+      if (s?.turn.status === "running") await this.save(this.interrupted(s, "Lượt bị gián đoạn giữa chừng."));
+    } finally {
+      release();
+    }
   }
 
   /** Lúc tắt server: dừng mọi lượt và chờ chúng lưu trạng thái, tối đa ms. */

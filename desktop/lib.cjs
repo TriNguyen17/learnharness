@@ -131,6 +131,14 @@ function healthState(status, json) {
   return status === 503 ? "starting" : "down";
 }
 
+/**
+ * App desktop được tắt server khi đóng chỉ khi server tự báo là do launcher của app bật (desktop: true). Server bản cũ (không
+ * báo) có thể do người học tự chạy từ terminal: dùng được nhưng không tắt nó.
+ */
+function ownsFrom(json) {
+  return !!json && json.app === "learnharness" && json.desktop === true;
+}
+
 async function ensureServer({ probe, start, sleep, tries = 90 }) {
   let state = await probe();
   if (state === "up") return true;
@@ -146,4 +154,4 @@ async function ensureServer({ probe, start, sleep, tries = 90 }) {
   return false;
 }
 
-module.exports = { ensureServer, healthState, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };
+module.exports = { ensureServer, healthState, ownsFrom, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };

@@ -117,6 +117,18 @@ function SkyPanel({ sessions, subjects }: { sessions: SessionSummary[]; subjects
 
 const WEEKS = 34;
 
+/**
+ * count ngày liên tiếp theo lịch địa phương, bắt đầu từ `back` ngày trước `today` (nửa đêm). Tăng theo ngày lịch (setDate),
+ * không cộng 24 giờ: ngày đổi giờ mùa hè dài 23 hay 25 giờ, cộng cố định sẽ bỏ sót hay lặp một ngày.
+ */
+export function calendarDays(today: Date, back: number, count: number): Date[] {
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(today);
+    d.setDate(today.getDate() - back + i);
+    return d;
+  });
+}
+
 function Activity({ sessions }: { sessions: SessionSummary[] }) {
   const [focusLog, setFocusLog] = useState<{ at: string; minutes: number }[]>([]);
   useEffect(() => { api.focus().then(setFocusLog).catch(() => {}); }, []);
@@ -130,9 +142,9 @@ function Activity({ sessions }: { sessions: SessionSummary[] }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const offset = (today.getDay() + 6) % 7; // thứ Hai là hàng đầu
-  const start = new Date(today.getTime() - (WEEKS * 7 - 7 + offset) * DAY);
+  const days = calendarDays(today, WEEKS * 7 - 7 + offset, WEEKS * 7);
   // Chỉ các ngày trong khoảng đang hiện (8 tháng), cho cả độ đậm lẫn số ngày có học.
-  const shown = Array.from({ length: WEEKS * 7 }, (_, i) => new Date(start.getTime() + i * DAY)).filter((d) => d <= today).map(dayKey);
+  const shown = days.filter((d) => d <= today).map(dayKey);
   const max = Math.max(1, ...shown.map(score));
   const level = (n: number) => (n === 0 ? 0 : Math.ceil((n / max) * 4));
   const fills = ["bg-raised", "bg-star/25", "bg-star/45", "bg-star/70", "bg-star"];
@@ -147,7 +159,7 @@ function Activity({ sessions }: { sessions: SessionSummary[] }) {
           </div>
           <div className="grid grid-flow-col grid-rows-[repeat(7,12px)] auto-cols-[12px] gap-[3px]">
             {Array.from({ length: WEEKS * 7 }, (_, i) => {
-              const d = new Date(start.getTime() + i * DAY);
+              const d = days[i];
               if (d > today) return <span key={i} />;
               const k = dayKey(d);
               const a = answers.get(k) ?? 0, m = minutes.get(k) ?? 0;

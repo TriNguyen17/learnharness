@@ -13,6 +13,7 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   lockRendererNetwork(app: unknown, port: number): void;
   ensureServer(d: { probe(): Promise<"up" | "starting" | "down" | "foreign">; start(): { exited(): boolean }; sleep(ms: number): Promise<void>; tries?: number }): Promise<boolean>;
   healthState(status: number, json: unknown): "up" | "starting" | "down" | "foreign";
+  ownsFrom(json: unknown): boolean;
   voiceSessions(d: { create(): Promise<string>; cancel(id: string): Promise<void> }): {
     listen(wait: (id: string) => Promise<string | null>): Promise<string | null>;
     cancel(): Promise<void>;
@@ -190,4 +191,11 @@ test("R40-21: the desktop app only uses a LearnHarness server that serves the ap
   const start = vi.fn(() => ({ exited: () => false }));
   expect(await lib.ensureServer({ probe: async () => "foreign", start, sleep: async () => {} })).toBe(false);
   expect(start).not.toHaveBeenCalled();
+});
+
+test("R40b-21: the desktop app stops on close only a server its launcher started; an older server it found running is used but left alone", () => {
+  expect(lib.ownsFrom({ ok: true, app: "learnharness", ui: true, desktop: true })).toBe(true);
+  expect(lib.ownsFrom({ ok: true, app: "learnharness", ui: true, desktop: false })).toBe(false);
+  expect(lib.ownsFrom({ ok: true })).toBe(false);
+  expect(lib.ownsFrom(null)).toBe(false);
 });

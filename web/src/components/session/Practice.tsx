@@ -25,7 +25,9 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
   const exerciseId = current ?? "none";
   // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
   const [text, setText, clearText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
-  const [reading, setReading] = useState(false);
+  // Số lần thả ảnh đang chép: thả ảnh B trong lúc ảnh A còn chép thì xong A chưa mở lại nút gửi.
+  const [readingCount, setReadingCount] = useState(0);
+  const reading = readingCount > 0;
   const [error, setError] = useState<string | null>(null);
   const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
@@ -39,7 +41,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     owner: `practice:${s.id}:${exerciseId}`,
     limit: MAX_PHOTOS,
     onFiles: async (files) => {
-      setReading(true);
+      setReadingCount((n) => n + 1);
       setError(null);
       try {
         for (const f of files.slice(0, MAX_PHOTOS)) {
@@ -49,7 +51,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
       } catch (e) {
         setError((e as Error).message);
       } finally {
-        setReading(false);
+        setReadingCount((n) => n - 1);
       }
     },
   });
@@ -58,7 +60,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     return (
       <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-5">
         <p className="flex-1 text-[13.5px] text-muted">{last.verdict === "solved" ? "Giải được rồi. Làm tiếp một bài khó hơn?" : "Đọc kỹ lời giải ở trên, rồi thử một bài tương tự."}</p>
-        <Button disabled={busy} onClick={() => send({ type: "practice_end" })}><Flag />Kết thúc buổi luyện</Button>
+        <Button disabled={busy} onClick={() => send({ type: "practice_end", exerciseId: current })}><Flag />Kết thúc buổi luyện</Button>
         <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next", exerciseId: current })}><SkipForward />Bài tiếp theo</Button>
       </div>
     );

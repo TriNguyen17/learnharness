@@ -18,18 +18,33 @@ const BATCH_CHARS = 24_000;
 export type VaultNote = { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" };
 
 /**
- * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Lịch sử từ
- * bản cũ chỉ có đường dẫn: coi là của vault đang dùng.
+ * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Khóa luôn bắt
+ * đầu bằng đường dẫn tuyệt đối của vault; lịch sử từ bản cũ (chỉ có đường dẫn tương đối) được migrateImportHistory chuyển sang.
  * shortcut: vault nhận theo đường dẫn; dời vault sang đường dẫn khác thì các note hiện lại là "mới". Cần giữ thì dùng mã vault.
  */
 export const importKey = (vault: string, rel: string) => `${resolve(vault)}::${rel}`;
-const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)] ?? imported[rel];
+const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)];
 
 /**
- * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, tối đa limit note; q lọc theo
- * đường dẫn (không phân biệt hoa thường). total: số note khớp, để giao diện biết còn note không hiện.
+ * Lịch sử nhập từ bản cũ (khóa chỉ là đường dẫn tương đối): gắn một lần vào vault đang dùng lúc nâng cấp (bản cũ chỉ nhập từ
+ * vault đang dùng), để vault khác có note cùng đường dẫn không bị coi là đã nhập. null: không có gì cần chuyển.
  */
-export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500, q = ""): Promise<{ notes: VaultNote[]; total: number }> {
+export function migrateImportHistory(notes: Record<string, string>, vault: string): Record<string, string> | null {
+  const bare = Object.keys(notes).filter((k) => !k.startsWith("/"));
+  if (!bare.length) return null;
+  const out = { ...notes };
+  for (const k of bare) {
+    out[importKey(vault, k)] ??= out[k];
+    delete out[k];
+  }
+  return out;
+}
+
+/**
+ * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, từ vị trí offset, tối đa limit note;
+ * q lọc theo đường dẫn (không phân biệt hoa thường), note có đường dẫn hay tên đúng bằng q đứng đầu. total: số note khớp.
+ */
+export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500, q = "", offset = 0): Promise<{ notes: VaultNote[]; total: number }> {
   const out: VaultNote[] = [];
   const needle = q.trim().toLowerCase();
   const walk = async (dir: string): Promise<void> => {
@@ -50,7 +65,13 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
     }
   };
   await walk(vault);
-  return { notes: out.sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, limit), total: out.length };
+  const exact = (p: string) => {
+    const l = p.toLowerCase();
+    const name = l.split("/").pop()!;
+    return needle && [l, name, name.replace(/\.(md|txt)$/, "")].includes(needle) ? 0 : 1;
+  };
+  out.sort((a, b) => exact(a.path) - exact(b.path) || b.mtime.localeCompare(a.mtime));
+  return { notes: out.slice(offset, offset + limit), total: out.length };
 }
 
 /** Đọc note trong vault theo đường dẫn tương đối; chặn đường dẫn ra ngoài vault và thư mục của app. */
@@ -75,7 +96,7 @@ export const cleanNote = (t: string) => splitFrontmatter(t).body.trim();
  * bỏ mất phần cuối. Một đoạn dài hơn max thì cắt cứng.
  */
 export function splitNote(text: string, max = NOTE_PART_CHARS): string[] {
-  const pieces = text.split(/\n{2,}/).flatMap((p) => (p.length <= max ? [p] : Array.from({ length: Math.ceil(p.length / max) }, (_, k) => p.slice(k * max, (k + 1) * max))));
+  const pieces = text.split(/\n{2,}/).flatMap((p) => (p.length <= max ? [p] : hardSplit(p, max)));
   const parts: string[] = [];
   let cur = "";
   for (const piece of pieces) {
@@ -87,6 +108,19 @@ export function splitNote(text: string, max = NOTE_PART_CHARS): string[] {
   }
   if (cur.trim()) parts.push(cur);
   return parts;
+}
+
+/** Cắt cứng thành các khúc tối đa max đơn vị, không cắt giữa một cặp surrogate (emoji, chữ ngoài BMP). */
+function hardSplit(p: string, max: number): string[] {
+  const out: string[] = [];
+  for (let pos = 0; pos < p.length;) {
+    let end = Math.min(pos + max, p.length);
+    const c = p.charCodeAt(end - 1);
+    if (end < p.length && end - pos > 1 && c >= 0xd800 && c <= 0xdbff) end--;
+    out.push(p.slice(pos, end));
+    pos = end;
+  }
+  return out;
 }
 
 /** Một ghi chú dài hơn mức này thì từ chối (mỗi phần một lượt AI, tốn hạn mức): người học tách note ra. */

@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { mkdir } from "node:fs/promises";
 import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -202,6 +203,11 @@ export function createApp(d: AppDeps): Hono {
       if (role === "researcher" && ref.engine !== "claude") throw new InputError("Vai tìm nguồn trên web chỉ chạy được với Claude.");
       if (ref.model !== null && !models[ref.engine].includes(ref.model)) throw new InputError(`Model "${ref.model}" không thuộc engine ${ref.engine} (vai ${role}).`);
     }
+    // Người học vừa đặt đường dẫn vault mới: tạo thư mục ngay lúc này (thao tác chủ động). Đồng bộ chạy nền không bao giờ tự tạo
+    // thư mục vault, nên ổ chưa gắn về sau không bị thay bằng một thư mục trống ở chỗ khác.
+    if (s.vaultPath && s.vaultPath !== (await loadSettings(d.dir)).vaultPath) {
+      await mkdir(s.vaultPath, { recursive: true }).catch((e: Error) => { throw new InputError(`Không tạo được thư mục vault "${s.vaultPath}": ${e.message}`); });
+    }
     await saveSettings(d.dir, s);
     return c.json(s);
   });
@@ -401,12 +407,13 @@ export function createApp(d: AppDeps): Hono {
     const { claim, subjectId } = await cardsFor(i);
     // Mệnh đề đã bị xóa (tab khác vừa xác nhận xóa): báo để người học quyết, không tạo thẻ trỏ tới mệnh đề không còn.
     if (i.claimId && !claim) throw new InputError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
-    const card = await cards.create(i, subjectId);
-    // Mệnh đề bị xóa trong lúc đang tạo thẻ (sau lần kiểm ở trên, đồng bộ Obsidian gỡ thẻ trước khi thẻ này có): bỏ thẻ vừa tạo.
-    if (i.claimId && !(await graphStore.load()).claims.some((x) => x.id === i.claimId)) {
-      await cards.remove(card.id);
-      throw new ConflictError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
-    }
+    // Mệnh đề bị xóa trong lúc đang tạo thẻ: kiểm lại ngay trong lượt ghi thẻ, không ghi rồi xóa bù (thẻ đã ghi thì tab khác có
+    // thể đã sửa nó, xóa bù làm mất chỉnh sửa đó; lỗi đọc đồ thị thì không có thẻ nào được ghi).
+    const card = await cards.create(i, subjectId, async () => {
+      if (i.claimId && !(await graphStore.load()).claims.some((x) => x.id === i.claimId)) {
+        throw new ConflictError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
+      }
+    });
     // Môn bị xóa trong lúc đang tạo thẻ (sau lần kiểm môn ở trên): bỏ môn khỏi thẻ, như lần xóa môn đã làm với thẻ khác.
     if (subjectId && !(await subjects.exists(subjectId))) {
       await cards.clearSubject(subjectId);
@@ -453,6 +460,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
     const { rating, reps, front, back } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0), front: z.string().optional(), back: z.string().optional() }));
+    // Trang bản cũ không gửi nội dung đã xem: không chấm (thẻ có thể đã được sửa), để người học tải lại.
+    if (front === undefined || back === undefined) throw new ConflictError("Trang đang mở là bản cũ của app. Tải lại trang rồi chấm thẻ nhé.");
     let card;
     try {
       card = await cards.review(c.req.param("id"), rating, new Date(), reps, front !== undefined && back !== undefined ? { front, back } : undefined);
@@ -504,7 +513,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/notes/vault", async (c) => {
     const vault = (await loadSettings(d.dir)).vaultPath;
     if (!vault) return c.json({ vault: null, notes: [], total: 0 });
-    return c.json({ vault, ...(await listVaultNotes(vault, (await graphStore.load()).notes ?? {}, 500, (c.req.query("q") ?? "").slice(0, 200))) });
+    return c.json({ vault, ...(await listVaultNotes(vault, await d.orch.importHistory(vault), 500, (c.req.query("q") ?? "").slice(0, 200), Math.max(0, Number(c.req.query("offset")) || 0))) });
   });
   app.post("/api/notes/import", async (c) => {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
@@ -612,7 +621,15 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
   });
   app.delete("/api/sessions/:id/materials/:mid", async (c) => c.json(await d.orch.removeMaterial(c.req.param("id"), c.req.param("mid"))));
-  app.post("/api/sessions/:id/input", async (c) => c.json(await d.orch.submit(c.req.param("id"), await body(c, LearnerInput)), 202));
+  app.post("/api/sessions/:id/input", async (c) => {
+    const input = await body(c, LearnerInput);
+    // Thao tác luyện tập phải nói rõ bài người học đang thấy: trang bản cũ (không gửi) thì không đoán, kẻo tính nhầm sang bài
+    // mới mà tab khác vừa mở.
+    if (input.type.startsWith("practice_") && !("exerciseId" in input && input.exerciseId)) {
+      throw new ConflictError("Trang đang mở là bản cũ của app. Tải lại trang rồi làm tiếp nhé.");
+    }
+    return c.json(await d.orch.submit(c.req.param("id"), input), 202);
+  });
   app.post("/api/sessions/:id/abort", async (c) => {
     await d.orch.abort(c.req.param("id"));
     return c.body(null, 204);

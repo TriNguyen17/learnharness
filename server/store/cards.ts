@@ -61,10 +61,10 @@ export class CardStore {
     return ((await readJson(this.path, CardsFile))?.cards ?? []) as Card[];
   }
 
-  private change<T>(fn: (cards: Card[]) => T): Promise<T> {
+  private change<T>(fn: (cards: Card[]) => T | Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {
       const cards = await this.all();
-      const out = fn(cards);
+      const out = await fn(cards);
       await writeJsonAtomic(this.path, { version: 1, cards });
       return out;
     });
@@ -72,13 +72,21 @@ export class CardStore {
     return run;
   }
 
-  create(i: CardInput, subjectId: string | null): Promise<Card> {
+  /**
+   * guard: kiểm tra ngay trong lượt ghi (ví dụ mệnh đề còn trong đồ thị); ném thì không ghi thẻ. Việc gỡ liên kết thẻ khi xóa
+   * mệnh đề nối đuôi trong cùng hàng đợi, nên thẻ qua được guard mà mệnh đề bị xóa ngay sau đó vẫn được gỡ liên kết.
+   */
+  create(i: CardInput, subjectId: string | null, guard?: () => Promise<void>): Promise<Card> {
     const now = new Date();
     const c: Card = {
       id: randomUUID().replace(/-/g, "").slice(0, 16), subjectId, claimId: i.claimId ?? null, sessionId: i.sessionId ?? null,
       kind: i.kind, front: i.front, back: i.back, srs: newSrs(now), createdAt: now.toISOString(), updatedAt: now.toISOString(), pending: [],
     };
-    return this.change((cards) => { cards.push(c); return c; });
+    return this.change(async (cards) => {
+      await guard?.();
+      cards.push(c);
+      return c;
+    });
   }
 
   update(id: string, i: Pick<CardInput, "front" | "back" | "kind">): Promise<Card> {

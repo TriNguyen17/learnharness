@@ -5,8 +5,11 @@ import { dirname, join } from "node:path";
 import type { z } from "zod";
 
 export class StoreError extends Error {
+  /** io: lỗi đọc ổ đĩa (EIO, EACCES…), có thể qua đi; false: nội dung hỏng (JSON sai, sai schema). */
+  readonly io: boolean;
   constructor(readonly path: string, cause: unknown) {
     super(`Không đọc được file dữ liệu ${path}: ${(cause as Error)?.message ?? cause}`);
+    this.io = typeof (cause as NodeJS.ErrnoException)?.code === "string";
   }
 }
 

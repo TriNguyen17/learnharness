@@ -18,6 +18,10 @@ export function useNewSession() {
   // Rời trang khi còn đang chép lời thì hủy, cho máy rảnh.
   useEffect(() => () => mediaRef.current.forEach((m) => m.ac.abort()), []);
   const [error, setError] = useState<string | null>(null);
+  // Mã của bản nháp buổi mới này: đổi khi tạo xong buổi hay khi khung nhập được mở lại, để file thả vào bản nháp cũ không
+  // rơi vào bản nháp mới.
+  const newDraft = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const [draft, setDraft] = useState(newDraft);
 
   const patchMedia = (key: string, patch: Partial<MediaEntry>) => setMedia((xs) => xs.map((m) => (m.key === key ? { ...m, ...patch } : m)));
   const startMedia = (file: File) => {
@@ -60,7 +64,7 @@ export function useNewSession() {
   };
 
   /** Sau khi tạo buổi: xóa danh sách đính kèm (việc chép lời đã xong, không cần hủy). */
-  const reset = () => { setFiles([]); setMedia([]); setError(null); };
+  const reset = () => { setFiles([]); setMedia([]); setError(null); setDraft(newDraft()); };
 
-  return { files, media, room, addFiles, removeFile, removeMedia, mediaPending, error, setError, create, reset };
+  return { files, media, room, addFiles, removeFile, removeMedia, mediaPending, error, setError, create, reset, draft };
 }

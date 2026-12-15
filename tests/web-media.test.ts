@@ -42,3 +42,62 @@ test("R40-23: resolving more than 500 pending deletions is sent in batches the s
   let n = 0;
   await expect(resolveInBatches(ids, "restore", async () => { if (++n === 2) throw new Error("Mạng lỗi."); return st; })).rejects.toThrow("Đã xử lý 500/1201 mệnh đề");
 });
+
+test("R40b NEW-02: a save answered after the learner opened another prompt does not take over the editor", async () => {
+  const { afterSave } = await import("../web/src/components/PromptEditor");
+  const a = { name: "teacher", text: "A đã lưu", original: "A gốc", edited: true };
+  expect(afterSave({ gen: 1, before: "A sửa" }, 2, "nội dung B", a)).toBeNull();
+  expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa", a)).toEqual({ cur: a, text: "A đã lưu" });
+  expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa thêm", a)).toEqual({ cur: a, text: "A sửa thêm" });
+});
+
+test("R40b NEW-03: a search answered from another vault drops the notes picked in the old vault", async () => {
+  const { pickedAfter } = await import("../web/src/components/ImportNotes");
+  const cur = { vault: "/vault-a", picked: new Set(["n.md"]) };
+  expect(pickedAfter(cur, "/vault-a")).toMatchObject({ vault: "/vault-a", notice: null });
+  expect(pickedAfter(cur, "/vault-a").picked).toEqual(new Set(["n.md"]));
+  const moved = pickedAfter(cur, "/vault-b");
+  expect(moved.vault).toBe("/vault-b");
+  expect(moved.picked.size).toBe(0);
+  expect(moved.notice).toContain("Vault Obsidian vừa được đổi");
+});
+
+test("R40b-30: accepting an AI proposal keeps the profile edit check alive when another tab changed the summary", async () => {
+  const { draftAfter } = await import("../web/src/pages/Profile");
+  const before = { summary: "S1" };
+  // Tab B đã lưu S2; tab A đang sửa tóm tắt thành "S1 sửa".
+  expect(draftAfter({ summary: "S1 sửa", base: "v1" }, before, { summary: "S2", updatedAt: "v3" })).toEqual({ summary: "S1 sửa", base: "v1" });
+  // Tab A chưa sửa tóm tắt: nhận S2 và dựa vào bản mới.
+  expect(draftAfter({ summary: "S1", base: "v1" }, before, { summary: "S2", updatedAt: "v3" })).toEqual({ summary: "S2", base: "v3" });
+  // Không ai đổi tóm tắt: giữ chữ đang sửa, dựa vào bản mới.
+  expect(draftAfter({ summary: "S1 sửa", base: "v1" }, before, { summary: "S1", updatedAt: "v2" })).toEqual({ summary: "S1 sửa", base: "v2" });
+});
+
+test("R40b-23 / NEW-08: a stopped batch run reports what the server really did, keeps earlier notices, and hands each finished batch to the page", async () => {
+  const { resolveInBatches } = await import("../web/src/components/ObsidianSync");
+  const ids = Array.from({ length: 501 }, (_, i) => `c${i}`);
+  const st = { enabled: true, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] };
+  const seen: number[] = [];
+  let n = 0;
+  const send = async () => {
+    if (++n === 2) throw new Error("Mạng lỗi.");
+    return { ...st, actionErrors: ["500 mệnh đề đã bị xóa hẳn, không khôi phục được."], done: 0 };
+  };
+  const err = await resolveInBatches(ids, "restore", send, undefined, (x) => seen.push(x.done ?? -1)).catch((e: Error) => e.message);
+  expect(err).toContain("Đã xử lý 0/501");
+  expect(err).toContain("không khôi phục được");
+  expect(seen).toEqual([0]);
+});
+
+test("R40b NEW-10: the activity chart's days follow the local calendar across a daylight-saving change", async () => {
+  const old = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const { calendarDays } = await import("../web/src/pages/Overview");
+    const today = new Date(2026, 2, 15);
+    const keys = calendarDays(today, 10, 11).map((d) => `${d.getMonth() + 1}/${d.getDate()}`);
+    expect(keys).toEqual(["3/5", "3/6", "3/7", "3/8", "3/9", "3/10", "3/11", "3/12", "3/13", "3/14", "3/15"]);
+  } finally {
+    process.env.TZ = old;
+  }
+});

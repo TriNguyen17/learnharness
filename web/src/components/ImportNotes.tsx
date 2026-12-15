@@ -12,6 +12,15 @@ import { Input, Label, Select } from "./ui/field";
 const MAX = MAX_IMPORT_NOTES;
 const STATUS = { new: "mới", changed: "đã sửa từ lần nhập trước", imported: "đã nhập" } as const;
 
+/**
+ * Lựa chọn sau khi nhận một danh sách mới (tìm kiếm): danh sách từ vault khác vault của các note đã chọn (tab khác vừa đổi
+ * Cài đặt) thì bỏ hết lựa chọn, kẻo đường dẫn chọn ở vault cũ bị nhập từ vault mới.
+ */
+export function pickedAfter(cur: { vault: string | null; picked: Set<string> }, listVault: string | null): { vault: string | null; picked: Set<string>; notice: string | null } {
+  if (listVault === cur.vault) return { ...cur, notice: null };
+  return { vault: listVault, picked: new Set(), notice: cur.picked.size ? "Vault Obsidian vừa được đổi trong Cài đặt; đã bỏ các ghi chú đã chọn ở vault cũ. Hãy chọn lại." : null };
+}
+
 /** Nhập ghi chú tự viết vào đồ thị: chọn note trong vault Obsidian, hoặc file .md/.txt thả vào. */
 export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: boolean; files: File[]; subjects: Subject[]; onClose: () => void; onDone: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -22,24 +31,54 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  // Mỗi lần tìm một mã: kết quả của lần tìm cũ về muộn thì bỏ.
-  const searchRef = useRef(0);
-  const search = (text: string) => {
-    const my = ++searchRef.current;
-    api.vaultNotes(text).then((l) => { if (my === searchRef.current) setList(l); }).catch((e) => setError((e as Error).message));
+  // Vault của các note đang chọn: yêu cầu nhập gửi đúng vault này, không theo danh sách vừa tải.
+  const vault = useRef<string | null>(null);
+  // Một mã cho mỗi lần mở, tìm kiếm và đóng: phản hồi của lần cũ về muộn (kể cả của lần mở trước) thì bỏ.
+  const gen = useRef(0);
+  // Từ khóa của danh sách đang hiện, để "Xem thêm" tải tiếp đúng danh sách đó.
+  const shownQ = useRef("");
+  const search = (text: string, more = false) => {
+    const my = ++gen.current;
+    const offset = more && list ? list.notes.length : 0;
+    api.vaultNotes(text, offset).then((l) => {
+      if (my !== gen.current) return;
+      shownQ.current = text;
+      // Trang tiếp của cùng vault thì nối vào; vault đã đổi thì thay cả danh sách.
+      setList((cur) => (more && cur && cur.vault === l.vault ? { ...l, notes: [...cur.notes, ...l.notes] } : l));
+      const from = vault.current;
+      vault.current = l.vault;
+      setPicked((cur) => {
+        const next = pickedAfter({ vault: from, picked: cur }, l.vault);
+        if (next.notice) setError(next.notice);
+        return next.picked;
+      });
+    }).catch((e) => { if (my === gen.current) setError((e as Error).message); });
   };
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
+      const my = ++gen.current;
       setResult(null);
       setError(null);
       setPicked(new Set());
+      setList(null);
       setQ("");
-      if (!files.length) api.vaultNotes().then((l) => { setList(l); setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path))); }).catch((e) => setError((e as Error).message));
+      shownQ.current = "";
+      if (!files.length) {
+        api.vaultNotes().then((l) => {
+          if (my !== gen.current) return;
+          setList(l);
+          vault.current = l.vault;
+          setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path)));
+        }).catch((e) => { if (my === gen.current) setError((e as Error).message); });
+      }
       d.showModal();
-    } else if (!open && d.open) d.close();
+    } else if (!open && d.open) {
+      gen.current++;
+      d.close();
+    }
   }, [open, files.length]);
 
   const toggle = (p: string) => setPicked((s) => {
@@ -51,7 +90,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
     setBusy(true);
     setError(null);
     try {
-      const r = await api.importNotes(files.length ? { files: files.slice(0, MAX), subjectId: subjectId || null } : { paths: [...picked], subjectId: subjectId || null, vault: list?.vault ?? undefined });
+      const r = await api.importNotes(files.length ? { files: files.slice(0, MAX), subjectId: subjectId || null } : { paths: [...picked], subjectId: subjectId || null, vault: vault.current ?? undefined });
       setResult(`Đã đọc ${r.notes} ghi chú: thêm ${r.added} mệnh đề mới, cập nhật ${r.touched - r.added} mệnh đề đã có.`);
       onDone();
     } catch (e) {
@@ -79,7 +118,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
               <form className="mb-1.5" onSubmit={(e) => { e.preventDefault(); search(q); }}>
                 <Input type="search" className="h-8 text-[13px]" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm ghi chú theo tên hoặc thư mục (Enter)" aria-label="Tìm ghi chú trong vault" />
               </form>
-              {list.total > list.notes.length && <p className="mb-1.5 text-xs text-faint">Đang hiện {list.notes.length} ghi chú mới sửa nhất trong <span className="tabular">{list.total}</span>; tìm theo tên để thấy ghi chú cũ hơn.</p>}
+              {list.total > list.notes.length && <p className="mb-1.5 text-xs text-faint">Đang hiện {list.notes.length} trong <span className="tabular">{list.total}</span> ghi chú (khớp đúng tên lên đầu, rồi mới sửa trước).</p>}
               <ul className="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-line">
                 {list.notes.map((n) => (
                   <li key={n.path}>
@@ -92,6 +131,9 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
                   </li>
                 ))}
                 {!list.notes.length && <li className="px-3 py-4 text-center text-[13px] text-muted">{q ? "Không có ghi chú nào khớp." : "Vault chưa có ghi chú nào (ngoài thư mục LearnHarness)."}</li>}
+                {list.total > list.notes.length && (
+                  <li><button type="button" className="w-full cursor-pointer px-3 py-2 text-center text-[12.5px] text-star hover:bg-raised/50" onClick={() => search(shownQ.current, true)}>Xem thêm</button></li>
+                )}
               </ul>
             </div>
           )}

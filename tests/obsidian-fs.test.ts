@@ -1,5 +1,5 @@
 import { readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -41,6 +41,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 test("renaming a session so only letter case changes keeps its note and the learner's notes on a case-insensitive vault", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lh-case-"));
   const vault = join(await mkdtemp(join(tmpdir(), "lh-case-")), "vault-ci");
+  // Thư mục vault có sẵn, như khi người học lưu đường dẫn trong Cài đặt (đồng bộ nền không tự tạo vault).
+  await mkdir(vault);
   const sync = new ObsidianSync({
     dir, graph: new GraphStore(dir), cards: new CardStore(dir), vaultPath: async () => vault,
     sessions: async () => new Map(), now: () => "2026-12-12T00:00:00.000Z",
@@ -164,6 +166,7 @@ test("a claim note that fails to read once (busy drive) is not rewritten in that
 async function claimSetup(vaultName: string) {
   const dir = await mkdtemp(join(tmpdir(), "lh-scan-"));
   const vault = join(await mkdtemp(join(tmpdir(), "lh-scan-")), vaultName);
+  await mkdir(vault);
   const graph = new GraphStore(dir);
   const A = { id: "aaaaaa111", text: "Đạo hàm là giới hạn của tỉ số", kind: "concept" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
   await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [] }, out: null }));

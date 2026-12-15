@@ -210,3 +210,77 @@ test("R40-38: renaming a claim note rewrites the links to it in the related clai
   await t.sync.pull();
   expect((await t.graph.load()).edges).toEqual([{ from: A.id, to: B.id }]);
 });
+
+test("R40b-01: while the known note cannot be read, a copy with the same lh_id is not followed", async () => {
+  const t = await setup();
+  const orig = await t.pathOf(A.id);
+  const copy = join(t.kdir, "Bản sao.md");
+  await copyFile(orig, copy);
+  await edit(copy, (x) => x.replace(A.text, "Bản sao sửa"));
+  // Note chính còn đó mà đọc lỗi (không có quyền đọc).
+  await chmod(orig, 0o000);
+  // mtime đổi để lượt quét phải đọc lại note chính (và gặp lỗi đọc).
+  const later = new Date(Date.now() + 60_000);
+  await utimes(orig, later, later);
+  const st = await t.sync.pull();
+  await chmod(orig, 0o644);
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe(A.text);
+  expect(st.errors.join("\n")).toContain("Không đọc được note");
+  const state = JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8"));
+  expect(state.claims[A.id].file).toBe(orig.split("/").pop());
+});
+
+test("R40b-03: claims to export are owed on disk even when reading the graph fails before anything is written", async () => {
+  const t = await setup();
+  const realLoad = t.graph.load.bind(t.graph);
+  t.graph.load = (async () => { throw new Error("EIO"); }) as typeof realLoad;
+  await expect(t.sync.exportClaims([A.id])).rejects.toThrow("EIO");
+  t.graph.load = realLoad;
+  expect(JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8")).dirty).toContain(A.id);
+});
+
+test("R40b-26: with an earlier conflict copy already there, the old note is still kept aside under a free name before it is replaced", async () => {
+  const { keepAside, writeManaged } = await import("../server/obsidian");
+  const t = await setup();
+  const path = await t.pathOf(A.id);
+  const first = path.replace(/\.md$/, " (xung đột).md");
+  await writeFile(first, "bản xung đột cũ");
+  const kept = await keepAside(path);
+  expect(kept).toBe(path.replace(/\.md$/, " (xung đột 2).md"));
+  // Bản giữ là cùng một file (hard link): người học sửa tại chỗ thì nội dung mới nằm ở đó.
+  await writeFile(path, "\nsửa tại chỗ", { flag: "a" });
+  expect(await readFile(kept!, "utf8")).toContain("sửa tại chỗ");
+  await rm(kept!);
+  await writeManaged(path, (ex) => `${ex}\nlần ghi mới`, A.id);
+  expect(await readFile(first, "utf8")).toBe("bản xung đột cũ");
+  expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột 2"))).toEqual([]);
+});
+
+test("R40b NEW-06: a profile note owed through profileLater is written by the next scan", async () => {
+  const t = await setup();
+  (t.sync as unknown as { d: { profile: () => Promise<unknown> } }).d.profile = async () => ({ p: { ...profile, summary: "Hồ sơ hoãn" }, c: calib });
+  await t.sync.profileLater();
+  await t.sync.pull();
+  expect(await readFile(join(t.vault, "LearnHarness", "Hồ sơ của tôi.md"), "utf8")).toContain("Hồ sơ hoãn");
+});
+
+test("R40b-02: the first export into a configured vault folder that is not there (drive not mounted) writes nothing and creates no folder", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync40b-"));
+  const vault = join(await mkdtemp(join(tmpdir(), "lh-mnt-")), "chua-gan", "Vault");
+  const graph = new GraphStore(dir);
+  await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [], notes: {} }, out: null }));
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map() });
+  await expect(sync.exportProfile(profile, calib)).rejects.toThrow(/Chưa kiểm được thư mục vault/);
+  await expect(sync.exportClaims([A.id])).rejects.toThrow();
+  await expect(readdir(vault)).rejects.toThrow();
+  expect(JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8"))).toMatchObject({ profilePending: true, dirty: [A.id] });
+});
+
+test("R40b-38: renaming both ends of a link rewrites both notes to the new names", async () => {
+  const t = await setup();
+  await rename(await t.pathOf(A.id), join(t.kdir, "Định nghĩa đạo hàm.md"));
+  await rename(await t.pathOf(B.id), join(t.kdir, "Hệ số góc.md"));
+  await t.sync.pull();
+  expect(await readFile(join(t.kdir, "Hệ số góc.md"), "utf8")).toContain("[[Định nghĩa đạo hàm]]");
+  expect(await readFile(join(t.kdir, "Định nghĩa đạo hàm.md"), "utf8")).toContain("[[Hệ số góc]]");
+});

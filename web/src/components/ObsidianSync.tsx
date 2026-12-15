@@ -38,7 +38,7 @@ function useSyncStatus(dep?: unknown) {
       if (gen.current === g) setBusy(false);
     }
   };
-  return { st, busy, error, run };
+  return { st, setSt, busy, error, run };
 }
 
 /** Mục Cài đặt: lần đồng bộ cuối, lỗi gần nhất, nút đồng bộ ngay. Tải lại khi đổi vault, kể cả từ vault này sang vault khác. */
@@ -64,27 +64,33 @@ export function ObsidianSyncRow({ vault }: { vault: string | null }) {
 export const DELETION_BATCH = 500;
 
 /**
- * Xóa hay khôi phục theo từng lô; progress(đã xong, tổng). Một lô lỗi thì dừng, báo số đã xong: các mệnh đề còn lại vẫn nằm
- * trong danh sách chờ, bấm lại là làm tiếp phần còn lại.
+ * Xóa hay khôi phục theo từng lô; progress(đã gửi, tổng); onBatch(trạng thái) sau mỗi lô thành công, để danh sách chờ và đồ thị
+ * cập nhật ngay cả khi lô sau lỗi. Một lô lỗi thì dừng, báo số mệnh đề đã thực sự xử lý (theo server) và giữ các thông báo của
+ * lô trước; các mệnh đề còn lại vẫn trong danh sách chờ, bấm lại là làm tiếp.
  */
-export async function resolveInBatches(ids: string[], action: "delete" | "restore", send: (ids: string[], action: "delete" | "restore") => Promise<SyncStatus>, progress?: (done: number, total: number) => void): Promise<SyncStatus> {
+export async function resolveInBatches(ids: string[], action: "delete" | "restore", send: (ids: string[], action: "delete" | "restore") => Promise<SyncStatus>, progress?: (sent: number, total: number) => void, onBatch?: (st: SyncStatus) => void): Promise<SyncStatus> {
   let last: SyncStatus | null = null;
+  let done = 0;
   const notices: string[] = [];
   for (let i = 0; i < ids.length; i += DELETION_BATCH) {
     progress?.(i, ids.length);
+    const batch = ids.slice(i, i + DELETION_BATCH);
     try {
-      last = await send(ids.slice(i, i + DELETION_BATCH), action);
+      last = await send(batch, action);
     } catch (e) {
-      throw new Error(`${i ? `Đã xử lý ${i}/${ids.length} mệnh đề; ` : ""}${(e as Error).message} Bấm lại để làm tiếp phần còn lại.`);
+      const before = [...new Set(notices)].join(" ");
+      throw new Error(`${i ? `Đã xử lý ${done}/${ids.length} mệnh đề. ` : ""}${before ? `${before} ` : ""}${(e as Error).message} Bấm lại để làm tiếp phần còn lại.`);
     }
+    done += last.done ?? batch.length;
     notices.push(...(last.actionErrors ?? []));
+    onBatch?.(last);
   }
-  return { ...last!, actionErrors: [...new Set(notices)] };
+  return { ...last!, actionErrors: [...new Set(notices)], done };
 }
 
 /** Trang Đồ thị: mệnh đề có note bị xóa trong Obsidian; xóa hẳn khỏi đồ thị hoặc ghi lại note. */
 export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
-  const { st, busy, error, run } = useSyncStatus();
+  const { st, setSt, busy, error, run } = useSyncStatus();
   const [open, setOpen] = useState(false);
   // Lỗi của thao tác vừa bấm (ví dụ mệnh đề đã bị xóa hẳn nên không khôi phục được) vẫn hiện khi danh sách chờ đã trống.
   const [acted, setActed] = useState(false);
@@ -94,8 +100,10 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   const act = (ids: string[], action: "delete" | "restore") => {
     setActed(true);
     return run(
-      () => resolveInBatches(ids, action, api.obsidianDeletions, (n, total) => setProgress(total > DELETION_BATCH ? `Đang xử lý ${n}/${total}…` : null))
-        .finally(() => setProgress(null)),
+      () => resolveInBatches(ids, action, api.obsidianDeletions, (n, total) => setProgress(total > DELETION_BATCH ? `Đang xử lý ${n}/${total}…` : null), (part) => {
+        // Lô đã xong: cập nhật danh sách chờ và đồ thị ngay, kể cả khi lô sau lỗi.
+        if (ids.length > DELETION_BATCH) { setSt(part); onChanged(); }
+      }).finally(() => setProgress(null)),
       onChanged,
     );
   };

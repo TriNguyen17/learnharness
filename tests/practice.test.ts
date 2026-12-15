@@ -541,3 +541,17 @@ test("R40-31: an answer, a solution request or 'next' sent for an exercise that 
   await t.orch.idle(s.id);
   expect((await t.sessions.load(s.id))!.events.at(-1)).toMatchObject({ type: "coach", verdict: "progress" });
 });
+
+test("R40b-31: ending practice from a tab that still shows the previous exercise is refused, and the API refuses practice actions that do not say which exercise", async () => {
+  const { ConflictError } = await import("../server/orchestrator");
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  await expect(t.orch.submit(s.id, { type: "practice_end", exerciseId: "bai-cu" })).rejects.toBeInstanceOf(ConflictError);
+  const { createApp } = await import("../server/app");
+  const { SessionHub } = await import("../server/hub");
+  const app = createApp({ orch: t.orch, dir: t.dir, hub: new SessionHub(), staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) } as never);
+  const r = await app.request(`/api/sessions/${s.id}/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "practice_end" }) });
+  expect(r.status).toBe(409);
+});

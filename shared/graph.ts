@@ -189,7 +189,9 @@ export function addRecent(recent: RecentResult[] | undefined, r: { ok: boolean; 
 export function regradeRecent(recent: RecentResult[] | undefined, op: string | undefined, ok: boolean): RecentResult[] {
   const xs = [...(recent ?? [])];
   let i = op ? xs.findLastIndex((r) => typeof r !== "boolean" && r.op === op) : -1;
-  if (i < 0) i = xs.findLastIndex((r) => (typeof r === "boolean" || !r.op) && recentOk(r) === !ok);
+  // Không thấy mã: chỉ đoán trong các kết quả true/false của đồ thị cũ (không biết của lần ghi nào). Kết quả có giờ mà không mã
+  // (kết quả buổi học) không phải của lần chấm này; kết quả của op đã trôi khỏi cửa sổ thì không đổi gì.
+  if (i < 0) i = xs.findLastIndex((r) => (op ? typeof r === "boolean" : typeof r === "boolean" || !r.op) && recentOk(r) === !ok);
   if (i >= 0) xs[i] = typeof xs[i] === "boolean" ? ok : { ...(xs[i] as Exclude<RecentResult, boolean>), ok };
   return xs;
 }

@@ -235,6 +235,30 @@ export function noteOwner(text: string): string | null {
 /** Note đã khác bản app quét được: không ghi, chờ lần đồng bộ sau đọc chỉnh sửa vào. */
 export class NoteChanged extends Error {}
 
+/** Ổ không có hard link (một số ổ mạng, FAT): không giữ được bản cũ theo cách này. */
+const NO_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"]);
+
+/**
+ * Giữ bản hiện tại của note bằng một hard link ở tên "(xung đột)" chưa có ai dùng (đã có bản xung đột cũ thì "(xung đột 2)"…):
+ * người học lưu tại chỗ đúng lúc app thay note thì nội dung mới vẫn còn ở đó. Trả tên đã giữ; ổ không hỗ trợ hard link thì null
+ * (chỉ còn bước đọc lại ngay trước khi thay). Lỗi khác (quyền, ổ bận) thì ném: không thay note khi không giữ được bản cũ.
+ */
+export async function keepAside(path: string): Promise<string | null> {
+  for (let i = 1; i <= 50; i++) {
+    const name = path.replace(/(\.md)?$/i, ` (xung đột${i > 1 ? ` ${i}` : ""})$1`);
+    try {
+      await hardLink(path, name);
+      return name;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      if (code === "EEXIST") continue;
+      if (NO_LINKS.has(code)) return null;
+      throw new NoteChanged(`Chưa ghi ${path}: không giữ được bản cũ của note (${(e as Error).message}); sẽ thử lại ở lần đồng bộ sau.`);
+    }
+  }
+  throw new NoteChanged(`Chưa ghi ${path}: đã có quá nhiều bản "(xung đột)" bên cạnh; hãy gộp và xóa bớt rồi đồng bộ lại.`);
+}
+
 export async function writeManaged(path: string, render: (existing: string | null) => string, id?: string, unchanged?: (existing: string) => boolean): Promise<string> {
   const existing = await readOrNull(path);
   if (existing !== null && !isManaged(existing)) {
@@ -255,23 +279,23 @@ export async function writeManaged(path: string, render: (existing: string | nul
   // Người học lưu note trong lúc app ghi: ngay trước khi thay, đọc lại; đã khác bản vừa đọc thì không thay. Còn một khe rất
   // nhỏ giữa lần đọc lại và lúc thay: giữ bản cũ bằng một hard link, thay xong mà bản đó khác bản app đã đọc thì để nó lại
   // thành note "(xung đột)" cho người học gộp tay, không mất chỉnh sửa.
-  const conflict = path.replace(/(\.md)?$/i, " (xung đột)$1");
-  let kept = false;
+  let conflict: string | null = null;
   const recheck = async () => {
     if (existing === null) return;
     const now = await readOrNull(path);
     if (now !== existing) throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa trong lúc app ghi; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
-    kept = await hardLink(path, conflict).then(() => true, () => false);
+    conflict = await keepAside(path);
   };
   // Tên còn trống lúc đọc: tạo mới mà không thay một file người học vừa tạo ở đúng tên đó.
   await writeTextAtomic(path, text, undefined, existing === null, recheck).catch(async (e: NodeJS.ErrnoException) => {
-    if (kept) await unlink(conflict).catch(() => {});
+    if (conflict) await unlink(conflict).catch(() => {});
     if (e.code === "EEXIST") throw new Error(`Chưa ghi ${path}: vừa có file ở tên này; giữ nguyên file đó, sẽ thử lại ở lần đồng bộ sau.`);
     throw e;
   });
+  const kept: string | null = conflict;
   if (kept) {
-    if ((await readOrNull(conflict).catch(() => null)) === existing) await unlink(conflict).catch(() => {});
-    else console.warn(`Obsidian: ${path} được sửa đúng lúc app ghi; bản của người học giữ ở "${conflict}".`);
+    if ((await readOrNull(kept).catch(() => null)) === existing) await unlink(kept).catch(() => {});
+    else console.warn(`Obsidian: ${path} được sửa đúng lúc app ghi; bản của người học giữ ở "${kept}".`);
   }
   return text;
 }
