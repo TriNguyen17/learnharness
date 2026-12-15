@@ -772,8 +772,35 @@ export class ObsidianSync implements Exporter {
     const firstSeen: ParsedClaimNote[] = [];
     // Mốc "đã đọc" của từng note chỉ được ghi vào st sau khi đồ thị đã nhận chỉnh sửa; ghi đồ thị lỗi thì lần sau đọc lại.
     const updates: Record<string, State["claims"][string]> = {};
-    for (const { file, mtime, raw } of changed) {
-      const parsed = parseClaimNote(raw);
+    // Gom theo lh_id: nhiều note cùng một mệnh đề (người học nhân bản note, file xung đột của dịch vụ đồng bộ) thì chỉ theo
+    // note app biết; không có note app biết mà có nhiều bản thì không đoán, giữ nguyên đồ thị và báo. Không thì mỗi lượt áp
+    // một bản, đồ thị đổi qua đổi lại.
+    const byId = new Map<string, { file: string; mtime: number; raw: string; parsed: ParsedClaimNote }[]>();
+    for (const n of changed) {
+      const parsed = parseClaimNote(n.raw);
+      if (parsed.id) byId.set(parsed.id, [...(byId.get(parsed.id) ?? []), { ...n, parsed }]);
+    }
+    const picked: { file: string; mtime: number; raw: string; parsed: ParsedClaimNote }[] = [];
+    for (const [id, notes] of byId) {
+      const prev = st.claims[id];
+      const own = prev && notes.find((n) => n.file === prev.file);
+      const extra = notes.filter((n) => n !== own);
+      const ownUnchanged = same.includes(id);
+      if (own || (!ownUnchanged && notes.length === 1)) picked.push(own ?? notes[0]);
+      else if (!ownUnchanged) {
+        seen.add(id);
+        skip.add(id);
+      }
+      const known = ownUnchanged || own;
+      const dupes = known ? extra : notes.length > 1 ? notes : [];
+      if (dupes.length) {
+        const what = dupes.map((n) => `"${n.file}"`).join(", ");
+        errors.push(known
+          ? `Có note trùng mệnh đề với "${prev!.file}" (${what}): chỉ theo "${prev!.file}", bỏ qua bản trùng. Hãy gộp tay và xóa bản thừa.`
+          : `Có ${dupes.length} note cùng một mệnh đề (${what}): không biết bản nào là note thật, giữ nguyên đồ thị. Hãy giữ một bản, xóa các bản thừa.`);
+      }
+    }
+    for (const { file, mtime, raw, parsed } of picked) {
       if (!parsed.id) continue;
       seen.add(parsed.id);
       const prev = st.claims[parsed.id];
