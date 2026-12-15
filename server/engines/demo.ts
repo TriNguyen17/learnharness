@@ -202,11 +202,14 @@ export function demoResponder(req: EngineRequest): unknown {
               kind: "explain", nodeId: node, isRepair: false, method: "intuition", stepSummary: `Đã học: ${NODES[node] ?? node}.`,
               markdown: `**${NODES[node] ?? node}.** Lấy hai điểm rất gần nhau trên đồ thị $y = x^2$. Độ dốc giữa chúng là $\\frac{(x+h)^2 - x^2}{h} = 2x + h$. Khi $h$ nhỏ dần, nó tiến tới $2x$.`,
             },
-            check: choice("Độ dốc của $y = x^2$ tại $x = 3$ là bao nhiêu?", ["3", "6", "9"], 1, "$2 \\cdot 3 = 6$.", "retrieval"),
+            check: node === "n2"
+              ? open("Sau $t$ giây, một xe đi được $t^2$ mét. Lúc giây thứ 3 kết thúc, xe chạy nhanh bao nhiêu? Bạn dùng ý nào, vì sao? Hãy trình bày cách tính.", "elaboration")
+              : choice("Độ dốc của $y = x^2$ tại $x = 3$ là bao nhiêu?", ["3", "6", "9"], 1, "$2 \\cdot 3 = 6$.", "retrieval"),
           };
         case "explain_or_advance":
           return {
             learnerModel: `Đã hiểu ${node}.`,
+            checkAssessment: node === "n2" ? { verdict: "correct", misconception: null } : null,
             questionUpdates: [],
             action: {
               kind: "advance", completedNodeId: node, feedback: "Đúng rồi, bạn đã dùng được ý vừa học.",

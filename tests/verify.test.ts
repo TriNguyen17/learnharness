@@ -12,7 +12,8 @@ import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings, DEFAULT_SETTINGS } from "../server/store/settings";
-import { choiceQ } from "./helpers";
+import { choiceQ, openQ } from "./helpers";
+import { reviewStep } from "../server/reviewer";
 
 let base = "";
 const srv = createServer((req, res) => {
@@ -113,9 +114,10 @@ test("research stops when cancelled while links are being checked, instead of re
 });
 
 const nodes = [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }];
-async function setup(review: (req: EngineRequest) => unknown, on = true, illustrate: { kind: "svg" | "demo"; idea: string } | null = null) {
+async function setup(review: (req: EngineRequest) => unknown, on = true, illustrate: { kind: "svg" | "demo"; idea: string } | null = null, probe: unknown = null, settings = DEFAULT_SETTINGS) {
   const dir = await mkdtemp(join(tmpdir(), "lh-ver-"));
-  await saveSettings(dir, { ...DEFAULT_SETTINGS, reviewLectures: on });
+  await saveSettings(dir, { ...settings, reviewLectures: on });
+  let probed = false;
   const engine = new FakeEngine((req) => {
     if (req.role === "reviewer") return review(req);
     if (req.role === "researcher") return { sources: [
@@ -123,6 +125,7 @@ async function setup(review: (req: EngineRequest) => unknown, on = true, illustr
       { title: "Link chết", url: `${base}/gone`, type: "article", why: "x", level: "beginner", priority: 2 },
       { title: "Bị chặn", url: `${base}/blocked`, type: "video", why: "y", level: "beginner", priority: 3 },
     ] };
+    if (req.role === "prober" && probe && !probed) { probed = true; return probe; }
     if (req.role === "prober") return { learnerModel: "m", action: { kind: "done", summary: "s", assessment: null } };
     if (req.role === "planner") return { learnerModel: "m", message: "m", bigPicture: "bp", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes };
     if (req.expect === "predict") return { learnerModel: "m", questionUpdates: [], action: { kind: "predict", nodeId: "a", question: choiceQ() }, check: null };
@@ -169,14 +172,14 @@ test("a lecture with an error is corrected by the reviewer before the learner se
   const { s, ex } = await toExplanation(t);
   expect(ex).toMatchObject({ markdown: "Đạo hàm của $x^2$ là $2x$.", review: { status: "fixed", issues: [{ quote: "là $x$" }] } });
   expect(s.usage.some((u) => u.role === "reviewer")).toBe(true);
-  const rv = t.engine.calls.find((c) => c.role === "reviewer")!;
+  const rv = t.engine.calls.find((c) => c.role === "reviewer" && c.expect === "review")!;
   expect(rv.prompt).toContain("Đạo hàm của $x^2$ là $x$.");
 });
 
 test("the reviewer checks the whole step: a wrong formula is fixed in the summary, the check question and its answer too", async () => {
   const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "Đạo hàm của $x^2$ là $2x$." }], corrected: fixedStep }));
   const { s, ex } = await toExplanation(t);
-  const rv = t.engine.calls.find((c) => c.role === "reviewer")!;
+  const rv = t.engine.calls.find((c) => c.role === "reviewer" && c.expect === "review")!;
   // Reviewer thấy cả tóm tắt, câu kiểm tra, các lựa chọn và đáp án đang coi là đúng.
   expect(rv.prompt).toContain("Đạo hàm của $x^2$ tại $x = 3$?");
   expect(rv.prompt).toContain("Vì đạo hàm là $x$.");
@@ -199,7 +202,7 @@ test("a correction that would break the check question (answer out of range, kin
 test("an illustration the teacher proposed is drawn from the reviewed idea, not the wrong one", async () => {
   const t = await setup(() => ({ ok: false, issues: [{ quote: "là $x$", problem: "sai" }], corrected: { ...fixedStep, illustrateIdea: "Vẽ $y = x^2$ và tiếp tuyến hệ số góc $2x$" } }), true, { kind: "svg", idea: "Vẽ $y = x^2$ và tiếp tuyến hệ số góc $x$" });
   await toExplanation(t);
-  expect(t.engine.calls.find((c) => c.role === "reviewer")!.prompt).toContain("tiếp tuyến hệ số góc $x$");
+  expect(t.engine.calls.find((c) => c.role === "reviewer" && c.expect === "review")!.prompt).toContain("tiếp tuyến hệ số góc $x$");
   await vi.waitFor(() => expect(t.engine.calls.some((c) => c.role === "illustrator")).toBe(true));
   const ill = t.engine.calls.find((c) => c.role === "illustrator")!;
   expect(ill.prompt).toContain("tiếp tuyến hệ số góc $2x$");
@@ -226,4 +229,91 @@ test("POST /api/sessions/:id/research stores checked sources on the session, and
   const req = t.engine.calls.find((c) => c.role === "researcher")!;
   expect(req.tools).toEqual(["WebSearch", "WebFetch"]);
   expect(req.prompt).toContain("Đạo hàm");
+});
+
+test("probe and predict questions are reviewed too: a wrong answer key is fixed before the learner sees it", async () => {
+  const p1 = choiceQ({ id: "p1", prompt: "$2 + 2$ bằng mấy?", options: ["3", "4", "5"], correctIndex: 0, explanation: "Cộng hai số." });
+  const t = await setup((req) => {
+    if (req.expect === "review_questions" && req.prompt.includes("$2 + 2$")) {
+      const id = /## Câu (\S+)/.exec(req.prompt)![1];
+      return { ok: false, issues: [{ id, quote: "3", problem: "$2 + 2 = 4$." }], corrected: [{ id, prompt: p1.prompt, options: p1.options, correctIndex: 1, explanation: "$2 + 2 = 4$." }] };
+    }
+    return { ok: true, issues: [], corrected: null };
+  }, true, null, { learnerModel: "m", action: { kind: "ask", questions: [p1] } });
+  let s = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  const rv = t.engine.calls.find((c) => c.expect === "review_questions")!;
+  expect(rv.prompt).toContain("Câu dò đầu buổi");
+  expect(rv.prompt).toContain("Đáp án đang coi là đúng: 0");
+  // App đặt id mới cho câu hỏi: câu đang chờ là đúng câu đã sửa.
+  expect(s.pending!.questions[0]).toMatchObject({ prompt: p1.prompt, correctIndex: 1 });
+  const ev = s.events.find((e) => e.type === "question" && e.role === "probe")!;
+  // Mặc định prober và reviewer cùng là Claude Sonnet: soát không độc lập, và huy hiệu phải nói vậy.
+  expect(ev).toMatchObject({ question: { correctIndex: 1 }, review: { status: "fixed", by: "fake · sonnet", independent: false } });
+  // Câu đoán của bước đầu cũng được soát.
+  const ans = { questionId: s.pending!.questions[0].id, choiceIndex: 1, dontKnow: false, text: null, confidence: 50, thinking: "", readingNotes: null, myQuestions: [] };
+  await t.orch.submit(s.id, { type: "answers", answers: [ans] });
+  await t.orch.idle(s.id);
+  await t.orch.submit(s.id, { type: "plan_accept" });
+  await t.orch.idle(s.id);
+  s = (await t.sessions.load(s.id))!;
+  expect(s.events.find((e) => e.type === "question" && e.role === "predict")).toMatchObject({ review: { status: "ok", independent: true } });
+  expect(t.engine.calls.some((c) => c.expect === "review_questions" && c.prompt.includes("Câu đoán"))).toBe(true);
+});
+
+test("a lecture reviewed by the same model that wrote it is marked as not independent", async () => {
+  const same = { ...DEFAULT_SETTINGS, roles: { ...DEFAULT_SETTINGS.roles, reviewer: DEFAULT_SETTINGS.roles.teacher } };
+  const t = await setup(() => ({ ok: true, issues: [], corrected: null }), true, null, null, same);
+  const { ex } = await toExplanation(t);
+  expect(ex).toMatchObject({ review: { status: "ok", by: `fake · ${DEFAULT_SETTINGS.roles.teacher.model}`, independent: false } });
+});
+
+const probeOf = (qs: ReturnType<typeof choiceQ>[]) => ({ learnerModel: "m", action: { kind: "ask", questions: qs } });
+const qA = choiceQ({ id: "a", prompt: "$2 + 2$ bằng mấy?", options: ["3", "4", "5"], correctIndex: 0, explanation: "Cộng." });
+const qB = choiceQ({ id: "b", prompt: "$5 + 6$ bằng mấy?", options: ["10", "11", "12"], correctIndex: 1, explanation: "Cộng." });
+const idsIn = (prompt: string) => [...prompt.matchAll(/## Câu (\S+)/g)].map((m) => m[1]);
+const fixA = (id: string, correctIndex = 1) => ({ id, prompt: qA.prompt, options: qA.options, correctIndex, explanation: "$2 + 2 = 4$." });
+async function probed(review: (req: EngineRequest) => unknown, context = "") {
+  const t = await setup((req) => (req.expect === "review_questions" ? review(req) : { ok: true, issues: [], corrected: null }), true, null, probeOf([qA, qB]));
+  const s0 = await t.orch.createLearnSession({ goal: "Phép cộng", context, goalType: "deep" });
+  await t.orch.idle(s0.id);
+  const s = (await t.sessions.load(s0.id))!;
+  return { t, s, probes: s.events.flatMap((e) => (e.type === "question" && e.role === "probe" ? [e] : [])) };
+}
+
+test("in a batch, only the question that was fixed shows the fix; the other is marked checked", async () => {
+  const { probes } = await probed((req) => {
+    const [a] = idsIn(req.prompt);
+    return { ok: false, issues: [{ id: a, quote: "3", problem: "$2 + 2 = 4$." }], corrected: [fixA(a)] };
+  });
+  expect(probes[0]).toMatchObject({ question: { correctIndex: 1 }, review: { status: "fixed", issues: [{ quote: "3" }] } });
+  expect(probes[1]).toMatchObject({ question: { correctIndex: 1 }, review: { status: "ok", issues: [] } });
+});
+
+test("a review that contradicts itself, fixes one question twice or changes the number of options is refused", async () => {
+  const cases = [
+    (a: string) => ({ ok: true, issues: [{ id: a, quote: "3", problem: "sai" }], corrected: [fixA(a)] }),
+    (a: string) => ({ ok: false, issues: [{ id: a, quote: "3", problem: "sai" }], corrected: [fixA(a, 1), fixA(a, 2)] }),
+    (a: string) => ({ ok: false, issues: [{ id: a, quote: "3", problem: "sai" }], corrected: [{ ...fixA(a), options: ["3", "4", "5", "6"] }] }),
+  ];
+  for (const make of cases) {
+    const { probes } = await probed((req) => make(idsIn(req.prompt)[0]));
+    expect(probes[0]).toMatchObject({ question: { correctIndex: 0, options: ["3", "4", "5"] }, review: { status: "failed" } });
+  }
+});
+
+test("the reviewer sees the session's context, and knows a check is a transfer question", async () => {
+  const { t } = await probed(() => ({ ok: true, issues: [], corrected: null }), "Viết bằng C17, không phải Python");
+  expect(t.engine.calls.find((c) => c.expect === "review_questions")!.prompt).toContain("Viết bằng C17");
+});
+
+test("reviewStep tells the reviewer a transfer question must stay a transfer question", async () => {
+  const engine = new FakeEngine(() => ({ ok: true, issues: [], corrected: null }));
+  const step = { markdown: "m", stepSummary: "s", check: openQ({ prompt: "Một xe đi $t^2$ mét sau $t$ giây…" }), illustrateIdea: null, goal: "g", step: "b" };
+  const deps = { settings: DEFAULT_SETTINGS, engineFor: () => engine, signal: new AbortController().signal, sessionId: "x", now: () => "t", author: { engine: "fake", model: null } };
+  await reviewStep({ ...step, transfer: true }, deps);
+  await reviewStep(step, deps);
+  expect(engine.calls[0].prompt).toContain("câu vận dụng");
+  expect(engine.calls[1].prompt).not.toContain("câu vận dụng");
 });

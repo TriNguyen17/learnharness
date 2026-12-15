@@ -36,7 +36,7 @@ export const ROLE: Record<string, { label: string; hint: string }> = {
   extractor: { label: "Ghi đồ thị", hint: "Rút mệnh đề sau mỗi buổi để nối vào đồ thị" },
   coach: { label: "Huấn luyện", hint: "Ra bài luyện tập, gợi ý tối thiểu" },
   carder: { label: "Góp ý thẻ ôn", hint: "Nhận xét thẻ bạn tự viết khi được nhờ" },
-  reviewer: { label: "Soát bài giảng", hint: "Nên khác model giảng dạy để bắt lỗi tốt hơn" },
+  reviewer: { label: "Soát bài giảng", hint: "Soát bài giảng, câu dò, câu đoán và lời giải. Nên khác model của các vai viết ra chúng để bắt lỗi tốt hơn" },
   researcher: { label: "Tìm nguồn", hint: "Tìm trên web khi bạn bấm, rồi app kiểm link" },
   adapter: { label: "Thử nghiệm cách học", hint: "Đọc hành vi học thật, đề xuất chỉnh cách dạy" },
   illustrator: { label: "Vẽ minh họa", hint: "Sơ đồ SVG hoặc demo tương tác khi bạn bấm Minh họa" },

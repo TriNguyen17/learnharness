@@ -16,6 +16,10 @@ export function nextNodeId(s: Session): string | null {
   return topoOrder(s.plan.nodes).find((id) => id !== s.currentNodeId && !s.completedNodeIds.includes(id)) ?? null;
 }
 
+export function transferDue(s: Session): boolean {
+  return s.completedNodeIds.length % 2 === 1;
+}
+
 export function checkQuestion(q: Parameters<typeof checkGradedChoice>[0], label: string): string[] {
   return q.kind === "choice" ? checkGradedChoice(q, label) : checkOpen(q, label);
 }
@@ -50,12 +54,12 @@ const ALLOWED: Partial<Record<Expect, (keyof typeof TEACH_ACTIONS)[]>> = {
 type AnswerEvent = Extract<Session["events"][number], { type: "answer" }>;
 
 /** Câu trả lời mới nhất của câu kiểm tra mới nhất ở nút hiện tại. */
-function latestCheck(s: Session): { index: number; answer: AnswerEvent; kind: "choice" | "open" } | null {
+function latestCheck(s: Session): { index: number; answer: AnswerEvent; kind: "choice" | "open"; transfer?: boolean } | null {
   const q = s.events.findLast((e) => e.type === "question" && e.role === "check" && e.nodeId === s.currentNodeId);
   if (q?.type !== "question") return null;
   const index = s.events.findLastIndex((e) => e.type === "answer" && e.answer.questionId === q.question.id);
   if (index < 0) return null;
-  return { index, answer: s.events[index] as AnswerEvent, kind: q.question.kind };
+  return { index, answer: s.events[index] as AnswerEvent, kind: q.question.kind, transfer: q.transfer };
 }
 
 /** Câu trả lời chưa có điểm của câu kiểm tra mở mới nhất ở nút hiện tại (null nếu câu mới nhất là trắc nghiệm hay đã chấm). */
@@ -71,9 +75,9 @@ function wrongChoiceCheck(s: Session) {
 }
 
 /** Lượt ngay sau một câu kiểm tra mở (người học có trả lời, không chọn "Không biết"): gia sư phải chấm trong checkAssessment. */
-const needsOpenGrade = (s: Session): boolean => {
+const openToGrade = (s: Session) => {
   const open = ungradedOpenCheck(s);
-  return !!open && !open.answer.answer.dontKnow;
+  return open && !open.answer.answer.dontKnow ? open : null;
 };
 
 /**
@@ -120,16 +124,19 @@ const repairs = (s: Session) => s.events.filter((e) => e.type === "explanation" 
 const TASKS: Record<string, (ctx: RoleContext) => string> = {
   reply: () => "Trả lời ngắn, không quá 200 từ (kind 'reply'), các tin nhắn ở mục 'Tin nhắn của người học'. Làm theo yêu cầu đổi hướng nếu hợp mục tiêu; không lộ đáp án câu đang chờ. Muốn có hình thì điền illustrate; không cần thì để null. Giữ check: null.",
   predict: (ctx) => `Đưa câu đoán (kind 'predict') cho nút hiện tại "${ctx.session.currentNodeId}", trước khi giảng.`,
-  explain: () => "Người học vừa đoán. Giảng một bước (kind 'explain', isRepair: false) dựa trên câu đoán và suy nghĩ của họ, kèm câu kiểm tra.",
+  explain: ({ session }) => "Giảng một bước (kind 'explain', isRepair: false) dựa trên câu đoán và suy nghĩ của người học nếu có. "
+    + (transferDue(session) ? "Đặt câu vận dụng cho `check` (câu mở, kind 'open') trong tình huống khác hẳn bài giảng và các bước trước." : "Kèm câu kiểm tra."),
   explain_or_advance: (ctx) => {
     const next = nextNodeId(ctx.session);
+    const open = openToGrade(ctx.session);
     return [
       "Người học vừa trả lời câu kiểm tra.",
-      ...(needsOpenGrade(ctx.session)
+      ...(open
         ? ["- Đó là câu mở: chấm câu trả lời vào `checkAssessment`, độc lập với việc giảng lại hay sang bước dưới đây. `verdict`: \"correct\" (đúng ý chính), \"partial\" (đúng một phần, thiếu ý quan trọng), \"incorrect\" (sai), \"unclear\" (quá ngắn hay lạc đề, không chấm được). `misconception`: một câu nói người học đang hiểu sai điều gì; null nếu đúng hay không đoán được."]
         : wrongChoiceCheck(ctx.session)
           ? ["- Họ chọn sai (app đã chấm). Nếu lựa chọn và suy nghĩ của họ cho thấy họ đang hiểu sai điều gì, ghi vào `checkAssessment` (`verdict: \"incorrect\"`, `misconception`: một câu); không đoán được thì để `checkAssessment: null`."]
           : []),
+      ...(open?.transfer ? ["- Với câu vận dụng vừa rồi, chấm cả việc chọn đúng ý và lý do chọn ý đó."] : []),
       "- Nếu họ chưa nắm (sai, hoặc đúng mà suy nghĩ cho thấy hiểu sai): kind 'explain' với isRepair: true, giảng một bước nhỏ hơn từ góc khác, kèm câu kiểm tra mới.",
       `- Nếu họ đã nắm: kind 'advance' với completedNodeId: ${ctx.session.currentNodeId}, nextNodeId: ${next ?? "null"}${next ? ", kèm nextPredict là câu đoán cho nút đó" : ", nextPredict: null (đây là nút cuối)"}.`,
       ...(repairs(ctx.session) >= 3
@@ -252,6 +259,7 @@ export const teacher: Role<TeachTurn> = {
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
         if (!out.check) errs.push("Lượt giảng cần check (ở gốc JSON, cạnh action) là câu kiểm tra.");
+        else if (!a.isRepair && transferDue(s) && out.check.kind !== "open") errs.push("Câu vận dụng phải là câu mở (kind 'open').");
         else errs.push(...checkQuestion(out.check, "check"));
         break;
       case "advance": {
@@ -273,7 +281,7 @@ export const teacher: Role<TeachTurn> = {
         break;
     }
     // Câu hỏi người học tự đặt có thể được trả lời ở bất kỳ lượt nào, kể cả lúc tổng kết.
-    if (ctx.expect === "explain_or_advance" && out.checkAssessment === null && needsOpenGrade(s)) {
+    if (ctx.expect === "explain_or_advance" && out.checkAssessment === null && openToGrade(s)) {
       errs.push("Câu kiểm tra vừa rồi là câu mở: điền checkAssessment (verdict: correct, partial, incorrect hay unclear; misconception: người học hiểu sai gì, hay null). Chấm theo câu trả lời, độc lập với việc giảng lại hay sang bước.");
     }
     errs.push(...checkUpdates(s, out.questionUpdates));
@@ -304,7 +312,7 @@ export const teacher: Role<TeachTurn> = {
         return {
           session: withEvents(ctx, s, [
             { type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null },
-            { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check },
+            { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check, ...(!a.isRepair && transferDue(s) ? { transfer: true } : {}) },
           ], { ...lm, pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
           next: null,
         };

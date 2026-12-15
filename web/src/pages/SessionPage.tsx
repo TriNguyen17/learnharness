@@ -288,7 +288,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     const p = s.pending;
     dock = (
       <div className="rounded-lg border border-line-strong bg-surface p-5">
-        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} parts={wrapup} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} />}
+        {p.role === "explain_back" ? <WrapupForm question={p.questions[0]} parts={wrapup} onSubmit={answer} busy={busy} /> : <QuestionDock role={p.role} questions={p.questions} onSubmit={answer} busy={busy} label={s.events.some((e) => e.type === "question" && e.transfer && e.question.id === p.questions[0]?.id) ? "Câu vận dụng" : undefined} />}
         {/* Dò hiểu biết ở buổi học thì dừng ngay cũng được (bỏ qua bước dò). Phỏng vấn hồ sơ và kiểm tra mức độ cần ít nhất
             một câu trả lời để tổng hợp, server từ chối nếu chưa có, nên chỉ hiện nút khi đã trả lời. */}
         {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (

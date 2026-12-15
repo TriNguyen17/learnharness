@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import type { RoleContext } from "../server/agents/role";
-import { teacher } from "../server/agents/teacher";
+import { teacher, transferDue } from "../server/agents/teacher";
 import { toEngineSchema } from "../server/engines/schema";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { METHOD_IDS, type MethodId, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
@@ -59,6 +59,33 @@ test("expect explain_or_advance: advance must complete the current node and name
   const last = ctx(teachSession({ currentNodeId: "c", completedNodeIds: ["a", "b"] }), "explain_or_advance");
   expect(teacher.check(last, turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: null })))).toEqual([]);
   expect(teacher.check(last, turn(advance({ completedNodeId: "c", nextNodeId: null, nextPredict: choiceQ() }))).length).toBeGreaterThan(0);
+});
+
+test("transfer is due after an odd number of completed nodes", () => {
+  const due = [0, 1, 2, 3].map((n) => transferDue(teachSession({ completedNodeIds: ["a", "b", "c"].slice(0, n) })));
+  expect(due).toEqual([false, true, false, true]);
+});
+
+test("the first explanation on the second node requires an open transfer check even without a prediction", () => {
+  const c = ctx(teachSession({ currentNodeId: "b", completedNodeIds: ["a"] }), "explain");
+  const action = explain({ nodeId: "b" });
+  expect(teacher.prompt(c)).toMatch(/câu vận dụng/i);
+  expect(teacher.check(c, turn(action)).join()).toMatch(/câu mở/i);
+  const out = turn(action, [], openQ());
+  expect(teacher.check(c, out)).toEqual([]);
+  expect(teacher.apply(c, out).session.events.at(-1)).toMatchObject({ type: "question", role: "check", transfer: true });
+});
+
+test("grading a transfer checks the choice of idea and its reason, then a repair can use a normal choice", () => {
+  const s = teachSession({ currentNodeId: "b", completedNodeIds: ["a"], events: [
+    { id: "q", at, type: "question", role: "check", nodeId: "b", dimension: null, question: openQ({ id: "oc" }), transfer: true },
+    { id: "ans", at, type: "answer", answer: answer({ questionId: "oc", text: "sai" }), correct: null },
+  ] });
+  const c = ctx(s, "explain_or_advance");
+  expect(teacher.prompt(c)).toMatch(/chấm.*chọn đúng ý.*lý do/i);
+  const repair = turn(explain({ nodeId: "b", isRepair: true }), [], choiceQ(), graded("incorrect"));
+  expect(teacher.check(c, repair)).toEqual([]);
+  expect(teacher.apply(c, repair).session.events.at(-1)).not.toHaveProperty("transfer");
 });
 
 test("questionUpdates with unknown or non-open ids are rejected", () => {

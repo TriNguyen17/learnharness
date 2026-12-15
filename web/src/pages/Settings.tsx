@@ -205,7 +205,7 @@ export function Settings() {
               <Row title="API key Gemini" hint={<>Để dùng Gemini cho vai nào đó khi gói Claude hết hạn mức. Lấy key miễn phí ở Google AI Studio. Key chỉ lưu trên máy này (quyền chỉ bạn đọc). Vai tìm nguồn trên web vẫn cần Claude.</>}>
                 <KeyField />
               </Row>
-              <Row title="Soát bài giảng" hint="Một model khác đọc lại từng bước học trước khi bạn thấy (bài giảng, tóm tắt, câu kiểm tra và đáp án), sửa lỗi sai kiến thức ở mọi chỗ. Tốn thêm một lượt AI mỗi bài.">
+              <Row title="Soát bài giảng" hint="Model soát (vai Soát bài giảng, chọn ở dưới) đọc lại trước khi bạn thấy: từng bước học (bài giảng, tóm tắt, câu kiểm tra và đáp án), câu dò đầu buổi, câu đoán và lời giải đầy đủ của buổi luyện; sửa lỗi sai kiến thức. Tốn thêm một lượt AI cho mỗi bước học, mỗi lượt câu dò hay câu đoán và mỗi lời giải. Chọn model soát khác model viết thì soát mới độc lập.">
                 <Switch checked={s.reviewLectures} onChange={() => update({ ...s, reviewLectures: !s.reviewLectures })} label="Soát bài giảng" />
               </Row>
               <Row title="Tự tìm nguồn khi bắt đầu học" hint="Vừa tạo buổi học, AI tìm nguồn đáng tin trên web ở nền (trong lúc bạn trả lời câu dò), kiểm từng link, rồi lộ trình và bài giảng dựa trên các nguồn đó. Chủ đề học được gửi thành câu tìm kiếm; tốn thêm một lượt AI mỗi buổi. Chỉ chạy khi vai Tìm nguồn dùng Claude.">
