@@ -24,37 +24,50 @@ export const CHANGE_RATIO = 0.0003;
 export type Sample = { tMs: number; pixels: Uint8Array };
 
 /**
- * Mốc thời gian đáng đọc: khung đầu, rồi mỗi lần hình đổi rõ so với khung giữ gần nhất (cách ít nhất MIN_GAP_MS). Quá
- * `max` khung (video quay người nói, hình đổi liên tục) thì lấy rải đều theo thời gian.
+ * Bộ chọn khung theo thứ tự thời gian: khung đầu, rồi mỗi lần hình đổi rõ so với khung giữ gần nhất (cách ít nhất
+ * MIN_GAP_MS). Chỉ giữ điểm ảnh của khung giữ gần nhất. near(t): khung lúc t còn quá sát khung đã giữ, khỏi đọc ảnh.
  */
-export function pickFrames(samples: Sample[], max = MAX_FRAMES): number[] {
-  const kept: number[] = [];
+function chooser() {
   let last: Uint8Array | null = null;
   let lastT = -Infinity;
-  for (const s of samples) {
-    if (last && s.tMs - lastT < MIN_GAP_MS) continue;
+  const near = (tMs: number) => !!last && tMs - lastT < MIN_GAP_MS;
+  const take = (s: Sample): boolean => {
+    if (near(s.tMs)) return false;
     if (last) {
       const n = Math.min(s.pixels.length, last.length);
       let changed = 0;
       for (let i = 0; i < n; i++) if (Math.abs(s.pixels[i] - last[i]) > PIXEL_DIFF) changed++;
-      if (!n || changed / n < CHANGE_RATIO) continue;
+      if (!n || changed / n < CHANGE_RATIO) return false;
     }
-    kept.push(s.tMs);
     last = s.pixels;
     lastT = s.tMs;
-  }
-  if (kept.length <= max) return kept;
-  return Array.from({ length: max }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (max - 1))]);
+    return true;
+  };
+  return { near, take };
 }
 
-/** Đọc các khung mẫu nhỏ (file JPEG xám) thành điểm ảnh để so. */
-export async function loadSamples(frames: { tMs: number; path: string }[]): Promise<Sample[]> {
-  const out: Sample[] = [];
+/** Quá `max` khung (video quay người nói, hình đổi liên tục) thì lấy rải đều theo thời gian. */
+const spread = (kept: number[], max: number) => (kept.length <= max ? kept : Array.from({ length: max }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (max - 1))]));
+
+/** Mốc thời gian đáng đọc trong các khung mẫu đã có điểm ảnh. */
+export function pickFrames(samples: Sample[], max = MAX_FRAMES): number[] {
+  const { take } = chooser();
+  return spread(samples.filter(take).map((s) => s.tMs), max);
+}
+
+/**
+ * Như pickFrames, đọc từng khung mẫu nhỏ (file JPEG xám) lúc cần: video dài có hàng chục nghìn khung mẫu, đọc hết vào bộ nhớ
+ * trước thì tốn hàng trăm MB.
+ */
+export async function pickFrameFiles(frames: { tMs: number; path: string }[], max = MAX_FRAMES): Promise<number[]> {
+  const { near, take } = chooser();
+  const kept: number[] = [];
   for (const f of frames) {
+    if (near(f.tMs)) continue;
     const pixels = await sharp(f.path).greyscale().raw().toBuffer().catch(() => null);
-    if (pixels) out.push({ tMs: f.tMs, pixels: new Uint8Array(pixels) });
+    if (pixels && take({ tMs: f.tMs, pixels: new Uint8Array(pixels) })) kept.push(f.tMs);
   }
-  return out;
+  return spread(kept, max);
 }
 
 const FrameTexts = z.strictObject({ frames: z.array(z.strictObject({ index: z.number().int(), text: z.string() })) });

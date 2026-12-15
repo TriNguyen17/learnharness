@@ -291,3 +291,22 @@ test("R40-07: an upload that cannot be deleted after its job does not stop the j
   await until(() => j.status(b.id)!.stage === "done");
   expect(j.status(a.id)!.stage).toBe("done");
 });
+
+test("R40-19: frames are picked from sample files one at a time, same choice as from loaded samples, skipping files too close to the last kept one", async () => {
+  const sharp = (await import("sharp")).default;
+  const { pickFrameFiles } = await import("../server/media/frames");
+  const dir = await mkdtemp(join(tmpdir(), "lh-pick40-"));
+  const png = async (name: string, v: number) => {
+    const p = join(dir, name);
+    await sharp(Buffer.alloc(32 * 18, v), { raw: { width: 32, height: 18, channels: 1 } }).png().toFile(p);
+    return p;
+  };
+  const frames = [
+    { tMs: 0, path: await png("a.png", 0) },
+    // Sát khung đầu: không đọc (file này không có cũng không sao).
+    { tMs: 2_000, path: join(dir, "khong-co.png") },
+    { tMs: 6_000, path: await png("b.png", 0) },
+    { tMs: 12_000, path: await png("c.png", 255) },
+  ];
+  expect(await pickFrameFiles(frames)).toEqual([0, 12_000]);
+});
