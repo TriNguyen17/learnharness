@@ -16,6 +16,9 @@ const open = (prompt: string, method: Question["method"] = null): Question => ({
   id: "demo", kind: "open", prompt, options: null, correctIndex: null, explanation: null, method,
 });
 
+/** Câu trả lời có viết số n (đọc "6,0", "6.0" là 6; "-6", "18" không phải 6 hay 8). */
+export const saysNumber = (text: string, n: number) =>
+  [...text.matchAll(/(?<![\d.,\-−])\d+(?:[.,]\d+)?/g)].some((m) => Number(m[0].replace(",", ".")) === n);
 const NODES: Record<string, string> = { n1: "Độ dốc của đường thẳng", n2: "Độ dốc tại một điểm", n3: "Đạo hàm của x²" };
 
 export function demoResponder(req: EngineRequest): unknown {
@@ -32,7 +35,7 @@ export function demoResponder(req: EngineRequest): unknown {
       if (req.prompt.includes("Người học xin xem lời giải.")) return { action: { kind: "respond", verdict: "gave_up", hint: "", feedback: "Bước then chốt là dùng $2x$.", solution: "$y' = 2x$, tại $x=4$ được $8$.", mistake: "Chưa nghĩ tới việc lấy đạo hàm $2x$ để tính độ dốc tại một điểm." } };
       if (req.prompt.includes("Người học xin gợi ý.")) return { action: { kind: "respond", verdict: "progress", hint: "Đạo hàm của $x^2$ là gì?", feedback: "Bạn đang đi đúng hướng.", solution: null, mistake: null } };
       // Chỉ xét lần nộp mới nhất: phần khác của prompt (lịch sử "8 ngày trước"…) cũng có thể chứa số 8.
-      const right = /8/.test(req.prompt.split("## Người học").at(-1)!.split("\n#")[0]);
+      const right = saysNumber(req.prompt.split("## Người học").at(-1)!.split("\n#")[0], 8);
       // Như coach thật: bài xong mà trong bài đã xin gợi ý hay lệch hướng thì ghi một câu nói chỗ kẹt.
       const stumbled = /\(xin gợi ý\)|\(lệch hướng\)/.test(req.prompt.split("# Bài hiện tại").at(-1)!);
       return { action: { kind: "respond", verdict: right ? "solved" : "off_track", hint: "", feedback: right ? "Đúng, độ dốc là 8." : "Chưa đúng, thử dùng đạo hàm.", solution: null, mistake: right && stumbled ? "Lúc đầu chưa nghĩ tới việc lấy đạo hàm $2x$ rồi thay $x = 4$." : null } };
@@ -228,8 +231,8 @@ export function demoResponder(req: EngineRequest): unknown {
           };
         case "explain_or_advance": {
           // Câu vận dụng của n2 (xe đi $t^2$ mét): vận tốc lúc $t = 3$ là $2t = 6$ m/s. Chấm theo câu trả lời mới nhất.
-          const said = req.prompt.includes("Người học trả lời: ") ? req.prompt.split("Người học trả lời: ").at(-1)!.split(/\n(?:Độ tự tin|Thời gian|Suy nghĩ|Câu hỏi của người học)|\n\n/)[0] : "";
-          const has = (n: string) => new RegExp(`(?<![\\d.,])${n}(?!\\d|[.,]\\d)`).test(said);
+          const said = req.prompt.includes("Người học trả lời: ") ? req.prompt.split("Người học trả lời: ").at(-1)!.split(/\n(?:Độ tự tin|Thời gian|Suy nghĩ|Câu hỏi của người học)|\n\n(?:#|Câu hỏi:)/)[0] : "";
+          const has = (n: string) => saysNumber(said, Number(n));
           const assessment = node !== "n2" ? null : has("6") ? { verdict: "correct", misconception: null } : {
             verdict: "incorrect",
             misconception: has("9") ? "Lấy quãng đường $t^2 = 9$ mét làm vận tốc, thay vì tốc độ thay đổi tức thời $2t$." : "Chưa nhận ra vận tốc tức thời là đạo hàm của quãng đường theo thời gian.",
