@@ -247,7 +247,7 @@ export function createApp(d: AppDeps): Hono {
     if (!profile) throw new InputError("Chưa có hồ sơ. Làm phỏng vấn hồ sơ trước.");
     const sessions = await store.all();
     const b = behaviorStats({ sessions, cards: await cards.all(), focus: await focus.all() });
-    const { proposal, usage } = await proposeAdaptation(profile, b, sessions, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal });
+    const { proposal, usage } = await proposeAdaptation(profile, b, sessions, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal, timeZone: c.req.query("tz") });
     console.log(`Đề xuất chỉnh hồ sơ: ${usage.input + usage.output} token.`);
     // experimentId: thử nghiệm mà đề xuất này đánh giá, để lúc áp dụng biết đề xuất đã cũ hay chưa.
     return c.json({ ...proposal, behavior: b, experimentId: profile.experiments.find((x) => x.status === "running")?.id ?? null });

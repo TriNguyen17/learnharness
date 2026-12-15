@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { computeCalibration, gradeAnswer } from "../shared/grading";
 import { graphWindow, topoOrder } from "../shared/plan";
 import type {
-  Calibration, EngineId, LectureReview, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
+  Calibration, EngineId, Expect, GoalType, LearnerInput, LearnerProfile, MaterialMeta, ModelRef, NewEvent, RoleName, Session, SessionModel, Settings, Source, TeachTurn, UsageEntry,
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
-import { prober, proberExcerpts, MAX_PROBE } from "./agents/prober";
+import { prober, MAX_PROBE } from "./agents/prober";
 import { profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
 import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
@@ -14,7 +14,7 @@ import { ContextBuilder } from "./context-builder";
 import { DRAFT_ROLES, draftSink } from "./draft-sink";
 
 export { draftSink };
-import { MATERIAL_BUDGET, nextNodeId, teacher, teacherExcerpts } from "./agents/teacher";
+import { nextNodeId, teacher } from "./agents/teacher";
 import { StructuredOutputError, runStructured } from "./engines/structured";
 import { EngineError, type Engine } from "./engines/types";
 import { engineModels } from "./engines/models";
@@ -29,8 +29,7 @@ import { MAX_MISTAKE, OPS_KEEP, addRecent, appendLog, regradeRecent, claimLine, 
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
-import { coach, coachExcerpts } from "./agents/coach";
-import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
+import { coach } from "./agents/coach";
 import { research } from "./researcher";
 import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
@@ -38,39 +37,12 @@ import { selectExcerpts } from "./materials";
 import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, migrateImportHistory, readVaultNote } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
+import { extractOp, skipApplied } from "./extract-op";
+import { reviewNew } from "./review-new";
 
 const Illustration = z.strictObject({ kind: z.enum(["svg", "interactive"]), title: z.string(), caption: z.string(), content: z.string() });
 import { formatSubjectMemory } from "./agents/context";
 
-/**
- * Mã của một lần ghi buổi học vào đồ thị: theo phần buổi được ghi (sự kiện nội dung đầu và cuối trong cửa sổ), không theo
- * kết quả AI, để thử lại (AI trả lời khác) vẫn nhận ra phần đó đã ghi rồi.
- */
-function extractOp(s: Session): string {
-  const w = graphWindow(s);
-  const content = s.events.slice(w.start, w.end).filter((e) => e.type === "explanation" || e.type === "answer" || e.type === "finish");
-  return `extract:${s.id}:${content[0]?.id ?? "-"}:${content.at(-1)?.id ?? "-"}`;
-}
-
-/**
- * Đồ thị đã nhận một phần đầu của cửa sổ ghi lần này (lần ghi trước xong nhưng lưu buổi lỗi), và sau phần đó người học đã
- * học thêm: dời mốc đã ghi của buổi tới cuối phần đồ thị đã nhận, để lần ghi này chỉ gồm phần mới (mã thao tác của cửa sổ
- * dài hơn là mã khác, nên không nhận ra được phần đã ghi nữa). Cửa sổ không có gì sau phần đã ghi thì giữ nguyên: thử lại
- * đúng lần ghi đó đã được mã thao tác chặn.
- */
-export function skipApplied(s: Session, ops: string[]): Session {
-  const w = graphWindow(s);
-  const isContent = (e: Session["events"][number]) => e.type === "explanation" || e.type === "answer" || e.type === "finish";
-  let last = -1;
-  for (const op of ops) {
-    const [kind, sid, , end] = op.split(":");
-    if (kind !== "extract" || sid !== s.id) continue;
-    const i = s.events.findIndex((e) => e.id === end);
-    if (i >= w.start && i < w.end && i > last) last = i;
-  }
-  if (last < 0 || !s.events.slice(last + 1, w.end).some(isContent)) return s;
-  return { ...s, graphedThrough: s.events[last].id };
-}
 
 export class ConflictError extends Error {
   constructor(message = "Đang có lượt chạy, chờ AI trả lời xong.") {
@@ -921,7 +893,7 @@ export class Orchestrator {
       events.push({ type: "answer", answer: a, correct: gradeAnswer(q, a) });
       for (const text of a.myQuestions.map((t) => t.trim()).filter(Boolean)) {
         const id = this.newId();
-        openQuestions.push({ id, text, status: "open", askedAt: this.now() });
+        openQuestions.push({ id, text, status: "open", askedAt: this.now(), returnNodeId: null });
         newOpen.push(id);
       }
     }
@@ -985,96 +957,6 @@ export class Orchestrator {
    * minh họa, sửa ở mọi chỗ cùng lúc. Câu dò và câu đoán mới: soát chung một lô. Lời giải đầy đủ của coach. Reviewer lỗi thì
    * giữ nguyên bản gốc và ghi là chưa soát được. Trả kèm ý minh họa đã soát.
    */
-  private async reviewNew(role: RoleName, author: Author, before: Session, after: Session, settings: Settings, signal: AbortSignal, illustrateIdea: string | null, materials: RoleContext["materials"]): Promise<{ session: Session; illustrateIdea: string | null }> {
-    const old = new Set(before.events.map((e) => e.id));
-    let s = after;
-    let idea = illustrateIdea;
-    const deps = { settings, engineFor: this.d.engineFor, signal, sessionId: after.id, now: this.now, author };
-    // Bối cảnh người học ghi (ngôn ngữ, phiên bản, quy ước…) có thể đổi đáp án đúng.
-    const goal = after.context ? `${after.goal}\n\nBối cảnh người học ghi: ${after.context}` : after.goal;
-    const failed = (err: unknown, what: string) => {
-      if (signal.aborted) throw err;
-      console.error(`Soát ${what} lỗi:`, (err as Error).message);
-      return { status: "failed" as const, issues: [] };
-    };
-    // Tài liệu người học tải lên: reviewer đọc đúng các đoạn người viết đã đọc ở lượt này (để không "sửa" quy ước của tài
-    // liệu và bắt được chỗ nói ngược tài liệu), cộng các đoạn theo phần mới nó soát (bước kế tiếp, đề bài) nếu khác.
-    const ctx = { session: before, materials };
-    const writer = role === "prober" ? proberExcerpts(ctx) : role === "coach" ? coachExcerpts({ ...ctx, practice: await this.context.practiceFor(before).catch(() => undefined) }) : teacherExcerpts(ctx);
-    const excerpts = async (query: string) => {
-      const more = selectExcerpts(materials, query, MATERIAL_BUDGET);
-      return writer.includes(more) ? writer : [writer, more].filter(Boolean).join("\n\n[…]\n\n");
-    };
-    for (const e of after.events) {
-      if (e.type !== "explanation" || old.has(e.id)) continue;
-      // Câu kiểm tra gia sư ra kèm bài giảng này (lượt giảng luôn có một câu).
-      const q = after.events.find((x) => x.type === "question" && x.role === "check" && x.nodeId === e.nodeId && !old.has(x.id));
-      if (!q || q.type !== "question") continue;
-      const node = after.plan?.nodes.find((n) => n.id === e.nodeId);
-      let patch: Partial<typeof e>;
-      let check = q.question;
-      let usage: UsageEntry | null = null;
-      try {
-        const r = await reviewStep({
-          markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
-          goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
-          materials: e.nodeId === before.currentNodeId ? writer : await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
-        }, deps);
-        patch = { markdown: r.step.markdown, stepSummary: r.step.stepSummary, review: r.review };
-        check = r.step.check;
-        idea = r.step.illustrateIdea;
-        usage = r.usage;
-      } catch (err) {
-        patch = { review: failed(err, "bài giảng") };
-      }
-      s = {
-        ...s,
-        events: s.events.map((x) => (x.id === e.id ? ({ ...x, ...patch } as typeof x) : x.id === q.id ? { ...x, question: check } as typeof x : x)),
-        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => (x.id === check.id ? check : x)) },
-        usage: usage ? [...s.usage, usage] : s.usage,
-      };
-    }
-    // Câu dò, câu đoán mới (cả câu đoán đi kèm lượt sang bước): đáp án sai thì chấm sai người học ngay từ đầu.
-    const qs = s.events.filter((e) => e.type === "question" && !old.has(e.id) && (e.role === "probe" || e.role === "predict"));
-    if (qs.length) {
-      const list = qs.flatMap((e) => (e.type === "question" ? [e.question] : []));
-      const nodes = new Set(qs.flatMap((e) => ("nodeId" in e && e.nodeId ? [e.nodeId] : [])));
-      const steps = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title}: ${n.summary}`) ?? [];
-      const context = role === "prober" ? "Câu dò đầu buổi, để xem người học đã biết gì trước khi lập kế hoạch." : `Câu đoán người học trả lời trước khi học bước: ${steps.join("; ") || "(bước kế tiếp)"}.`;
-      let fixed = list, reviews: LectureReview[], usage: UsageEntry | null = null;
-      try {
-        const query = s.plan?.nodes.filter((n) => nodes.has(n.id)).map((n) => `${n.title} ${n.summary}`).join(" ") || after.goal;
-        ({ questions: fixed, reviews, usage } = await reviewQuestions(list, { goal, context, materials: role === "prober" ? writer : await excerpts(query) }, deps));
-      } catch (err) {
-        const f = failed(err, "câu hỏi");
-        reviews = list.map(() => f);
-      }
-      const byId = new Map(fixed.map((q, i) => [q.id, { q, review: reviews[i] }]));
-      const ids = new Set(qs.map((e) => e.id));
-      s = {
-        ...s,
-        events: s.events.map((x) => (x.type === "question" && ids.has(x.id) ? { ...x, question: byId.get(x.question.id)?.q ?? x.question, review: byId.get(x.question.id)?.review ?? null } : x)),
-        pending: s.pending && { ...s.pending, questions: s.pending.questions.map((x) => byId.get(x.id)?.q ?? x) },
-        usage: usage ? [...s.usage, usage] : s.usage,
-      };
-    }
-    // Lời giải đầy đủ của coach: người học chép theo, sai một bước là học sai.
-    const sol = s.events.find((e) => e.type === "coach" && !old.has(e.id) && !!e.solution);
-    const ex = s.events.findLast((e) => e.type === "exercise");
-    if (sol?.type === "coach" && sol.solution && ex?.type === "exercise") {
-      let patch: { solution: string; review: LectureReview } = { solution: sol.solution, review: { status: "failed", issues: [] } };
-      let usage: UsageEntry | null = null;
-      try {
-        const r = await reviewSolution({ goal, exercise: ex.markdown, solution: sol.solution, materials: await excerpts(ex.markdown) }, deps);
-        patch = { solution: r.solution, review: r.review };
-        usage = r.usage;
-      } catch (err) {
-        patch.review = failed(err, "lời giải");
-      }
-      s = { ...s, events: s.events.map((x) => (x.id === sol.id ? { ...x, ...patch } as typeof x : x)), usage: usage ? [...s.usage, usage] : s.usage };
-    }
-    return { session: s, illustrateIdea: idea };
-  }
 
 
 
@@ -1198,7 +1080,7 @@ export class Orchestrator {
       const proposed = roleName === "teacher" ? (output as TeachTurn).action : null;
       let illustrateIdea = proposed && (proposed.kind === "explain" || proposed.kind === "reply") ? proposed.illustrate?.idea ?? null : null;
       if ((roleName === "teacher" || roleName === "prober" || roleName === "coach") && settings.reviewLectures) {
-        const reviewed = await this.reviewNew(roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea, ctx.materials);
+        const reviewed = await reviewNew({ engineFor: this.d.engineFor, now: this.now, practiceFor: (x) => this.context.practiceFor(x) }, roleName, { engine: usage.engine, model: usage.model }, s, result.session, settings, controller.signal, illustrateIdea, ctx.materials);
         result.session = reviewed.session;
         if (proposed?.kind === "explain") illustrateIdea = reviewed.illustrateIdea;
       }

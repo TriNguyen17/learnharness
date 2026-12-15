@@ -173,7 +173,7 @@ export const api = {
   },
   logFocus: (i: { sessionId: string | null; minutes: number; intention: string }) => call<unknown>("POST", "/focus", i),
   focus: () => call<{ at: string; minutes: number; sessionId: string | null; intention: string }[]>("GET", "/focus"),
-  adapt: () => call<AdaptProposal>("POST", "/profile/adapt"),
+  adapt: () => call<AdaptProposal>("POST", `/profile/adapt?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`),
   acceptAdapt: (p: AdaptProposal) => call<LearnerProfile>("POST", "/profile/adapt/accept", p),
   graph: () => call<GraphData>("GET", "/graph"),
   obsidianSync: () => call<SyncStatus>("GET", "/obsidian/sync"),

@@ -64,9 +64,10 @@ Sau nút cuối: một câu mở xin người học tự tổng kết buổi h�
 - Mục "# Câu hỏi đang mở" là các câu người học tự đặt. Trả lời chúng trong bài giảng khi liên quan.
 - Đánh dấu trong `questionUpdates` (ở gốc JSON, cạnh `learnerModel`; để `[]` nếu không có gì):
   - `answered`: đã trả lời;
-  - `parked`: để sau, vì chưa tới lúc.
+  - `parked`: để sau, vì chưa tới lúc. Ghi `returnNodeId` là id bước trong kế hoạch sẽ trả lời nó (để `null` nếu chưa biết);
+    với `answered` để `null`.
 - Chỉ dùng id có trong danh sách, chép đủ cả id.
-- Câu ghi "(đã để sau)" vẫn chờ được trả lời. Khi bài giảng đã trả lời nó, đánh dấu `answered`.
+- Câu ghi "(đã để sau)" vẫn chờ được trả lời. Khi tới bước đã hẹn, trả lời nó trong bài giảng rồi đánh dấu `answered`.
 
 ## Khi người học trả lời quá nhanh
 

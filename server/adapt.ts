@@ -150,9 +150,18 @@ function guardProposal(a: AdaptProposal, running: Experiment | undefined, p: Pro
   return { ...a, experiment: null, previousVerdict: { status: "inconclusive", reason: `${why.charAt(0).toUpperCase()}${why.slice(1)}.` } };
 }
 
+/** Ngày (YYYY-MM-DD) theo múi giờ của người học: server trong WSL chạy giờ UTC. Múi giờ lạ thì theo giờ server. */
+export function dayIn(iso: string, timeZone?: string): string {
+  try {
+    return new Date(iso).toLocaleDateString("sv-SE", { timeZone });
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 export async function proposeAdaptation(
   profile: LearnerProfile, b: Behavior, sessions: Session[],
-  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal },
+  d: { settings: Settings; engineFor: (r: ModelRef) => Engine; signal?: AbortSignal; timeZone?: string },
 ): Promise<{ proposal: AdaptProposal; usage: UsageEntry }> {
   const running = profile.experiments.find((x) => x.status === "running");
   const progress = running && progressOf(running, sessions);
@@ -160,7 +169,7 @@ export async function proposeAdaptation(
   const prompt = [
     formatProfile(profile, b.calibration),
     formatBehavior(b),
-    running ? `# Thử nghiệm đang chạy\nGiả thuyết: ${running.hypothesis}\nĐang thử: ${running.try}\nĐo bằng: ${running.measure}\nĐã xong ${progress!.elapsed}/${running.sessions} buổi học hay luyện tạo sau khi bắt đầu (${running.startedAt.slice(0, 10)}).` : "",
+    running ? `# Thử nghiệm đang chạy\nGiả thuyết: ${running.hypothesis}\nĐang thử: ${running.try}\nĐo bằng: ${running.measure}\nĐã xong ${progress!.elapsed}/${running.sessions} buổi học hay luyện tạo sau khi bắt đầu (${dayIn(running.startedAt, d.timeZone)}).` : "",
     running?.metric ? `Chỉ số chính: ${METRICS[running.metric]} (${running.metric})\nTrước: ${sample(running.baseline)} → Trong thử nghiệm: ${sample(progress!.current)}` : "",
     past.length ? `# Thử nghiệm trước\n${past.map((x) => `- ${x.try}: ${x.status !== "running" && VERDICTS[x.status]}${x.verdict ? ` (${x.verdict})` : ""}`).join("\n")}` : "",
     "# Việc cần làm\nĐề xuất chỉnh cách dạy theo hướng dẫn vai trò.",
