@@ -91,20 +91,29 @@ async function transcribe(m: Extract<WorkerIn, { type: "transcribe" }>) {
   // Đoạn có tiếng người. Không có thì khỏi chạy Whisper: im lặng hay chỉ có nhạc.
   const speech = await vad.detectSpeechFile(m.wav, { minSilenceDurationMs: 300, speechPadMs: 200, maxSpeechDurationS: CHUNK_MS / 1000 });
   const chunks = speechChunks(speech);
-  if (!chunks.length) return send({ type: "result", id: m.id, language: null, segments: [], aborted: false });
+  // Lệnh dừng đến trong lúc dò giọng nói (cờ stopped chỉ được xóa khi job xong, không xóa ở đầu job).
+  if (stopped.has(m.id) || !chunks.length) {
+    const aborted = stopped.delete(m.id);
+    return send({ type: "result", id: m.id, language: null, segments: [], aborted });
+  }
   const wav = await openWav(m.wav);
   const segments: { t0: number; t1: number; text: string }[] = [];
   // Ngôn ngữ nhận ở khúc đầu dùng cho cả bài: khúc ngắn tự nhận dễ nhầm (ví dụ câu có thuật ngữ tiếng Anh).
   let language: string | null = null;
   let aborted = false;
-  stopped.delete(m.id);
   try {
     for (const [i, [a, b]] of chunks.entries()) {
       if (stopped.has(m.id)) {
         aborted = true;
         break;
       }
-      const job = ctx.transcribeData(await wav.read(a, b), {
+      const data = await wav.read(a, b);
+      // Dừng đến lúc đang đọc đoạn âm thanh: chưa có job để dừng, nên xét cờ trước khi chép đoạn này.
+      if (stopped.has(m.id)) {
+        aborted = true;
+        break;
+      }
+      const job = ctx.transcribeData(data, {
         language: language ?? "auto", maxThreads: threads, suppressNst: true,
         onProgress: (p) => send({ type: "progress", id: m.id, p: Math.min(1, (i + p / 100) / chunks.length) }),
       });
