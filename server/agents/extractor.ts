@@ -1,5 +1,5 @@
 // Vai extractor: sau khi buổi học xong, rút mệnh đề nguyên tử và chuỗi suy luận để nối vào đồ thị tri thức chung.
-import { MAX_MISTAKE, claimLine, type EvidenceEntry } from "../../shared/graph";
+import { MAX_MISTAKE, claimLine, type Claim, type EvidenceEntry } from "../../shared/graph";
 import { graphWindow } from "../../shared/plan";
 import { ExtractTurn, type Session } from "../../shared/schemas";
 import type { Extraction } from "../graph";
@@ -65,10 +65,17 @@ function evidenceByNode(s: Session): Map<string, { correct: number; total: numbe
   return m;
 }
 
-/** Các bước được ghi ở lần này: có bài giảng trong phần ghi, hoặc (lần ghi đầu) đã học xong. */
-function stepsInWindow(s: Session): Set<string> {
+/**
+ * Các bước được ghi ở lần này: có bài giảng trong phần ghi, hoặc (lần ghi đầu) đã học xong, hoặc có câu kiểm tra mới chấm mà
+ * chưa có mệnh đề nào của buổi (buổi bản cũ có mốc ghi nằm giữa bước: bài giảng trước mốc, câu trả lời sau mốc), để kết quả
+ * kiểm tra có chỗ ghi. related: mệnh đề đã có, gồm mọi mệnh đề đã ghi của buổi này.
+ */
+function stepsInWindow(s: Session, related: Claim[] = []): Set<string> {
   const ids = new Set(freshEvents(s).events.filter((e) => e.type === "explanation").map((e) => e.nodeId));
   if (!s.graphedThrough) for (const id of s.completedNodeIds) ids.add(id);
+  for (const [id, e] of evidenceByNode(s)) {
+    if (e.total && !related.some((c) => c.sources.some((x) => x.sessionId === s.id && x.nodeId === id))) ids.add(id);
+  }
   return ids;
 }
 
@@ -87,8 +94,11 @@ export const extractor: Role<ExtractTurn> = {
     const partial = ctx.session.phase !== "done";
     const steps = new Map<string, string[]>();
     for (const e of s.events) if (e.type === "explanation") steps.set(e.nodeId, [...(steps.get(e.nodeId) ?? []), e.stepSummary]);
+    // Bước chỉ có câu trả lời trong phần ghi (bài giảng trước mốc): lấy tóm tắt bài giảng trước mốc.
+    const fresh = new Set(steps.keys());
+    for (const e of ctx.session.events) if (e.type === "explanation" && !fresh.has(e.nodeId)) steps.set(e.nodeId, [e.stepSummary]);
     const checks = questionAnswers(s, ["check"]).filter((x) => x.a);
-    const allowed = stepsInWindow(ctx.session);
+    const allowed = stepsInWindow(ctx.session, ctx.related);
     const nodes = (s.plan?.nodes ?? []).filter((n) => allowed.has(n.id));
     const finish = s.events.findLast((e) => e.type === "finish");
     return join([
@@ -111,7 +121,7 @@ export const extractor: Role<ExtractTurn> = {
   check(ctx, out) {
     const errs: string[] = [];
     const nodeIds = new Set(ctx.session.plan?.nodes.map((n) => n.id) ?? []);
-    const allowed = stepsInWindow(ctx.session);
+    const allowed = stepsInWindow(ctx.session, ctx.related);
     const fresh = freshEvents(ctx.session).events;
     // Phần đang ghi còn bài giảng chưa rút: phải có ít nhất một mệnh đề của một bước trong phần này (chỉ mệnh đề tổng kết thì
     // bài giảng mới coi như đã ghi mà không có gì trong đồ thị). Hết bài giảng mới (đã ghi hết từ giữa buổi) thì rỗng cũng được.
@@ -142,7 +152,8 @@ export const extractor: Role<ExtractTurn> = {
   apply(ctx, out) {
     const s = ctx.session;
     const lastExplanation = new Map<string, string>();
-    for (const e of freshEvents(s).events) if (e.type === "explanation") lastExplanation.set(e.nodeId, e.id);
+    // Đến hết phần ghi lần này: bước có bài giảng trước mốc (buổi bản cũ) vẫn trỏ được về bài giảng của nó.
+    for (const e of s.events.slice(0, graphWindow(s).end)) if (e.type === "explanation") lastExplanation.set(e.nodeId, e.id);
     // Chỉ đếm câu kiểm tra trả lời trong phần ghi lần này, để một câu không bị tính hai lần vào mức hiểu.
     const ev = evidenceByNode(s);
     // Kết quả câu kiểm tra của từng bước cũng cộng cho các mệnh đề đã ghi từ trước của bước đó (mergeExtraction không cộng
