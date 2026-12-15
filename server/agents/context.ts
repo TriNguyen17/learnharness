@@ -2,7 +2,7 @@
 import { MIN_CALIBRATION } from "../../shared/grading";
 import { topoOrder } from "../../shared/plan";
 import type { Source } from "../../shared/schemas";
-import type { Answer, Assessment, Calibration, LearnerProfile, Question, Session } from "../../shared/schemas";
+import type { Answer, Assessment, Calibration, LearnerProfile, OpenQuestion, Question, Session } from "../../shared/schemas";
 
 const DIM_LABEL: Record<string, string> = {
   goals: "Mục tiêu và ý nghĩa", background: "Nền tảng", approach: "Cách tiếp cận cái mới", difficulty: "Khi gặp khó",
@@ -97,7 +97,12 @@ export function formatOpenQuestions(s: Session): string {
   // Câu "để sau" vẫn chờ được trả lời: giấu nó đi thì không lượt nào đánh dấu được là đã trả lời.
   const open = s.openQuestions.filter((q) => q.status !== "answered");
   if (!open.length) return "";
-  return ["# Câu hỏi đang mở", ...open.map((q) => `- (id: ${q.id}) ${q.text}${q.status === "parked" ? " (đã để sau)" : ""}`)].join("\n");
+  const step = (id: string | null) => s.plan?.nodes.find((n) => n.id === id);
+  const later = (q: OpenQuestion) => {
+    const n = step(q.returnNodeId);
+    return n ? ` (đã để sau, hẹn trả lời ở bước ${n.id}: ${n.title})` : " (đã để sau)";
+  };
+  return ["# Câu hỏi đang mở", ...open.map((q) => `- (id: ${q.id}) ${q.text}${q.status === "parked" ? later(q) : ""}`)].join("\n");
 }
 
 export function formatMaterials(excerpts: string): string {

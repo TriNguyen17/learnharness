@@ -222,7 +222,8 @@ export const PlanTurn = z.strictObject({
 });
 export type PlanTurn = z.infer<typeof PlanTurn>;
 
-export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]) });
+/** returnNodeId: khi để sau, id bước trong kế hoạch mà gia sư sẽ quay lại trả lời (null nếu chưa biết). */
+export const QuestionUpdate = z.strictObject({ id: z.string(), status: z.enum(["answered", "parked"]), returnNodeId: z.string().nullable().default(null) });
 export type QuestionUpdate = z.infer<typeof QuestionUpdate>;
 
 export const IllustrateRequest = z.strictObject({ kind: z.enum(["svg", "demo"]), idea: z.string() });
@@ -294,6 +295,8 @@ export const OpenQuestion = z.strictObject({
   text: z.string(),
   status: z.enum(["open", "answered", "parked"]),
   askedAt: z.string(),
+  /** Bước gia sư hẹn quay lại trả lời câu để sau; buổi cũ không có. */
+  returnNodeId: z.string().nullable().default(null),
 });
 export type OpenQuestion = z.infer<typeof OpenQuestion>;
 

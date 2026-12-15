@@ -59,7 +59,10 @@ export function SteerBar({ s }: { s: Session }) {
     void send();
   }, [queued, running]);
   // Câu hỏi gia sư đã hẹn trả lời sau: nhắc ngay dưới ô nhập để người học biết chưa bị quên.
-  const parked = s.openQuestions.filter((q) => q.status === "parked");
+  const parked = s.openQuestions.filter((q) => q.status === "parked").map((q) => {
+    const step = s.plan?.nodes.find((n) => n.id === q.returnNodeId);
+    return step ? `${q.text} (→ ${step.title})` : q.text;
+  });
   const later = s.phase === "probe" || s.phase === "plan" || s.phase === "report";
   return (
     <div className="sticky bottom-0 z-10 bg-[linear-gradient(transparent,var(--color-void)_35%)] pt-6 pb-4">
@@ -88,8 +91,8 @@ export function SteerBar({ s }: { s: Session }) {
         {steerHint({ running, queued, failed: s.turn.status === "error", later, error })}
       </p>
       {parked.length > 0 && (
-        <p className="mt-0.5 truncate px-1 text-[12px] text-muted" title={parked.map((q) => `• ${q.text}`).join("\n")}>
-          Để sau ({parked.length}): {parked.map((q) => q.text).join(" · ")}
+        <p className="mt-0.5 truncate px-1 text-[12px] text-muted" title={parked.map((q) => `• ${q}`).join("\n")}>
+          Để sau ({parked.length}): {parked.join(" · ")}
         </p>
       )}
     </div>

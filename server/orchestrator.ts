@@ -893,7 +893,7 @@ export class Orchestrator {
       events.push({ type: "answer", answer: a, correct: gradeAnswer(q, a) });
       for (const text of a.myQuestions.map((t) => t.trim()).filter(Boolean)) {
         const id = this.newId();
-        openQuestions.push({ id, text, status: "open", askedAt: this.now() });
+        openQuestions.push({ id, text, status: "open", askedAt: this.now(), returnNodeId: null });
         newOpen.push(id);
       }
     }

@@ -3,7 +3,7 @@ import type { RoleContext } from "../server/agents/role";
 import { teacher, transferDue } from "../server/agents/teacher";
 import { toEngineSchema } from "../server/engines/schema";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
-import { METHOD_IDS, type MethodId, type PlanNode, type Question, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
+import { METHOD_IDS, type MethodId, type PlanNode, type Question, type QuestionUpdate, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
 
 let n = 0;
@@ -18,8 +18,8 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
   session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
   expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
 });
-const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null, checkAssessment: TeachTurn["checkAssessment"] = null): TeachTurn =>
-  ({ learnerModel: "lm mới", questionUpdates, action, check, checkAssessment });
+const turn = (action: TeachAction, updates: (Omit<QuestionUpdate, "returnNodeId"> & Partial<QuestionUpdate>)[] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null, checkAssessment: TeachTurn["checkAssessment"] = null): TeachTurn =>
+  ({ learnerModel: "lm mới", questionUpdates: updates.map((u) => ({ returnNodeId: null, ...u })), action, check, checkAssessment });
 const graded = (verdict: NonNullable<TeachTurn["checkAssessment"]>["verdict"], misconception: string | null = null) => ({ verdict, misconception });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
   kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, ...over,
@@ -89,7 +89,7 @@ test("grading a transfer checks the choice of idea and its reason, then a repair
 });
 
 test("questionUpdates with unknown or non-open ids are rejected", () => {
-  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }, { id: "oq2", text: "Cũ", status: "answered", askedAt: at }] });
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at, returnNodeId: null }, { id: "oq2", text: "Cũ", status: "answered", askedAt: at, returnNodeId: null }] });
   const c = ctx(s, "explain");
   expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "answered" }]))).toEqual([]);
   expect(teacher.check(c, turn(explain(), [{ id: "zz", status: "answered" }])).length).toBeGreaterThan(0);
@@ -97,15 +97,25 @@ test("questionUpdates with unknown or non-open ids are rejected", () => {
 });
 
 test("a learner question parked earlier stays in the prompt and can still be marked answered", () => {
-  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Sao được thay h = 0?", status: "parked", askedAt: at }] });
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Sao được thay h = 0?", status: "parked", askedAt: at, returnNodeId: null }] });
   const c = ctx(s, "explain");
   expect(teacher.prompt(c)).toContain("Sao được thay h = 0?");
   expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "answered" }]))).toEqual([]);
   expect(teacher.apply(c, turn(explain(), [{ id: "oq1", status: "answered" }])).session.openQuestions[0].status).toBe("answered");
 });
 
+test("a parked question keeps the step the teacher will come back to, and the prompt names it", () => {
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Sao được thay h = 0?", status: "open", askedAt: at, returnNodeId: null }] });
+  const c = ctx(s, "explain");
+  expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "parked", returnNodeId: "zz" }])).length).toBeGreaterThan(0);
+  const parked = teacher.apply(c, turn(explain(), [{ id: "oq1", status: "parked", returnNodeId: "c" }])).session;
+  expect(teacher.check(c, turn(explain(), [{ id: "oq1", status: "parked", returnNodeId: "c" }]))).toEqual([]);
+  expect(parked.openQuestions[0]).toMatchObject({ status: "parked", returnNodeId: "c" });
+  expect(teacher.prompt(ctx(parked, "explain"))).toContain("hẹn trả lời ở bước c: Nút c");
+});
+
 test("a shortened question id is accepted when it starts exactly one unanswered question's id", () => {
-  const q = (id: string, status: "open" | "parked" | "answered" = "open") => ({ id, text: id, status, askedAt: at });
+  const q = (id: string, status: "open" | "parked" | "answered" = "open") => ({ id, text: id, status, askedAt: at, returnNodeId: null });
   const c = ctx(teachSession({ openQuestions: [q("edfa54f83279456d"), q("edfb000000000000"), q("aaaa111122223333", "answered")] }), "explain");
   expect(teacher.check(c, turn(explain(), [{ id: "edfa54f8", status: "answered" }]))).toEqual([]);
   expect(teacher.apply(c, turn(explain(), [{ id: "edfa54f8", status: "answered" }])).session.openQuestions.map((x) => x.status)).toEqual(["answered", "open", "answered"]);
@@ -165,7 +175,7 @@ test("apply predict: question event role 'predict', pending role 'predict'", () 
 });
 
 test("apply explain: explanation event, check question event, pending role 'check'; questionUpdates change openQuestions status", () => {
-  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at }] });
+  const s = teachSession({ openQuestions: [{ id: "oq1", text: "Vì sao?", status: "open", askedAt: at, returnNodeId: null }] });
   const r = teacher.apply(ctx(s, "explain"), turn(explain(), [{ id: "oq1", status: "answered" }]));
   const [e1, e2] = r.session.events.slice(-2);
   expect(e1).toMatchObject({ type: "explanation", nodeId: "a", markdown: "Giảng **a**", stepSummary: "Đã học a", method: "intuition", isRepair: false });
@@ -251,8 +261,8 @@ test("only the latest check of the node is graded, and an open 'Không biết' i
 });
 
 test("questions the learner asks while wrapping up can be marked answered in the finish turn", () => {
-  const s = teachSession({ phase: "wrapup", currentNodeId: null, completedNodeIds: ["a", "b", "c"], openQuestions: [{ id: "oq1", text: "Còn cách nào khác?", status: "open", askedAt: at }] });
-  const fin = (updates: TeachTurn["questionUpdates"]) => turn({ kind: "finish", feedback: "Tốt", gaps: [], nextSteps: [] }, updates);
+  const s = teachSession({ phase: "wrapup", currentNodeId: null, completedNodeIds: ["a", "b", "c"], openQuestions: [{ id: "oq1", text: "Còn cách nào khác?", status: "open", askedAt: at, returnNodeId: null }] });
+  const fin = (updates: Parameters<typeof turn>[1]) => turn({ kind: "finish", feedback: "Tốt", gaps: [], nextSteps: [] }, updates);
   expect(teacher.check(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }]))).toEqual([]);
   expect(teacher.check(ctx(s, "finish"), fin([{ id: "zz", status: "answered" }])).join()).toContain("zz");
   expect(teacher.apply(ctx(s, "finish"), fin([{ id: "oq1", status: "answered" }])).session.openQuestions[0].status).toBe("answered");
@@ -312,7 +322,7 @@ const ex = (id: string, nodeId: string, markdown: string, stepSummary: string): 
 test("prompt includes current-node events verbatim, earlier nodes only as stepSummary lines, open questions, calibration and the instruction for ctx.expect", () => {
   const s = teachSession({
     currentNodeId: "b", completedNodeIds: ["a"],
-    openQuestions: [{ id: "oq1", text: "Tại sao chia cho h?", status: "open", askedAt: at }],
+    openQuestions: [{ id: "oq1", text: "Tại sao chia cho h?", status: "open", askedAt: at, returnNodeId: null }],
     events: [
       q("p1", "a", "predict", "Đoán về A?"), a("p1", "nghĩ về A"), ex("x1", "a", "BÀI GIẢNG A DÀI", "Tóm: A là độ dốc"),
       q("p2", "b", "predict", "Đoán về B?"), a("p2", "nghĩ về B"),

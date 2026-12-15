@@ -478,7 +478,7 @@ test("myQuestions become openQuestions with a learner_questions event", async ()
   await t.orch.idle(s0.id);
   let s = await step(t, s0.id, { type: "plan_accept" });
   s = await step(t, s.id, { type: "answers", answers: answersFor(s, { myQuestions: ["Vì sao chia cho h?", "  "] }) });
-  expect(s.openQuestions).toEqual([{ id: expect.any(String), text: "Vì sao chia cho h?", status: "open", askedAt: "2026-12-10T10:00:00.000Z" }]);
+  expect(s.openQuestions).toEqual([{ id: expect.any(String), text: "Vì sao chia cho h?", status: "open", returnNodeId: null, askedAt: "2026-12-10T10:00:00.000Z" }]);
   expect(s.events.find((e) => e.type === "learner_questions")).toMatchObject({ questionIds: [s.openQuestions[0].id] });
 });
 

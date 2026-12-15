@@ -43,13 +43,21 @@ function resolveQuestionId(list: OpenQuestion[], id: string): string | null {
 }
 
 function checkUpdates(s: Session, updates: QuestionUpdate[]): string[] {
-  return updates.filter((u) => resolveQuestionId(s.openQuestions, u.id) === null)
-    .map((u) => `questionUpdates: id "${u.id}" không phải câu hỏi đang mở hay để sau.`);
+  const nodes = new Set(s.plan?.nodes.map((n) => n.id));
+  return [
+    ...updates.filter((u) => resolveQuestionId(s.openQuestions, u.id) === null)
+      .map((u) => `questionUpdates: id "${u.id}" không phải câu hỏi đang mở hay để sau.`),
+    ...updates.filter((u) => u.status === "parked" && u.returnNodeId !== null && !nodes.has(u.returnNodeId))
+      .map((u) => `questionUpdates: returnNodeId "${u.returnNodeId}" không phải id bước trong kế hoạch (để null nếu chưa biết).`),
+  ];
 }
 
 function applyUpdates(list: OpenQuestion[], updates: QuestionUpdate[]): OpenQuestion[] {
-  const m = new Map(updates.map((u) => [resolveQuestionId(list, u.id), u.status]));
-  return list.map((q) => (m.has(q.id) ? { ...q, status: m.get(q.id)! } : q));
+  const m = new Map(updates.map((u) => [resolveQuestionId(list, u.id), u]));
+  return list.map((q) => {
+    const u = m.get(q.id);
+    return u ? { ...q, status: u.status, returnNodeId: u.status === "parked" ? u.returnNodeId : q.returnNodeId } : q;
+  });
 }
 
 /** Các loại hành động mỗi loại lượt được dùng. */

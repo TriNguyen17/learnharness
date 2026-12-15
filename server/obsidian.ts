@@ -116,7 +116,8 @@ export function renderSessionNote(s: Session, existing: string | null, savedNote
   }
   if (log.length) parts.push(`## Diễn biến\n\n${log.join("\n\n")}`);
   const open = s.openQuestions.filter((q) => q.status !== "answered");
-  if (open.length) parts.push(`## Câu hỏi còn mở\n${open.map((q) => `- ${q.text}${q.status === "parked" ? " (để sau)" : ""}`).join("\n")}`);
+  const laterStep = (id: string | null) => { const n = s.plan?.nodes.find((x) => x.id === id); return n ? `, trả lời ở bước "${n.title}"` : ""; };
+  if (open.length) parts.push(`## Câu hỏi còn mở\n${open.map((q) => `- ${q.text}${q.status === "parked" ? ` (để sau${laterStep(q.returnNodeId)})` : ""}`).join("\n")}`);
   const fin = [...s.events].reverse().find((e) => e.type === "finish");
   if (fin && fin.type === "finish") {
     parts.push([
