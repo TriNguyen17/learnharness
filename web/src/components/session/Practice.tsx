@@ -40,7 +40,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     label: "Thả ảnh hoặc file bài làm để chép vào ô suy nghĩ",
     owner: `practice:${s.id}:${exerciseId}`,
     limit: MAX_PHOTOS,
-    onFiles: async (files) => {
+    onFiles: (files) => void (async () => {
       setReadingCount((n) => n + 1);
       setError(null);
       try {
@@ -53,7 +53,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
       } finally {
         setReadingCount((n) => n - 1);
       }
-    },
+    })(),
   });
 
   if (finished) {

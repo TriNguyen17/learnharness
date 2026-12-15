@@ -1,0 +1,23 @@
+import { expect, test } from "@playwright/test";
+
+test("the app opens in demo mode", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Buổi học mới" })).toBeVisible();
+});
+
+test("a parked question names the step the teacher will answer it at, under the input and in the side panel", async ({ page }) => {
+  await page.goto("/#/s/e2e-parked");
+  await expect(page.getByText("Để sau (2): Đạo hàm của sin x là gì? (→ Độ dốc tại một điểm) · Vì sao h tiến về 0?")).toBeVisible();
+  await expect(page.getByText('Đạo hàm của sin x là gì? (để sau, trả lời ở bước "Độ dốc tại một điểm")')).toBeAttached();
+});
+
+test("an edited prompt whose original changed is marked and shows the new original", async ({ page }) => {
+  await page.goto("/#/settings");
+  const teacher = page.getByRole("button", { name: /^teacher/ });
+  await expect(teacher).toContainText("gốc đã đổi");
+  await teacher.click();
+  const note = page.getByRole("status").filter({ hasText: "Bản gốc của prompt này đã đổi" });
+  await expect(note).toBeVisible();
+  await note.getByText("Xem bản gốc mới").click();
+  await expect(note.locator("pre")).toContainText("# Vai trò của bạn");
+});

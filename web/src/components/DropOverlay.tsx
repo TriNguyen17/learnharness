@@ -47,13 +47,14 @@ export function DropOverlay() {
       // Đặt file chờ trước rồi mới chuyển trang: Trang chủ lấy file chờ ngay khi hiện, không phụ thuộc thời gian.
       else { setPending(files); go("/"); }
     };
+    const onDrop = (e: DragEvent) => void drop(e);
     // Kéo ra khỏi cửa sổ thật nhanh, nhả chuột ngoài cửa sổ, hoặc bấm Esc: một số trình duyệt không bắn đủ dragleave.
     const reset = () => { depth.current = 0; setLabel(null); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") reset(); };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
     window.addEventListener("dragleave", leave);
-    window.addEventListener("drop", drop);
+    window.addEventListener("drop", onDrop);
     window.addEventListener("dragend", reset);
     window.addEventListener("blur", reset);
     window.addEventListener("keydown", esc);
@@ -64,7 +65,7 @@ export function DropOverlay() {
       window.removeEventListener("dragenter", enter);
       window.removeEventListener("dragover", over);
       window.removeEventListener("dragleave", leave);
-      window.removeEventListener("drop", drop);
+      window.removeEventListener("drop", onDrop);
     };
   }, []);
   useEffect(() => {

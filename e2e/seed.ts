@@ -1,0 +1,26 @@
+// Dựng thư mục dữ liệu riêng cho test e2e (chạy trước server demo): xóa sạch rồi ghi một buổi học có câu hỏi để sau và một
+// prompt người học đã sửa từ bản gốc cũ.
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { SessionStore } from "../server/store/sessions";
+import { makeSession } from "../tests/helpers";
+
+const dir = process.argv[2];
+if (!dir) throw new Error("Thiếu thư mục dữ liệu.");
+await rm(dir, { recursive: true, force: true });
+await mkdir(join(dir, "prompts"), { recursive: true });
+// Bản sửa không có mã bản gốc: như bản sửa từ trước khi app ghi mã, tức đã cũ.
+await writeFile(join(dir, "prompts", "teacher.md"), "Prompt gia sư cũ của tôi.\n");
+const at = new Date().toISOString();
+await new SessionStore(dir).save(makeSession({
+  id: "e2e-parked", title: "Đạo hàm (e2e)", phase: "teach", planAccepted: true, currentNodeId: "n1",
+  plan: {
+    message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" },
+    nodes: [{ id: "n1", title: "Độ dốc của đường thẳng", summary: "s", dependsOn: [] }, { id: "n2", title: "Độ dốc tại một điểm", summary: "s", dependsOn: ["n1"] }],
+  },
+  openQuestions: [
+    { id: "q1", text: "Đạo hàm của sin x là gì?", status: "parked", askedAt: at, returnNodeId: "n2" },
+    { id: "q2", text: "Vì sao h tiến về 0?", status: "parked", askedAt: at, returnNodeId: null },
+  ],
+  createdAt: at, updatedAt: at,
+}));

@@ -59,14 +59,14 @@ export function Sidebar({ route, open, setOpen }: { route: Route; open: boolean;
   }, []);
   // Đọc lại trạng thái server định kỳ và khi quay lại cửa sổ: server có thể đã được bật lại ở chế độ khác (demo hay thật).
   useEffect(() => {
-    const load = () => api.status().then(setStatus).catch(() => {});
+    const load = () => void api.status().then(setStatus).catch(() => {});
     load();
     const t = setInterval(load, 30_000);
     window.addEventListener("focus", load);
     return () => { clearInterval(t); window.removeEventListener("focus", load); };
   }, []);
   useEffect(() => {
-    const load = () => api.cards().then((cs) => setCardsDue(cs.filter((c) => Date.parse(c.srs.due) <= Date.now()).length)).catch(() => {});
+    const load = () => void api.cards().then((cs) => setCardsDue(cs.filter((c) => Date.parse(c.srs.due) <= Date.now()).length)).catch(() => {});
     load();
     window.addEventListener("lh:library", load);
     return () => window.removeEventListener("lh:library", load);
