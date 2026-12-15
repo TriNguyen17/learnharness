@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "paths": { "@/*": ["./web/src/*"] }
   },
-  "include": ["shared", "server", "web/src", "tests", "scripts", "vite.config.ts", "vitest.config.ts"]
+  "include": ["shared", "server", "web/src", "tests", "e2e", "scripts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
 }
