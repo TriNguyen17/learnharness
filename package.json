@@ -11,7 +11,7 @@
     "smoke": "tsx scripts/smoke-engines.ts",
     "install-app": "vite build && tsx scripts/install-app.ts",
     "uninstall-app": "tsx scripts/install-app.ts --uninstall",
-    "lint": "tools/lint/node_modules/.bin/eslint --config tools/lint/eslint.config.js .",
+    "lint": "tools/lint/node_modules/.bin/eslint --config tools/lint/eslint.config.js --max-warnings 0 .",
     "lint:install": "npm ci --prefix tools/lint",
     "knip": "knip",
     "e2e": "playwright test"

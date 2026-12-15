@@ -20,6 +20,8 @@ function useSyncStatus(dep?: unknown) {
     setError(null);
     setBusy(false);
     api.obsidianSync().then((x) => { if (gen.current === g) setSt(x); }, (e) => { if (gen.current === g) setError((e as Error).message); });
+    // gen là bộ đếm lượt, không phải ref của phần tử DOM: tăng lúc dọn là đúng ý.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { gen.current++; };
   }, [dep]);
   const run = async (fn: () => Promise<SyncStatus>, after?: () => void) => {

@@ -46,6 +46,8 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
   const [creatingSubject, setCreatingSubject] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   // Đang chọn mệnh đề trên đồ thị thì chuyển sang Luyện: chữ trong ô thành trọng tâm của buổi luyện.
+  // Chỉ chạy khi chuyển từ chưa chọn sang có chọn (hay ngược lại), không chạy mỗi lần thêm một mệnh đề.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (picked.length) setMode("practice"); }, [picked.length > 0]);
 
   const [hasProfile, setHasProfile] = useState(true);

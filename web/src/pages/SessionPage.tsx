@@ -255,6 +255,8 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
       return;
     }
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    // Chỉ cuộn khi có sự kiện mới hay lượt đổi trạng thái, không phải mỗi lần buổi học được tải lại.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s?.events.length, s?.turn.status, eventId]);
   // Chữ bắt đầu hiện thì cuộn tới đầu bản nháp một lần; sau đó để người học tự đọc theo nhịp của mình.
   const drafting = !!draft;
