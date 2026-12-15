@@ -196,9 +196,10 @@ export class SubjectStore {
     });
   }
 
+  /** subjectId null: người học chủ động bỏ môn; ghi "" để buổi ôn không còn theo môn của buổi gốc. */
   assign(sessionId: string, subjectId: string | null): Promise<void> {
     return this.change((f) => {
-      if (subjectId === null) delete f.assignments[sessionId];
+      if (subjectId === null) f.assignments[sessionId] = "";
       else {
         if (!f.subjects.some((s) => s.id === subjectId)) throw new SubjectNotFound();
         f.assignments[sessionId] = subjectId;
@@ -206,11 +207,11 @@ export class SubjectStore {
     });
   }
 
-  /** Môn của một buổi; buổi ôn chưa gán thì theo buổi gốc. */
+  /** Môn của một buổi; buổi ôn chưa từng gán (khác với đã chọn "Chưa xếp môn") thì theo buổi gốc. */
   async resolver(): Promise<(s: { id: string; reviewOf: string | null }) => string | null> {
     const { subjects, assignments } = await this.load();
     const ok = new Set(subjects.map((s) => s.id));
     const get = (id: string) => (assignments[id] && ok.has(assignments[id]) ? assignments[id] : null);
-    return (s) => get(s.id) ?? (s.reviewOf ? get(s.reviewOf) : null);
+    return (s) => (Object.hasOwn(assignments, s.id) || !s.reviewOf ? get(s.id) : get(s.reviewOf));
   }
 }
