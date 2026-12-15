@@ -852,10 +852,12 @@ export class ObsidianSync implements Exporter {
           : `Có ${dupes.length} note cùng một mệnh đề (${what}): không biết bản nào là note thật, giữ nguyên đồ thị. Hãy giữ một bản, xóa các bản thừa.`);
       }
     }
+    const renamed: string[] = [];
     for (const { file, mtime, raw, parsed } of picked) {
       if (!parsed.id) continue;
       seen.add(parsed.id);
       const prev = st.claims[parsed.id];
+      if (prev && prev.file !== file) renamed.push(parsed.id);
       const h = hash(raw);
       if (!prev) firstSeen.push(parsed);
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post, steps: prev.steps } });
@@ -887,6 +889,9 @@ export class ObsidianSync implements Exporter {
 
     Object.assign(st.claims, updates);
     const g = await this.d.graph.load();
+    // Note đổi tên: note của các mệnh đề nối với nó còn link tên cũ (link gãy, lần đọc sau tưởng người học bỏ link); ghi lại chúng.
+    const near = g.edges.filter((e) => renamed.includes(e.from) || renamed.includes(e.to)).flatMap((e) => [e.from, e.to]).filter((x) => !renamed.includes(x) && st.claims[x]);
+    st.dirty = [...new Set([...st.dirty, ...near])];
     // Note vừa nhập: mốc hash là của nội dung note này, nên cấu trúc bước đi kèm cũng phải là cấu trúc có trong chính note đó
     // (không phải của lần ghi note trước, cũng không phải cả đồ thị). Ghi lại note lỗi thì lần sau so với đúng bản người học
     // đang thấy: hoàn tác vẫn nhận ra, và bước app thêm mà note chưa hiện vẫn được giữ.

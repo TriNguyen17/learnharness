@@ -194,3 +194,19 @@ test("R40-26: an edit the learner saves while the app is writing the note is not
   expect(await readFile(path, "utf8")).toContain("lần hai");
   expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột"))).toEqual([]);
 });
+
+test("R40-38: renaming a claim note rewrites the links to it in the related claims' notes", async () => {
+  const t = await setup();
+  const oldName = (await t.fileOf(A.id))!.replace(/\.md$/, "");
+  expect(await readFile(await t.pathOf(B.id), "utf8")).toContain(`[[${oldName}]]`);
+  await rename(await t.pathOf(A.id), join(t.kdir, "Định nghĩa đạo hàm.md"));
+  const st = await t.sync.pull();
+  expect(st.errors).toEqual([]);
+  const b = await readFile(await t.pathOf(B.id), "utf8");
+  expect(b).toContain("[[Định nghĩa đạo hàm]]");
+  expect(b).not.toContain(`[[${oldName}]]`);
+  // Người học sửa note B sau đó: cạnh A → B vẫn còn.
+  await edit(await t.pathOf(B.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nghi chú\n"));
+  await t.sync.pull();
+  expect((await t.graph.load()).edges).toEqual([{ from: A.id, to: B.id }]);
+});
