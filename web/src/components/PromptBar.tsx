@@ -55,7 +55,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
 
   // File chỉ đi theo buổi học: thả (hay file chờ từ trang khác) lúc đang ở Luyện thì chuyển sang Học, để file được gửi và hiện rõ.
   const attach = (files: File[]) => { setMode("learn"); return ns.addFiles(files); };
-  useDropTarget({ label: mode === "learn" ? "Thả để đính vào buổi học mới" : "Thả để đính vào buổi học mới (chuyển sang Học)", onFiles: attach, limit: ns.room });
+  useDropTarget({ label: mode === "learn" ? "Thả để đính vào buổi học mới" : "Thả để đính vào buổi học mới (chuyển sang Học)", owner: "new-session", onFiles: attach, limit: ns.room });
   usePending(attach);
 
   const subject = subjects.find((s) => s.id === subjectId) ?? null;
