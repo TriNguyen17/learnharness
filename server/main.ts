@@ -36,7 +36,8 @@ let handle: ((req: Request, env: unknown) => Response | Promise<Response>) | nul
 const http = serve({ fetch: (req, env) => handle ? handle(req, env) : Response.json({ ok: false, starting: true }, { status: 503 }), hostname: "127.0.0.1", port });
 await new Promise<void>((ok) => {
   http.once("listening", ok);
-  http.once("error", async (e: NodeJS.ErrnoException) => {
+  http.once("error", (e: NodeJS.ErrnoException) => void portTaken(e));
+  const portTaken = async (e: NodeJS.ErrnoException) => {
     if (e.code !== "EADDRINUSE") {
       console.error(e.message);
       process.exit(1);
@@ -50,7 +51,7 @@ await new Promise<void>((ok) => {
       ? `Đã có một LearnHarness đang chạy ở cổng ${port}. Tắt nó trước, hoặc chạy với LH_PORT và LH_DATA_DIR khác.`
       : `Cổng ${port} đang bị một chương trình khác dùng. Tắt chương trình đó, hoặc chạy với LH_PORT khác.`);
     process.exit(1);
-  });
+  };
 });
 const address = http.address();
 const listening = typeof address === "object" && address ? address.port : port;

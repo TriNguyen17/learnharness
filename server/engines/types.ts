@@ -36,8 +36,6 @@ export class EngineError extends Error {
   }
 }
 
-export const ZERO_USAGE: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-
 /** Gọi onDraft mà không để lỗi phía hiển thị làm hỏng lượt. */
 export function safeDraft(fn: (partialJson: string) => void, json: string): void {
   try {

@@ -81,7 +81,7 @@ export function VoicePage({ id }: { id: string }) {
     // App hủy phiên nghe (bấm lại nút mic), vé hết hạn, hoặc server đã tắt (mất kết nối 3 lần liền):
     // thôi nghe và đóng cửa sổ, không để micro mở.
     let fails = 0;
-    const watch = setInterval(async () => {
+    const poll = async () => {
       if (sent.current) return;
       const r = await fetch(`/api/voice/${id}/state`).then((x) => (x.ok ? (x.json() as Promise<{ status: string }>) : null), () => null).catch(() => null);
       fails = r ? 0 : fails + 1;
@@ -97,13 +97,13 @@ export function VoicePage({ id }: { id: string }) {
         sent.current = true;
         window.close();
       }
-    }, 1000);
+    };
+    const watch = setInterval(() => void poll(), 1000);
     return () => {
       clearInterval(watch);
       window.removeEventListener("pagehide", cancel);
       rec.current?.stop();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   // Nói xong một câu thì tự gửi.

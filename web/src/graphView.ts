@@ -65,13 +65,9 @@ function hueOf(key: string): number {
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   return (h * 137.508) % 360;
 }
-/** Màu ổn định cho một cụm. */
-export function clusterColor(key: string): string {
-  return `hsl(${hueOf(key)} 42% 60%)`;
-}
 /**
  * Màu quầng sáng và nhãn của một cụm, kèm độ trong. Cụm theo môn dùng màu của môn (hex #rrggbb); cụm theo buổi dùng
- * góc màu như clusterColor; môn không còn (hoặc màu lạ) thì xám trung tính.
+ * góc màu ổn định theo mã cụm; môn không còn (hoặc màu lạ) thì xám trung tính.
  */
 export function glowColor(key: string, alpha: number, subjects: Map<string, { color: string }>): string {
   if (key.startsWith("m:")) {

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "scripts/*.ts",
+    "desktop/main.cjs",
+    "desktop/preload.cjs",
+    "e2e/**/*.spec.ts"
+  ],
+  "project": [
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "web/src/**/*.{ts,tsx}",
+    "scripts/**/*.ts",
+    "desktop/**/*.cjs",
+    "e2e/**/*.ts"
+  ],
+  "ignore": [
+    "web/src/components/ui/**"
+  ],
+  "ignoreDependencies": [
+    "rcedit",
+    "electron",
+    "@anthropic-ai/claude-agent-sdk-linux-x64"
+  ],
+  "ignoreExportsUsedInFile": true
+}
