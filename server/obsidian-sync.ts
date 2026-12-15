@@ -640,11 +640,14 @@ export class ObsidianSync implements Exporter {
       if (!vault || !ids.length) return;
       const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ claims: ids }); throw e; });
       const errors: string[] = [];
-      // Ghi nợ trước mọi thao tác với vault (kể cả hàng xóm, cần ghi lại link): lỗi ở bước nào thì lượt sau vẫn ghi nốt.
-      const g = await this.d.graph.load();
-      const near = g.edges.filter((e) => ids.includes(e.from) || ids.includes(e.to)).flatMap((e) => [e.from, e.to]);
-      st.dirty = [...new Set([...st.dirty, ...[...ids, ...near].filter((id) => !st.pendingDeletes.includes(id))])];
+      const owe = (xs: string[]) => { st.dirty = [...new Set([...st.dirty, ...xs.filter((id) => !st.pendingDeletes.includes(id))])]; };
+      // Ghi nợ xuống đĩa trước mọi bước có thể lỗi (đọc đồ thị, thao tác với vault): lỗi ở đâu thì lượt sau vẫn ghi nốt.
+      owe(ids);
+      await this.save(st);
       try {
+        // Hàng xóm (cần ghi lại link) thêm vào nợ khi đọc được đồ thị.
+        const g = await this.d.graph.load();
+        owe(g.edges.filter((e) => ids.includes(e.from) || ids.includes(e.to)).flatMap((e) => [e.from, e.to]));
         const pulled = await this.pullClaims(vault, st, errors);
         await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
       } catch (e) {

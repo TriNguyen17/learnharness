@@ -229,3 +229,12 @@ test("R40b-01: while the known note cannot be read, a copy with the same lh_id i
   const state = JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8"));
   expect(state.claims[A.id].file).toBe(orig.split("/").pop());
 });
+
+test("R40b-03: claims to export are owed on disk even when reading the graph fails before anything is written", async () => {
+  const t = await setup();
+  const realLoad = t.graph.load.bind(t.graph);
+  t.graph.load = (async () => { throw new Error("EIO"); }) as typeof realLoad;
+  await expect(t.sync.exportClaims([A.id])).rejects.toThrow("EIO");
+  t.graph.load = realLoad;
+  expect(JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8")).dirty).toContain(A.id);
+});
