@@ -275,3 +275,12 @@ test("R40b-02: the first export into a configured vault folder that is not there
   await expect(readdir(vault)).rejects.toThrow();
   expect(JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8"))).toMatchObject({ profilePending: true, dirty: [A.id] });
 });
+
+test("R40b-38: renaming both ends of a link rewrites both notes to the new names", async () => {
+  const t = await setup();
+  await rename(await t.pathOf(A.id), join(t.kdir, "Định nghĩa đạo hàm.md"));
+  await rename(await t.pathOf(B.id), join(t.kdir, "Hệ số góc.md"));
+  await t.sync.pull();
+  expect(await readFile(join(t.kdir, "Hệ số góc.md"), "utf8")).toContain("[[Định nghĩa đạo hàm]]");
+  expect(await readFile(join(t.kdir, "Định nghĩa đạo hàm.md"), "utf8")).toContain("[[Hệ số góc]]");
+});

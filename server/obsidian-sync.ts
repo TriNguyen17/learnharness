@@ -900,7 +900,8 @@ export class ObsidianSync implements Exporter {
     Object.assign(st.claims, updates);
     const g = await this.d.graph.load();
     // Note đổi tên: note của các mệnh đề nối với nó còn link tên cũ (link gãy, lần đọc sau tưởng người học bỏ link); ghi lại chúng.
-    const near = g.edges.filter((e) => renamed.includes(e.from) || renamed.includes(e.to)).flatMap((e) => [e.from, e.to]).filter((x) => !renamed.includes(x) && st.claims[x]);
+    // Đầu kia của mọi cạnh có một đầu đổi tên, kể cả khi đầu kia cũng vừa đổi tên (note của nó vẫn link tên cũ của đầu này).
+    const near = g.edges.flatMap((e) => [...(renamed.includes(e.from) ? [e.to] : []), ...(renamed.includes(e.to) ? [e.from] : [])]).filter((x) => st.claims[x]);
     st.dirty = [...new Set([...st.dirty, ...near])];
     // Note vừa nhập: mốc hash là của nội dung note này, nên cấu trúc bước đi kèm cũng phải là cấu trúc có trong chính note đó
     // (không phải của lần ghi note trước, cũng không phải cả đồ thị). Ghi lại note lỗi thì lần sau so với đúng bản người học
