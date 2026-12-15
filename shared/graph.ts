@@ -209,7 +209,6 @@ export function mastery(c: Pick<Claim, "evidence">): Mastery {
   if (!c.evidence.total) return "untested";
   return c.evidence.correct / c.evidence.total >= SOLID_RATIO ? "solid" : "shaky";
 }
-export const MASTERY_LABEL: Record<Mastery, string> = { solid: "vững", shaky: "chưa chắc", untested: "chưa kiểm" };
 
 /** Đúng không cần gợi ý từ chừng này ngày sau lần học đầu thì coi là nhớ lâu. */
 export const LASTING_DAYS = 3;
