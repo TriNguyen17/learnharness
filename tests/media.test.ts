@@ -104,7 +104,7 @@ test("MediaJobs runs one job at a time, reports progress, keeps the result until
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const seen: string[] = [];
-  const { j } = await jobs(async (path, name, report) => {
+  const { j } = await jobs(async (_path, name, report) => {
     seen.push(name);
     report("transcribing", 0.5, "Đang chép lời 50%");
     if (name === "a.mp3") await gate;

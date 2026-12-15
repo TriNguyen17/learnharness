@@ -137,7 +137,6 @@ test("the coach sees the checked sources of the subject, like the planner and th
 });
 
 test("a new exercise and the end of practice list the one just done under earlier exercises, not again as the current one; the verbatim rounds count only attempts and replies", async () => {
-  const t = await setup();
   const practice = { claimIds: ["c2"], level: 2, solved: 1, attempts: 2, hintsUsed: 0, exHints: 0, exOffTrack: 0 };
   const ex = { type: "exercise", exerciseKind: "apply", level: 2, markdown: "BÀI MỘT: tính đạo hàm", claimIds: ["c2"] };
   const attempt = (text: string) => ({ type: "attempt", text, wantHint: false, solution: false });

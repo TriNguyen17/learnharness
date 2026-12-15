@@ -11,7 +11,7 @@ import * as XLSX from "xlsx";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { decodeBmp } from "../server/image";
-import { decodeText, detectFormat, extractText, MaterialError } from "../server/materials";
+import { decodeText, detectFormat, extractText } from "../server/materials";
 import { readMaterial } from "../server/reader";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { isAccepted, isMediaFile, unsupportedReason } from "../shared/filetypes";

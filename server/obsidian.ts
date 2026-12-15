@@ -1,9 +1,7 @@
 // Xuất buổi học và hồ sơ ra note Markdown trong vault Obsidian.
-import { link as hardLink, mkdir, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { link as hardLink, readFile, unlink } from "node:fs/promises";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
-import type { Exporter } from "./orchestrator";
 import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 

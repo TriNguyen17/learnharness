@@ -1047,7 +1047,7 @@ export class Orchestrator {
 
 
   /** Gộp kết quả trích vào đồ thị rồi xuất các note mệnh đề liên quan sang Obsidian. */
-  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, all: Session[], op?: string): Promise<void> {
+  private async saveExtraction(s: Session, x: NonNullable<ReturnType<typeof extractor.apply>["extraction"]>, op?: string): Promise<void> {
     const subjectId = (await this.subjects.resolver())(s);
     const { touched } = await this.graph.change((g) => {
       // Phần này của buổi đã được ghi (lần trước ghi đồ thị xong rồi hỏng ở bước sau): không ghi lần nữa, chỉ xuất lại note các
@@ -1175,7 +1175,7 @@ export class Orchestrator {
       const shownAt = this.now();
       const before = new Set(s.events.map((e) => e.id));
       result.session = { ...result.session, updatedAt: shownAt, events: result.session.events.map((e) => (before.has(e.id) ? e : { ...e, at: shownAt })) };
-      if (result.extraction) await this.saveExtraction(result.session, result.extraction, all, extractOp(prior));
+      if (result.extraction) await this.saveExtraction(result.session, result.extraction, extractOp(prior));
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
       if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct, `practice:${result.practiceResult.exerciseId}`, { source: "practice", hintsUsed: result.practiceResult.hintsUsed, mistake: result.practiceResult.mistake ?? undefined });
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.

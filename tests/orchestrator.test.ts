@@ -558,7 +558,7 @@ test("createLearnSession with materials stores text, adds material_added events 
   let release!: () => void;
   let entered!: () => void;
   const inEngine = new Promise<void>((r) => { entered = r; });
-  t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
+  t.queues.prober.push(() => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
   const s0 = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "check", materials: [{ name: "chuong3.md", kind: "text", text: "Quy tắc chuỗi cho hàm hợp.", truncated: false }] });
   expect(s0.materials.map((m) => m.name)).toEqual(["chuong3.md"]);
   expect(s0.events.filter((e) => e.type === "material_added").length).toBe(1);
