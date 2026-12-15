@@ -1,8 +1,11 @@
-import { Activity as ActivityIcon, CalendarClock, FlaskConical, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { Activity as ActivityIcon, CalendarClock, Dumbbell, FlaskConical, Layers3, Lightbulb, Loader2, RotateCcw, Sparkles, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
+import { MAX_PRACTICE_FOCUS } from "../../../shared/practice";
 import type { ReviewItem } from "../../../shared/review";
+import type { TodayItem, TodayPlan } from "../../../shared/today";
 import type { SessionSummary } from "../../../shared/summary";
 import type { Subject } from "../../../server/store/subjects";
+import { InlineMarkdown } from "../components/Markdown";
 import { SessionTable } from "../components/SessionTable";
 import { useLibrary } from "../library";
 import { api } from "../api";
@@ -210,6 +213,60 @@ function Reviews({ items, onError }: { items: ReviewItem[]; onError: (m: string)
   );
 }
 
+/** Một việc trong danh sách hôm nay: mô tả và nút mở đúng việc đó. */
+function todayRow(x: TodayItem): { icon: React.ReactNode; what: React.ReactNode; action: string; open: () => Promise<string> } {
+  switch (x.kind) {
+    case "cards":
+      return { icon: <Layers3 />, what: <>Nhớ lại <span className="tabular text-bright">{x.count}</span> thẻ đến hạn</>, action: "Ôn thẻ", open: async () => "/review" };
+    case "session_review":
+      return { icon: <RotateCcw />, what: <>Ôn lại buổi <span className="text-bright">{x.title}</span></>, action: x.activeReviewId ? "Ôn tiếp" : "Ôn ngay",
+        open: async () => `/s/${x.activeReviewId ?? (await api.review(x.sessionId)).id}` };
+    case "resolve":
+      return { icon: <Dumbbell />, what: <>Tự giải lại {x.texts.length > 1 ? `${x.texts.length} ý` : "ý"} lần trước chưa tự giải được: {x.texts.map((t, i) => <span key={i} className="text-bright">{i ? "; " : ""}<InlineMarkdown>{t}</InlineMarkdown></span>)}</>, action: "Luyện",
+        open: async () => `/s/${(await api.practice({ claimIds: x.claimIds, focus: "Bài cùng ý với lần trước nhưng bối cảnh khác, để tự giải được không cần gợi ý." })).id}` };
+    case "explain":
+      return { icon: <Lightbulb />, what: <>Giải thích lại chỗ từng hiểu sai ở <span className="text-bright"><InlineMarkdown>{x.text}</InlineMarkdown></span>: <span className="text-muted"><InlineMarkdown>{x.mistake}</InlineMarkdown></span></>, action: "Luyện",
+        open: async () => `/s/${(await api.practice({ claimIds: [x.claimId], focus: `Trước hết hỏi người học giải thích lại bằng lời của họ, rồi một bài nhỏ nhắm đúng chỗ từng hiểu sai: ${x.mistake}`.slice(0, MAX_PRACTICE_FOCUS) })).id}` };
+  }
+}
+
+/** Việc học hôm nay: thẻ đến hạn, buổi đến hạn ôn, ý còn yếu. Không có gì thì không hiện. */
+function Today({ onError }: { onError: (m: string) => void }) {
+  const [plan, setPlan] = useState<TodayPlan | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  useEffect(() => {
+    // Quay lại cửa sổ thì tải lại: trong lúc để đó có thể đã tới hạn ôn thẻ hay ôn buổi.
+    const load = () => { api.today().then(setPlan).catch(() => {}); };
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+  if (!plan?.items.length) return null;
+  return (
+    <Card className="animate-rise">
+      <CardHeader icon={<Sun />} meta={<>khoảng <span className="tabular text-text">{plan.minutes}</span> phút</>}><CardTitle>Hôm nay</CardTitle></CardHeader>
+      <CardContent>
+        <ul className="-my-2 flex flex-col divide-y divide-line">
+          {plan.items.map((x, i) => {
+            const r = todayRow(x);
+            return (
+              <li key={x.kind} className="flex items-center gap-3 py-2.5 text-[13.5px]">
+                <span className="tabular w-12 shrink-0 font-mono text-xs text-muted">{x.minutes} phút</span>
+                <span className="shrink-0 text-faint [&>svg]:size-4">{r.icon}</span>
+                <p className="min-w-0 flex-1 leading-relaxed">{r.what}</p>
+                <Button size="sm" variant={i === 0 ? "primary" : "secondary"} disabled={busy !== null} onClick={async () => {
+                  setBusy(i);
+                  try { go(await r.open()); } catch (e) { onError((e as Error).message); setBusy(null); }
+                }}>{busy === i && <Loader2 className="animate-spin" />}{r.action}</Button>
+              </li>
+            );
+          })}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function Overview() {
   const lib = useLibrary();
   const { sessions, subjects, reviews } = lib;
@@ -238,6 +295,7 @@ export function Overview() {
           <span className="text-xs text-muted">Thử nghiệm cách học</span>
         </a>
       )}
+      <Today onError={setError} />
       <div className="animate-rise grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-stretch gap-4 [animation-delay:60ms]">
         <SkyPanel sessions={sessions} subjects={subjects} />
         <Reviews items={reviews} onError={setError} />

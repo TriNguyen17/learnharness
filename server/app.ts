@@ -8,6 +8,7 @@ import { computeCalibration } from "../shared/grading";
 import { premisesOf } from "../shared/graph";
 import { MAX_PROMPT_CHARS, PromptNotFound, getPrompt, listPrompts, resetPrompt, savePrompt } from "./prompt-files";
 import { reviewSchedule } from "../shared/review";
+import { todayPlan } from "../shared/today";
 import { GoalType, LearnerInput, LearnerProfile, MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS, SessionModel, Settings, Trait, type Session } from "../shared/schemas";
 import type { SessionHub } from "./hub";
 import { MAX_MATERIAL_BYTES, MAX_MATERIALS_PER_SESSION, MaterialError, detectFormat } from "./materials";
@@ -27,7 +28,7 @@ import { KeyProvider, KeyStore } from "./store/keys";
 
 import { CardInput, CardNotFound, CardStore, ReviewConflict, type Card } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
-import { AdaptProposal, applyAdaptation, behaviorStats, proposeAdaptation } from "./adapt";
+import { AdaptProposal, applyAdaptation, behaviorStats, progressOf, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
 import { MAX_IMPORT, listVaultNotes } from "./importer";
@@ -213,7 +214,13 @@ export function createApp(d: AppDeps): Hono {
 
   app.get("/api/methods", (c) => c.json(Object.entries(METHODS).map(([id, m]) => ({ ...m, id }))));
 
-  app.get("/api/profile", async (c) => c.json({ profile: await loadProfile(d.dir), calibration: computeCalibration(await store.all()) }));
+  app.get("/api/profile", async (c) => {
+    const profile = await loadProfile(d.dir);
+    const sessions = await store.all();
+    const running = profile?.experiments.find((x) => x.status === "running");
+    const progress = running && progressOf(running, sessions);
+    return c.json({ profile, calibration: computeCalibration(sessions), current: progress?.current, elapsed: progress?.elapsed });
+  });
   app.put("/api/profile", async (c) => {
     const edit = await body(c, ProfileEdit);
     const p = await updateProfile(d.dir, (old) => LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() }));
@@ -221,25 +228,32 @@ export function createApp(d: AppDeps): Hono {
     return c.json(p);
   });
   /** Số liệu hành vi + đề xuất chỉnh cách dạy và thử nghiệm mới (chưa lưu). */
-  const behavior = async () => behaviorStats({ sessions: await store.all(), cards: await cards.all(), focus: await focus.all() });
   app.post("/api/profile/adapt", async (c) => {
     const profile = await loadProfile(d.dir);
     if (!profile) throw new InputError("Chưa có hồ sơ. Làm phỏng vấn hồ sơ trước.");
-    const b = await behavior();
-    const { proposal, usage } = await proposeAdaptation(profile, b, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal });
+    const sessions = await store.all();
+    const b = behaviorStats({ sessions, cards: await cards.all(), focus: await focus.all() });
+    const { proposal, usage } = await proposeAdaptation(profile, b, sessions, { settings: await loadSettings(d.dir), engineFor: d.orch.engineFor, signal: c.req.raw.signal });
     console.log(`Đề xuất chỉnh hồ sơ: ${usage.input + usage.output} token.`);
-    return c.json({ ...proposal, behavior: b });
+    // experimentId: thử nghiệm mà đề xuất này đánh giá, để lúc áp dụng biết đề xuất đã cũ hay chưa.
+    return c.json({ ...proposal, behavior: b, experimentId: profile.experiments.find((x) => x.status === "running")?.id ?? null });
   });
   app.post("/api/profile/adapt/accept", async (c) => {
     // Web gửi lại nguyên đề xuất đã nhận, kèm số liệu hành vi chỉ để hiện: bỏ phần đó rồi mới kiểm theo schema. Thân không
     // phải object (null, mảng…) thì looseObject báo lỗi 400 ngay, thay vì delete ném TypeError thành lỗi 500.
     const raw = z.looseObject({}).parse(await c.req.json());
+    const judged = raw.experimentId;
     delete raw.behavior;
+    delete raw.experimentId;
     const proposal = AdaptProposal.parse(raw);
-    const finished = (await behavior()).finished;
+    const sessions = await store.all();
     const next = await updateProfile(d.dir, (profile) => {
       if (!profile) throw new InputError("Chưa có hồ sơ.");
-      return applyAdaptation(profile, proposal, finished);
+      // Tab khác vừa khép hay mở thử nghiệm: không ghi kết luận của đề xuất cũ sang thử nghiệm khác.
+      if (judged !== undefined && judged !== (profile.experiments.find((x) => x.status === "running")?.id ?? null)) {
+        throw new ConflictError("Thử nghiệm đã đổi từ lúc AI đề xuất. Bấm hỏi AI lại nhé.");
+      }
+      return applyAdaptation(profile, proposal, sessions);
     });
     await d.orch.exportProfile(next);
     return c.json(next);
@@ -571,6 +585,11 @@ export function createApp(d: AppDeps): Hono {
   });
   app.post("/api/sessions/:id/review", async (c) => c.json(await d.orch.createReviewSession(c.req.param("id")), 201));
   app.get("/api/reviews", async (c) => c.json(reviewSchedule(await store.all(), new Date().toISOString())));
+  app.get("/api/today", async (c) => {
+    const now = new Date().toISOString();
+    const [all, cs, g] = await Promise.all([store.all(), cards.all(), graphStore.load()]);
+    return c.json(todayPlan({ now, cards: cs, reviews: reviewSchedule(all, now), claims: g.claims }));
+  });
 
   app.get("/api/sessions/:id/events", async (c) => {
     const id = c.req.param("id");

@@ -1,14 +1,17 @@
 import { FlaskConical, Loader2, Minus, Plus } from "lucide-react";
 import { useState } from "react";
-import type { LearnerProfile } from "../../../shared/schemas";
+import { METRICS, VERDICTS } from "../../../shared/metrics";
+import type { LearnerProfile, MetricSample } from "../../../shared/schemas";
 import { api, type AdaptProposal } from "../api";
 import { cn } from "../lib/cn";
 import { ErrorNote } from "./ErrorNote";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 
+const sample = (m?: MetricSample) => m ? `${m.value ?? "—"} (n=${m.n})` : "chưa ghi nhận";
+
 /** Thử nghiệm cách học (Scott Young): AI đọc hành vi thật, đề xuất chỉnh cách dạy và một thử nghiệm nhỏ; bạn quyết định. */
-export function Experiments({ profile, finished, onChange }: { profile: LearnerProfile; finished: number; onChange: (p: LearnerProfile) => void }) {
+export function Experiments({ profile, current, elapsed, onChange }: { profile: LearnerProfile; current?: MetricSample; elapsed?: number; onChange: (p: LearnerProfile) => void }) {
   const [prop, setProp] = useState<AdaptProposal | null>(null);
   const [busy, setBusy] = useState<"ask" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,9 +35,11 @@ export function Experiments({ profile, finished, onChange }: { profile: LearnerP
       <CardContent className="flex flex-col gap-4 text-[13.5px]">
         {running && (
           <div className="rounded-lg border border-nebula/30 px-4 py-3">
-            <p className="text-xs text-nebula">Đang thử · {Math.min(running.sessions, Math.max(0, finished - running.sessionsAtStart))}/{running.sessions} buổi</p>
+            <p className="text-xs text-nebula">Đang thử · {Math.min(running.sessions, elapsed ?? 0)}/{running.sessions} buổi</p>
             <p className="mt-1 text-bright">{running.try}</p>
             <p className="mt-1 text-xs text-muted">Giả thuyết: {running.hypothesis}. Đo bằng: {running.measure}.</p>
+            {running.metric && <p className="mt-1 text-xs tabular-nums">{METRICS[running.metric]} · Nền {sample(running.baseline)} → Hiện tại {sample(current ?? { value: null, n: 0 })}</p>}
+            {running.verdict && <p className="mt-1 text-xs text-muted">Lần đánh giá trước ({VERDICTS.inconclusive.toLowerCase()}): {running.verdict}</p>}
           </div>
         )}
         {!prop ? (
@@ -48,7 +53,7 @@ export function Experiments({ profile, finished, onChange }: { profile: LearnerP
               <p className="mb-1 text-xs text-faint">AI thấy</p>
               <ul className="list-disc pl-4 text-text">{prop.observations.map((x) => <li key={x}>{x}</li>)}</ul>
             </div>
-            {prop.previousVerdict && <p className="rounded-md bg-raised px-3 py-2 text-xs"><span className={prop.previousVerdict.status === "kept" ? "text-good" : "text-bad"}>{prop.previousVerdict.status === "kept" ? "Giữ" : "Bỏ"} thử nghiệm trước:</span> {prop.previousVerdict.reason}</p>}
+            {prop.previousVerdict && <p className="rounded-md bg-raised px-3 py-2 text-xs"><span className={prop.previousVerdict.status === "kept" ? "text-good" : prop.previousVerdict.status === "dropped" ? "text-bad" : "text-star"}>{VERDICTS[prop.previousVerdict.status]}:</span> {prop.previousVerdict.reason}</p>}
             {prop.changes.length > 0 && (
               <div>
                 <p className="mb-1 text-xs text-faint">Chỉnh cách dạy</p>
@@ -66,6 +71,7 @@ export function Experiments({ profile, finished, onChange }: { profile: LearnerP
                 <p className="text-xs text-star">Thử nghiệm {prop.experiment.sessions} buổi tới</p>
                 <p className="mt-1 text-bright">{prop.experiment.try}</p>
                 <p className="mt-1 text-xs text-muted">Giả thuyết: {prop.experiment.hypothesis}. Đo bằng: {prop.experiment.measure}.</p>
+                <p className="mt-1 text-xs">Chỉ số chính: {METRICS[prop.experiment.metric]}</p>
               </div>
             )}
             <div className="flex justify-end gap-2">
@@ -77,7 +83,7 @@ export function Experiments({ profile, finished, onChange }: { profile: LearnerP
         {past.length > 0 && (
           <div>
             <p className="mb-1 text-xs text-faint">Thử nghiệm trước</p>
-            <ul className="flex flex-col gap-1 text-xs text-muted">{past.map((x) => <li key={x.id}><span className={x.status === "kept" ? "text-good" : "text-faint"}>{x.status === "kept" ? "Giữ" : "Bỏ"}</span>: {x.try}{x.verdict ? `, ${x.verdict}` : ""}</li>)}</ul>
+            <ul className="flex flex-col gap-1 text-xs text-muted">{past.map((x) => <li key={x.id}><span className={x.status === "kept" ? "text-good" : "text-faint"}>{x.status !== "running" && VERDICTS[x.status]}</span>: {x.try}{x.metric && ` · ${METRICS[x.metric]}`}{x.verdict ? `, ${x.verdict}` : ""}</li>)}</ul>
           </div>
         )}
         <ErrorNote message={error} />

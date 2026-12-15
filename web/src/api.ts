@@ -1,17 +1,14 @@
 import type { ReviewItem } from "../../shared/review";
-import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, Session, SessionModel, Settings, Trait } from "../../shared/schemas";
+import type { TodayPlan } from "../../shared/today";
+import type { Calibration, EngineId, GoalType, LearnerInput, LearnerProfile, MetricSample, Session, SessionModel, Settings, Trait } from "../../shared/schemas";
 import type { MethodCard } from "../../server/methods/catalog";
 import type { Subject } from "../../server/store/subjects";
 import type { GraphData } from "../../shared/graph";
 import type { Card } from "../../server/store/cards";
 import type { SyncStatus } from "../../server/obsidian-sync";
 
-export type AdaptProposal = {
-  observations: string[];
-  changes: { kind: "add" | "remove"; adjustment: string }[];
-  experiment: { hypothesis: string; try: string; measure: string; sessions: number } | null;
-  previousVerdict: { status: "kept" | "dropped"; reason: string } | null;
-};
+import type { AdaptProposal } from "../../server/adapt";
+export type { AdaptProposal };
 export type CardDraft = { front: string; back: string; kind: "basic" | "reinvent"; claimId?: string | null; sessionId?: string | null; subjectId?: string | null };
 export type DueCard = Card & { preview: Record<"1" | "2" | "3" | "4", string>; claim: string | null; premises: string[] };
 import type { SessionSummary } from "../../shared/summary";
@@ -94,7 +91,7 @@ export const api = {
   keys: () => call<KeySummary>("GET", "/keys"),
   saveKey: (engine: "gemini", key: string | null) => call<KeySummary>("PUT", "/keys", { engine, key }),
   methods: () => call<MethodCard[]>("GET", "/methods"),
-  profile: () => call<{ profile: LearnerProfile | null; calibration: Calibration }>("GET", "/profile"),
+  profile: () => call<{ profile: LearnerProfile | null; calibration: Calibration; current?: MetricSample; elapsed?: number }>("GET", "/profile"),
   saveProfile: (p: { summary: string; traits: Trait[]; teachingAdjustments: string[] }) => call<LearnerProfile>("PUT", "/profile", p),
   startInterview: () => call<Session>("POST", "/profile/interview"),
   sessions: () => call<SessionSummary[]>("GET", "/sessions"),
@@ -130,6 +127,7 @@ export const api = {
   abort: (id: string) => call<void>("POST", `/sessions/${id}/abort`),
   review: (id: string) => call<Session>("POST", `/sessions/${id}/review`),
   reviews: () => call<ReviewItem[]>("GET", "/reviews"),
+  today: () => call<TodayPlan>("GET", "/today"),
   subjects: () => call<{ subjects: Subject[] }>("GET", "/subjects").then((r) => r.subjects),
   createSubject: (s: SubjectEdit) => call<Subject>("POST", "/subjects", s),
   updateSubject: (id: string, s: SubjectEdit) => call<Subject>("PUT", `/subjects/${id}`, s),

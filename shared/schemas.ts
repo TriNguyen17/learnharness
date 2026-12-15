@@ -1,6 +1,7 @@
 // Mọi kiểu dữ liệu dùng chung giữa server và web. Object do model trả về dùng z.strictObject.
 import { z } from "zod";
 import { MAX_OWN_PROBLEM, MAX_PRACTICE_FOCUS } from "./practice";
+import { METRICS } from "./metrics";
 
 // claude: gói thuê bao qua Claude Code. gemini: API key Google qua pi-ai (server/engines/pi.ts).
 export const EngineId = z.enum(["claude", "gemini"]);
@@ -428,17 +429,24 @@ export const LearnerInput = z.discriminatedUnion("type", [
 ]);
 export type LearnerInput = z.infer<typeof LearnerInput>;
 
+export const MetricId = z.enum(Object.keys(METRICS) as (keyof typeof METRICS)[]);
+export type MetricId = z.infer<typeof MetricId>;
+export const MetricSample = z.strictObject({ value: z.number().nullable(), n: z.number().int().nonnegative() });
+export type MetricSample = z.infer<typeof MetricSample>;
+
 /** Thử nghiệm cách học (Scott Young): đổi một điều, đo trong vài buổi, giữ cái hiệu quả. */
 export const Experiment = z.strictObject({
   id: z.string(),
   hypothesis: z.string(),
   try: z.string(),
   measure: z.string(),
+  metric: MetricId.optional(),
+  baseline: MetricSample.optional(),
   sessions: z.number().int(),
   startedAt: z.string(),
   /** Số buổi học đã xong lúc bắt đầu, để biết đã thử được bao nhiêu buổi. */
   sessionsAtStart: z.number().int(),
-  status: z.enum(["running", "kept", "dropped"]),
+  status: z.enum(["running", "kept", "adjusted", "dropped"]),
   verdict: z.string().nullable(),
 });
 export type Experiment = z.infer<typeof Experiment>;

@@ -149,3 +149,14 @@ test("the source session shows what the learner wrote for an open check they got
   expect(out).toMatch(/- Hệ số góc là gì\? — đã chọn: .+; đáp án đúng: /);
   expect(out).not.toContain("(không chọn)");
 });
+
+test("asking for a review twice, even at the same moment, opens the review in progress instead of a second one", async () => {
+  const t = await setup();
+  await t.sessions.save(done("root", at, { goal: "Hiểu đạo hàm" }));
+  const [a, b] = await Promise.all([t.orch.createReviewSession("root"), t.orch.createReviewSession("root")]);
+  expect(b.id).toBe(a.id);
+  await t.orch.idle(a.id);
+  expect((await t.orch.createReviewSession("root")).id).toBe(a.id);
+  await t.sessions.save({ ...(await t.sessions.load(a.id))!, phase: "done", turn: { status: "idle", role: null, expect: null, error: null, startedAt: null } });
+  expect((await t.orch.createReviewSession("root")).id).not.toBe(a.id);
+});
