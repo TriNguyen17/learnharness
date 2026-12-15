@@ -497,18 +497,20 @@ test("check flow: probe ask → answers → done with assessment → phase repor
   expect(s.phase).toBe("plan");
   expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.prompt).toContain("# Kết quả kiểm tra");
 
-  t.queues.prober.push(probeDone(assessment));
+  t.queues.prober.push(probeAsk(1), probeDone(assessment));
   const s1 = await t.orch.createLearnSession({ goal: "Kiểm tra 2", context: "", goalType: "check" });
   await t.orch.idle(s1.id);
+  await step(t, s1.id, { type: "answers", answers: answersFor((await t.sessions.load(s1.id))!) });
   const ended = await step(t, s1.id, { type: "end_session" });
   expect(ended.phase).toBe("done");
 });
 
 test("a check session ended right after its report has no lesson to put in the graph: extract is refused, no model call", async () => {
   const t = await setup();
-  t.queues.prober.push(probeDone(assessment));
+  t.queues.prober.push(probeAsk(1), probeDone(assessment));
   const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
   await t.orch.idle(s0.id);
+  await step(t, s0.id, { type: "answers", answers: answersFor((await t.sessions.load(s0.id))!) });
   const ended = await step(t, s0.id, { type: "end_session" });
   expect(ended.phase).toBe("done");
   const calls = t.engine.calls.length;
