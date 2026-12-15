@@ -75,7 +75,7 @@ export const cleanNote = (t: string) => splitFrontmatter(t).body.trim();
  * bỏ mất phần cuối. Một đoạn dài hơn max thì cắt cứng.
  */
 export function splitNote(text: string, max = NOTE_PART_CHARS): string[] {
-  const pieces = text.split(/\n{2,}/).flatMap((p) => (p.length <= max ? [p] : Array.from({ length: Math.ceil(p.length / max) }, (_, k) => p.slice(k * max, (k + 1) * max))));
+  const pieces = text.split(/\n{2,}/).flatMap((p) => (p.length <= max ? [p] : hardSplit(p, max)));
   const parts: string[] = [];
   let cur = "";
   for (const piece of pieces) {
@@ -87,6 +87,19 @@ export function splitNote(text: string, max = NOTE_PART_CHARS): string[] {
   }
   if (cur.trim()) parts.push(cur);
   return parts;
+}
+
+/** Cắt cứng thành các khúc tối đa max đơn vị, không cắt giữa một cặp surrogate (emoji, chữ ngoài BMP). */
+function hardSplit(p: string, max: number): string[] {
+  const out: string[] = [];
+  for (let pos = 0; pos < p.length;) {
+    let end = Math.min(pos + max, p.length);
+    const c = p.charCodeAt(end - 1);
+    if (end < p.length && end - pos > 1 && c >= 0xd800 && c <= 0xdbff) end--;
+    out.push(p.slice(pos, end));
+    pos = end;
+  }
+  return out;
 }
 
 /** Một ghi chú dài hơn mức này thì từ chối (mỗi phần một lượt AI, tốn hạn mức): người học tách note ra. */

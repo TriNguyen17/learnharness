@@ -175,3 +175,10 @@ test("R40-37: the vault list reports the total and can be searched, so notes bey
   expect(found.notes.map((n: { path: string }) => n.path)).toEqual(["Toán/Giới hạn.md"]);
   expect(found.total).toBe(1);
 });
+
+test("R40b-36: splitting a long note never cuts an emoji (surrogate pair) in half", async () => {
+  const { splitNote } = await import("../server/importer");
+  const parts = splitNote("a".repeat(11999) + "😀z");
+  expect(parts.every((x) => x.isWellFormed())).toBe(true);
+  expect(parts.join("")).toBe("a".repeat(11999) + "😀z");
+});
