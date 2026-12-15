@@ -67,6 +67,17 @@ function mergeAdjustments(draft: string, before: string[], after: string[]): str
   return lines.join("\n");
 }
 
+/**
+ * Bản hồ sơ mà bản nháp đang dựa vào (base gửi kèm khi lưu) sau khi nhận hồ sơ mới np từ một thao tác khác của trang này (chấp
+ * nhận đề xuất AI). Tóm tắt chưa sửa thì nhận bản mới và dựa vào np. Đã sửa mà np cũng đổi tóm tắt (tab khác vừa lưu) thì giữ
+ * base cũ: lúc lưu server báo 409 thay vì ghi đè. Đã sửa mà np không đổi tóm tắt thì dựa vào np.
+ */
+export function draftAfter(draft: { summary: string; base: string | null }, before: { summary: string } | null, np: { summary: string; updatedAt: string }): { summary: string; base: string | null } {
+  const edited = draft.summary !== (before?.summary ?? "");
+  if (!edited) return { summary: np.summary, base: np.updatedAt };
+  return np.summary === (before?.summary ?? "") ? { summary: draft.summary, base: np.updatedAt } : draft;
+}
+
 export function Profile() {
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
   // Tiến độ thử nghiệm đang chạy (server tính, chỉ các buổi tạo sau khi bắt đầu).
@@ -74,6 +85,8 @@ export function Profile() {
   const [calibration, setCalibration] = useState<Calibration | null>(null);
   const [summary, setSummary] = useState("");
   const [adjust, setAdjust] = useState("");
+  // Phiên bản hồ sơ mà bản nháp dựa vào; gửi kèm khi lưu để server từ chối nếu hồ sơ đã đổi từ đó.
+  const [base, setBase] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<"save" | "interview" | null>(null);
   const [saved, setSaved] = useState(false);
@@ -86,6 +99,7 @@ export function Profile() {
       setCalibration(c);
       setSummary(p?.summary ?? "");
       setAdjust(p?.teachingAdjustments.join("\n") ?? "");
+      setBase(p?.updatedAt ?? null);
       setLoaded(true);
     }).catch((e) => setError((e as Error).message));
   }, []);
@@ -104,8 +118,9 @@ export function Profile() {
     setBusy("save");
     setError(null);
     try {
-      const p = await api.saveProfile({ summary, traits: profile?.traits ?? [], teachingAdjustments: adjust.split("\n").map((x) => x.trim()).filter(Boolean), base: profile?.updatedAt ?? null });
+      const p = await api.saveProfile({ summary, traits: profile?.traits ?? [], teachingAdjustments: adjust.split("\n").map((x) => x.trim()).filter(Boolean), base });
       setProfile(p);
+      setBase(p.updatedAt);
       setSaved(true);
     } catch (e) {
       setError((e as Error).message);
@@ -179,6 +194,9 @@ export function Profile() {
               </Card>
               <Experiments profile={profile} current={progress.current} elapsed={progress.elapsed} onChange={(np) => {
                 setAdjust((draft) => mergeAdjustments(draft, profile.teachingAdjustments, np.teachingAdjustments));
+                const next = draftAfter({ summary, base }, profile, np);
+                setSummary(next.summary);
+                setBase(next.base);
                 setProfile(np);
                 // Thử nghiệm có thể vừa khép hay mở: lấy lại tiến độ.
                 api.profile().then(({ current, elapsed }) => setProgress({ current, elapsed })).catch(() => {});

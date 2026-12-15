@@ -61,3 +61,14 @@ test("R40b NEW-03: a search answered from another vault drops the notes picked i
   expect(moved.picked.size).toBe(0);
   expect(moved.notice).toContain("Vault Obsidian vừa được đổi");
 });
+
+test("R40b-30: accepting an AI proposal keeps the profile edit check alive when another tab changed the summary", async () => {
+  const { draftAfter } = await import("../web/src/pages/Profile");
+  const before = { summary: "S1" };
+  // Tab B đã lưu S2; tab A đang sửa tóm tắt thành "S1 sửa".
+  expect(draftAfter({ summary: "S1 sửa", base: "v1" }, before, { summary: "S2", updatedAt: "v3" })).toEqual({ summary: "S1 sửa", base: "v1" });
+  // Tab A chưa sửa tóm tắt: nhận S2 và dựa vào bản mới.
+  expect(draftAfter({ summary: "S1", base: "v1" }, before, { summary: "S2", updatedAt: "v3" })).toEqual({ summary: "S2", base: "v3" });
+  // Không ai đổi tóm tắt: giữ chữ đang sửa, dựa vào bản mới.
+  expect(draftAfter({ summary: "S1 sửa", base: "v1" }, before, { summary: "S1", updatedAt: "v2" })).toEqual({ summary: "S1 sửa", base: "v2" });
+});
