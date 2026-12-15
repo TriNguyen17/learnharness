@@ -87,3 +87,12 @@ test("revising a roadmap keeps a session started on an item while the AI was pla
   expect(sessionId).not.toBe("");
   expect(r.roadmap.items.find((x: { id: string }) => x.id === "r1").sessionId).toBe(sessionId);
 });
+
+test("R40-10: two tabs starting the same roadmap item at once get one session", async () => {
+  const t = await setup(() => ({ message: "Lộ trình", items }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua" });
+  const [a, b] = await Promise.all([1, 2].map(async () => (await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`)).json()));
+  expect(a.id).toBe(b.id);
+  expect((await t.sessions.all()).length).toBe(1);
+});

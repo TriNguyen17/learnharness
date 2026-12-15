@@ -143,6 +143,8 @@ export class Orchestrator {
   private readonly locked = new Set<string>();
   /** Buổi ôn đang được mở, theo buổi gốc. */
   private readonly openingReview = new Map<string, Promise<Session>>();
+  /** Mục lộ trình đang được mở (môn:mục): hai tab bấm cùng lúc nhận cùng một buổi, không tạo hai buổi. */
+  private readonly openingItem = new Map<string, Promise<Session>>();
 
   constructor(private readonly d: OrchestratorDeps) {
     this.now = d.now ?? (() => new Date().toISOString());
@@ -586,7 +588,16 @@ export class Orchestrator {
   }
 
   /** Bắt đầu (hoặc mở lại) buổi học của một mục trong lộ trình dài hạn. */
-  async startRoadmapItem(subjectId: string, itemId: string): Promise<Session> {
+  startRoadmapItem(subjectId: string, itemId: string): Promise<Session> {
+    const key = `${subjectId}:${itemId}`;
+    const opening = this.openingItem.get(key);
+    if (opening) return opening;
+    const p = this.openRoadmapItem(subjectId, itemId).finally(() => this.openingItem.delete(key));
+    this.openingItem.set(key, p);
+    return p;
+  }
+
+  private async openRoadmapItem(subjectId: string, itemId: string): Promise<Session> {
     const sub = (await this.subjects.load()).subjects.find((x) => x.id === subjectId);
     if (!sub) throw new SubjectNotFound();
     const item = sub.roadmap?.items.find((x) => x.id === itemId);
