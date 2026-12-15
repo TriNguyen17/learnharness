@@ -45,7 +45,9 @@ export function migrateImportHistory(notes: Record<string, string>, vault: strin
   if (!moving.length) return null;
   const out = { ...notes };
   for (const k of moving) {
-    out[importKey(key, rel(k)!)] ??= out[k];
+    // Cùng note có cả hai khóa (lần đọc mã vault lỗi nên ghi theo đường dẫn): giữ lần nhập sau.
+    const to = importKey(key, rel(k)!);
+    if (!out[to] || out[to] < out[k]) out[to] = out[k];
     delete out[k];
   }
   return out;

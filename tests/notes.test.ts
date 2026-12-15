@@ -222,3 +222,10 @@ test("R40b-37: an exact name match comes first even among 500 newer partial matc
   const next = await (await t.json("GET", "/api/notes/vault?q=a.md&offset=500")).json();
   expect(next.notes).toHaveLength(1);
 });
+
+test("moving import history onto the vault id keeps the later import when a note has both keys", async () => {
+  const { migrateImportHistory } = await import("../server/importer");
+  const vault = "/v";
+  const out = migrateImportHistory({ "vault:abc::a.md": "2026-12-01T00:00:00.000Z", "/v::a.md": "2026-12-10T00:00:00.000Z", "vault:abc::b.md": "2026-12-10T00:00:00.000Z", "/v::b.md": "2026-12-01T00:00:00.000Z" }, vault, "vault:abc");
+  expect(out).toEqual({ "vault:abc::a.md": "2026-12-10T00:00:00.000Z", "vault:abc::b.md": "2026-12-10T00:00:00.000Z" });
+});
