@@ -71,3 +71,15 @@ test("R40-01: two notes with the same lh_id and no known note: the graph keeps i
   expect(await readFile(join(t.kdir, "Một.md"), "utf8")).toContain("Bản một");
   expect(await readFile(join(t.kdir, "Hai.md"), "utf8")).toContain("Bản hai");
 });
+
+test("R40-28: a claim note renamed to .MD is still the claim's note, not a deleted one", async () => {
+  const t = await setup();
+  const orig = await t.pathOf(A.id);
+  const upper = orig.replace(/\.md$/, ".MD");
+  await rename(orig, upper);
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  await edit(upper, (x) => x.replace(A.text, "Câu mới"));
+  await t.sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe("Câu mới");
+});

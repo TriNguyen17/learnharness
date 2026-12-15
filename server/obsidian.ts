@@ -153,7 +153,7 @@ export function claimFileName(c: Pick<Claim, "id" | "text">): string {
   const clean = c.text.replace(/\$[^$]*\$/g, (m) => m.slice(1, -1)).replace(/[\\/:*?"<>|#^[\]$]/g, "-").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "Mệnh đề";
   return `${clean} (${c.id.slice(0, 6)}).md`;
 }
-const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
+const link = (file: string) => `[[${file.replace(/\.md$/i, "")}]]`;
 
 /** Note của một mệnh đề: tiền đề, kết luận và buổi học gốc đều là [[wikilink]], để graph view của Obsidian là mind graph. */
 /**

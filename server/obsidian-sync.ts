@@ -140,12 +140,12 @@ function claimResolver(g: GraphData, files: Record<string, string> = {}): (targe
   for (const c of g.claims) {
     const p = c.id.slice(0, 6);
     byPrefix.set(p, [...(byPrefix.get(p) ?? []), c.id]);
-    byName.set(claimFileName(c).replace(/\.md$/, ""), c.id);
+    byName.set(claimFileName(c).replace(/\.md$/i, ""), c.id);
   }
   // Tên file thật (giữ cố định, hoặc người học đã đổi tên trong Obsidian) thắng tên tính từ câu.
-  for (const [id, file] of Object.entries(files)) byName.set(file.replace(/\.md$/, ""), id);
+  for (const [id, file] of Object.entries(files)) byName.set(file.replace(/\.md$/i, ""), id);
   return (target) => {
-    const base = target.split("/").pop()!.replace(/\.md$/, "").trim();
+    const base = target.split("/").pop()!.replace(/\.md$/i, "").trim();
     const m = base.match(/\(([A-Za-z0-9_-]{6})\)$/);
     const ids = m ? byPrefix.get(m[1]) : undefined;
     if (ids?.length === 1) return ids[0];
@@ -400,7 +400,7 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   const same: string[] = [];
   const changed: { file: string; mtime: number; raw: string }[] = [];
   const unreadable: { file: string; id: string | undefined; error: string }[] = [];
-  const files = listing.filter((f) => f.endsWith(".md"));
+  const files = listing.filter((f) => /\.md$/i.test(f));
   for (let i = 0; i < files.length; i += 16) {
     await Promise.all(files.slice(i, i + 16).map(async (file) => {
       const path = join(dir, file);
