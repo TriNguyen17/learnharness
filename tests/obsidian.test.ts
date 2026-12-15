@@ -153,3 +153,12 @@ test("a note that cannot be read is not treated as missing: writeManaged refuses
   expect(await readFile(path, "utf8")).toBe(mine);
   expect(await readOrNull(join(dir, "khong-co.md"))).toBeNull();
 });
+
+test("a check answer that was only partly right shows that, and what the learner misunderstood, in the session note", () => {
+  const n = renderSessionNote(makeSession({ events: [
+    { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc", prompt: "Vì sao?" }) },
+    { id: "a", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "vì x" }), correct: false, assessment: { verdict: "partial", misconception: "Quên hệ số 2" } },
+  ] }), null);
+  expect(n).toContain("_Đúng một phần_");
+  expect(n).toContain("_Chỗ cần sửa:_ Quên hệ số 2");
+});

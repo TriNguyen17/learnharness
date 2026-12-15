@@ -140,3 +140,18 @@ test("no component paints text with the old dim colours directly (SVG labels inc
   }
   expect(bad).toEqual([]);
 });
+
+test("exerciseTried: the knowledge a practice problem trains stays hidden until the learner has tried that problem", async () => {
+  const { exerciseTried } = await import("../web/src/sessionView");
+  const ev = (id: string, type: string, extra: object = {}) => ({ id, type, at: "2026-12-12T00:00:00.000Z", ...extra });
+  const events = [
+    ev("x1", "exercise"), ev("a1", "attempt", { text: "thử", wantHint: false, solution: false }), ev("c1", "coach"),
+    ev("x2", "exercise"),
+  ] as unknown as Parameters<typeof exerciseTried>[0];
+  expect(exerciseTried(events, "x1")).toBe(true);
+  // Bài mới: chưa thử thì chưa hiện, dù bài trước đã thử.
+  expect(exerciseTried(events, "x2")).toBe(false);
+  // Xin gợi ý hay xem lời giải cũng là đã thử.
+  expect(exerciseTried([...events, ev("a2", "attempt", { text: "", wantHint: true, solution: false })] as typeof events, "x2")).toBe(true);
+  expect(exerciseTried([...events, ev("a3", "attempt", { text: "", wantHint: false, solution: true })] as typeof events, "x2")).toBe(true);
+});

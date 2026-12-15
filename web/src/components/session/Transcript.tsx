@@ -12,6 +12,7 @@ import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
 import { type ClaimTexts, targetLabel } from "../../claimTexts";
+import { exerciseTried } from "../../sessionView";
 
 type Methods = Map<string, MethodCard>;
 
@@ -71,6 +72,8 @@ function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; ch
   );
 }
 
+const VERDICT_LABEL = { correct: "Đúng", partial: "Đúng một phần", incorrect: "Chưa đúng", unclear: "Chưa rõ ý" } as const;
+
 function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: AnswerEv | null; methods: Methods }) {
   const ans = a?.answer;
   return (
@@ -87,7 +90,7 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
             {a!.correct === true && <Check className="size-4 text-good" />}
             {a!.correct === false && <X className="size-4 text-bad" />}
             <span className={cn(a!.correct === true && "text-good", a!.correct === false && "text-bad")}>
-              {ans.dontKnow ? "Không biết" : q.kind === "choice" ? <>{LETTER[ans.choiceIndex ?? 0]}. <InlineMarkdown>{q.options?.[ans.choiceIndex ?? 0] ?? ""}</InlineMarkdown></> : null}
+              {ans.dontKnow ? "Không biết" : q.kind === "choice" ? <>{LETTER[ans.choiceIndex ?? 0]}. <InlineMarkdown>{q.options?.[ans.choiceIndex ?? 0] ?? ""}</InlineMarkdown></> : a!.assessment ? VERDICT_LABEL[a!.assessment.verdict] : null}
             </span>
             {ans.confidence !== null && <span className="text-xs text-muted">tự tin {ans.confidence}%</span>}
           </div>
@@ -98,6 +101,7 @@ function QA({ q, role, a, methods }: { q: Question; role: QuestionRole; a: Answe
             <p className="text-muted">Đáp án đúng: <span className="text-text">{LETTER[q.correctIndex]}. <InlineMarkdown>{q.options?.[q.correctIndex] ?? ""}</InlineMarkdown></span>{q.explanation && <> · <InlineMarkdown>{q.explanation}</InlineMarkdown></>}</p>
           )}
           {a!.correct === true && q.explanation && <p className="text-muted"><InlineMarkdown>{q.explanation}</InlineMarkdown></p>}
+          {a!.assessment?.misconception && <p className="text-muted"><span className="text-xs">Chỗ cần sửa: </span><InlineMarkdown>{a!.assessment.misconception}</InlineMarkdown></p>}
         </div>
       )}
     </div>
@@ -351,7 +355,9 @@ export function Transcript({ s, methods, highlight, draft }: { s: Session; metho
             <p className="label-mono mb-3 flex items-center gap-2 text-muted"><Dumbbell className="size-3.5" />Bài luyện · {EXERCISE_KIND[e.exerciseKind]} · độ khó {e.level}/5<span className="ml-auto normal-case tracking-normal"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /></span></p>
             <Markdown className="prose-lesson">{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} />
-            <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
+            {exerciseTried(s.events, e.id)
+              ? <ExerciseTargets ids={e.claimIds} texts={claimTexts} />
+              : e.claimIds.length > 0 && <p className="mt-4 border-t border-line pt-3 text-[11px] text-faint">Mệnh đề bài này luyện sẽ hiện sau khi bạn thử lần đầu.</p>}
           </article>
         );
       case "attempt":

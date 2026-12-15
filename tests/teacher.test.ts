@@ -18,8 +18,9 @@ const ctx = (session: Session, expect: RoleContext["expect"], over: Partial<Role
   session, profile: null, calibration: { answered: 4, avgConfidence: 90, accuracy: 50, gap: 40 }, settings: DEFAULT_SETTINGS,
   expect, now: "2026-12-10T09:00:00.000Z", newId: () => `id${++n}`, materials: [], ...over,
 });
-const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null, checkCorrect: boolean | null = null): TeachTurn =>
-  ({ learnerModel: "lm mới", questionUpdates, action, check, checkCorrect });
+const turn = (action: TeachAction, questionUpdates: TeachTurn["questionUpdates"] = [], check: Question | null = action.kind === "explain" ? choiceQ() : null, checkAssessment: TeachTurn["checkAssessment"] = null): TeachTurn =>
+  ({ learnerModel: "lm mới", questionUpdates, action, check, checkAssessment });
+const graded = (verdict: NonNullable<TeachTurn["checkAssessment"]>["verdict"], misconception: string | null = null) => ({ verdict, misconception });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
   kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, ...over,
 });
@@ -157,26 +158,26 @@ test("apply advance (not last): node_done event, completedNodeIds grows, current
   expect(r.next).toBeNull();
 });
 
-test("an open check is graded by checkCorrect, not by whether the teacher moves on or explains again", () => {
+test("an open check is graded by checkAssessment, not by whether the teacher moves on or explains again", () => {
   const withOpenCheck = (): Session => teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
   ] });
   // Vẫn sai sau nhiều lần giảng lại, gia sư cho sang bước để khỏi kẹt: câu trả lời vẫn là sai.
-  const movedOn = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(advance(), [], null, false));
+  const movedOn = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(advance(), [], null, graded("incorrect")));
   expect(movedOn.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false });
   // Đúng nhưng trả lời quá nhanh, gia sư hỏi thêm cho chắc: câu trả lời vẫn là đúng.
-  const askedMore = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(explain({ isRepair: true }), [], choiceQ(), true));
+  const askedMore = teacher.apply(ctx(withOpenCheck(), "explain_or_advance"), turn(explain({ isRepair: true }), [], choiceQ(), graded("correct")));
   expect(askedMore.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: true });
 });
 
-test("the turn right after an open check must grade it in checkCorrect; a choice check or an open 'Không biết' needs no grade", () => {
+test("the turn right after an open check must grade it in checkAssessment; a choice check or an open 'Không biết' needs no grade", () => {
   const open = (a: Partial<Parameters<typeof answer>[0]> = { text: "giải thích" }): Session => teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", ...a }), correct: null },
   ] });
-  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance())).join()).toMatch(/checkCorrect/);
-  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance(), [], null, true))).toEqual([]);
+  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance())).join()).toMatch(/checkAssessment/);
+  expect(teacher.check(ctx(open(), "explain_or_advance"), turn(advance(), [], null, graded("correct")))).toEqual([]);
   expect(teacher.check(ctx(open({ dontKnow: true, text: null }), "explain_or_advance"), turn(advance()))).toEqual([]);
   const choice = teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
@@ -185,7 +186,7 @@ test("the turn right after an open check must grade it in checkCorrect; a choice
   expect(teacher.check(ctx(choice, "explain_or_advance"), turn(advance()))).toEqual([]);
 });
 
-test("without checkCorrect (older output), an open check falls back to the teacher's decision: advance marks the answer correct, a repair marks it wrong", () => {
+test("without checkAssessment (older output), an open check falls back to the teacher's decision: advance marks the answer correct, a repair marks it wrong", () => {
   const withOpenCheck = (): Session => teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
@@ -337,17 +338,17 @@ test("the teacher sees how long the learner took to answer", () => {
   expect(teacher.prompt(ctx(s, "explain_or_advance"))).toContain("Thời gian từ lúc câu hỏi hiện tới lúc gửi: 30 giây");
 });
 
-test("the explain_or_advance task asks for checkCorrect only after an open check", () => {
+test("the explain_or_advance task asks for checkAssessment only after an open check", () => {
   const open = teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text: "giải thích" }), correct: null },
   ] });
-  expect(teacher.prompt(ctx(open, "explain_or_advance"))).toContain("checkCorrect");
+  expect(teacher.prompt(ctx(open, "explain_or_advance"))).toContain("checkAssessment");
   const choice = teachSession({ events: [
     { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
     { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: 1 }), correct: true },
   ] });
-  expect(teacher.prompt(ctx(choice, "explain_or_advance"))).not.toContain("checkCorrect");
+  expect(teacher.prompt(ctx(choice, "explain_or_advance"))).not.toContain("checkAssessment");
 });
 
 test("the teacher prompt names every root field of the JSON it must return", async () => {
@@ -358,4 +359,43 @@ test("the teacher prompt names every root field of the JSON it must return", asy
   const keys = Object.keys(schema.shape);
   expect(line).toContain(`${keys.length} trường`);
   for (const k of keys) expect(line).toContain(`\`${k}\``);
+});
+
+const openChecked = (text = "giải thích"): Session => teachSession({ events: [
+  { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: openQ({ id: "oc", prompt: "Vì sao đạo hàm của $x^2$ là $2x$?" }) },
+  { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "oc", text }), correct: null },
+] });
+const choiceChecked = (correct: boolean): Session => teachSession({ events: [
+  { id: "q", at: "t", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "cc" }) },
+  { id: "ans", at: "t", type: "answer", answer: answer({ questionId: "cc", choiceIndex: correct ? 0 : 1 }), correct },
+] });
+
+test("an open check can be partly right or unclear; neither counts as correct, and the misconception is kept on the answer", () => {
+  const partial = teacher.apply(ctx(openChecked(), "explain_or_advance"), turn(advance(), [], null, graded("partial", "Nhầm hệ số: nghĩ đạo hàm của $x^2$ là $x$")));
+  expect(partial.session.events.find((e) => e.id === "ans")).toMatchObject({
+    correct: false, assessment: { verdict: "partial", misconception: "Nhầm hệ số: nghĩ đạo hàm của $x^2$ là $x$" },
+  });
+  const unclear = teacher.apply(ctx(openChecked("ừ"), "explain_or_advance"), turn(explain({ isRepair: true }), [], choiceQ(), graded("unclear")));
+  expect(unclear.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false, assessment: { verdict: "unclear", misconception: null } });
+});
+
+test("a choice check stays graded by the app; the teacher only adds what the learner misunderstood when they chose wrong", () => {
+  const wrong = teacher.apply(ctx(choiceChecked(false), "explain_or_advance"), turn(explain({ isRepair: true }), [], choiceQ(), graded("correct", "Lẫn hệ số góc với tung độ")));
+  // Gia sư ghi "correct" cũng không đổi được điểm app đã chấm.
+  expect(wrong.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: false, assessment: { verdict: "incorrect", misconception: "Lẫn hệ số góc với tung độ" } });
+  const right = teacher.apply(ctx(choiceChecked(true), "explain_or_advance"), turn(advance(), [], null, graded("incorrect", "x")));
+  expect(right.session.events.find((e) => e.id === "ans")).toMatchObject({ correct: true });
+  expect(right.session.events.find((e) => e.id === "ans")).not.toHaveProperty("assessment");
+  // Chọn sai thì lượt sau hỏi gia sư người học đang hiểu sai gì; chọn đúng thì không.
+  expect(teacher.prompt(ctx(choiceChecked(false), "explain_or_advance"))).toContain("misconception");
+  expect(teacher.prompt(ctx(choiceChecked(true), "explain_or_advance"))).not.toContain("misconception");
+});
+
+test("gaps found by check questions stay in the session after moving on, and the wrap-up is told about them", () => {
+  const s = teacher.apply(ctx(openChecked(), "explain_or_advance"), turn(advance(), [], null, graded("partial", "Nhầm hệ số của đạo hàm"))).session;
+  const done = { ...s, currentNodeId: null, events: [...s.events, { id: "eb", at: "t", type: "question" as const, role: "explain_back" as const, nodeId: null, dimension: null, question: openQ({ id: "eb" }) }] };
+  const p = teacher.prompt(ctx(done, "finish"));
+  expect(p).toContain("Chỗ hổng câu kiểm tra đã ghi");
+  expect(p).toContain("Nhầm hệ số của đạo hàm");
+  expect(p).toContain("đúng một phần");
 });

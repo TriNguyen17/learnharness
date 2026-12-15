@@ -107,6 +107,12 @@ export const Assessment = z.strictObject({
 });
 export type Assessment = z.infer<typeof Assessment>;
 
+/** Chấm một câu kiểm tra: đúng hẳn, đúng một phần, sai, hay chưa rõ (trả lời quá ngắn, lạc đề); kèm chỗ người học hiểu sai. */
+export const CheckAssessment = z.strictObject({
+  verdict: z.enum(["correct", "partial", "incorrect", "unclear"]),
+  misconception: z.string().nullable(),
+});
+export type CheckAssessment = z.infer<typeof CheckAssessment>;
 export const LectureReview = z.strictObject({
   status: z.enum(["ok", "fixed", "failed"]),
   issues: z.array(z.strictObject({ quote: z.string(), problem: z.string() })),
@@ -243,12 +249,13 @@ export type TeachAction = z.infer<typeof TeachAction>;
 // check (câu kiểm tra sau bài giảng) cũng ở gốc vì cùng lý do: model hay đóng action ngay sau bài giảng dài rồi viết check ra ngoài.
 // Có giá trị khi action là explain, còn lại null.
 /**
- * checkCorrect: điểm của câu kiểm tra mở người học vừa trả lời, do gia sư chấm theo câu trả lời, độc lập với việc giảng lại
- * hay sang bước (sang bước dù vẫn sai thì false; hỏi thêm dù đã đúng thì true). Các lượt khác để null.
+ * checkAssessment: gia sư chấm câu kiểm tra người học vừa trả lời, theo câu trả lời, độc lập với việc giảng lại hay sang bước
+ * (sang bước dù vẫn sai thì vẫn là sai). Câu mở: verdict là điểm. Câu trắc nghiệm: app đã chấm, gia sư chỉ ghi misconception
+ * khi người học chọn sai. Các lượt khác để null.
  */
 export const TeachTurn = z.strictObject({
   learnerModel: z.string(), questionUpdates: z.array(QuestionUpdate), action: TeachAction, check: Question.nullable(),
-  checkCorrect: z.boolean().nullable().default(null),
+  checkAssessment: CheckAssessment.nullable().default(null),
 });
 export type TeachTurn = z.infer<typeof TeachTurn>;
 
@@ -290,7 +297,8 @@ const ev = <T extends z.ZodRawShape>(shape: T) => z.strictObject({ id: z.string(
 export const SessionEvent = z.discriminatedUnion("type", [
   ev({ type: z.literal("goal"), goal: z.string(), context: z.string(), goalType: GoalType }),
   ev({ type: z.literal("question"), role: QuestionRole, nodeId: z.string().nullable(), dimension: ProfileDimension.nullable(), question: Question }),
-  ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable() }),
+  // assessment: mức gia sư chấm và chỗ hiểu sai, ở câu kiểm tra chưa đúng hẳn (câu cũ không có). correct vẫn là đúng hẳn hay không.
+  ev({ type: z.literal("answer"), answer: Answer, correct: z.boolean().nullable(), assessment: CheckAssessment.nullable().optional() }),
   ev({ type: z.literal("learner_questions"), questionIds: z.array(z.string()) }),
   ev({ type: z.literal("learner_message"), text: z.string() }),
   ev({ type: z.literal("teacher_reply"), markdown: z.string() }),

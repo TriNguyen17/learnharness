@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { depths, inferencesOf, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { LEVEL_LABEL, depths, inferencesOf, level, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -234,7 +234,7 @@ test("an old mark left in the middle of a step still counts that step's check, o
   });
   const r = extractor.apply(ctx(s), { claims: [{ key: "k1", text: "Mệnh đề C", kind: "fact", nodeId: "c" }], same: [], inferences: [] });
   expect(r.extraction?.claims[0]).toMatchObject({ nodeId: "c", eventId: "ec", evidence: { correct: 0, total: 1 } });
-  expect(r.extraction?.nodeEvidence).toEqual([{ nodeId: "b", correct: 1, total: 1 }, { nodeId: "c", correct: 0, total: 1 }]);
+  expect(r.extraction?.nodeEvidence).toMatchObject([{ nodeId: "b", correct: 1, total: 1 }, { nodeId: "c", correct: 0, total: 1 }]);
   const g: GraphData = { version: 1, claims: [claim("x", "Mệnh đề B đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "b", eventId: "eb", note: null }] })], edges: [] };
   const m = mergeExtraction(g, r.extraction!, null, "now", () => "new");
   expect(m.graph.claims.find((c) => c.id === "x")!.evidence).toMatchObject({ correct: 1, total: 1 });
@@ -381,4 +381,64 @@ test("claim keys keep letter case everywhere: MW and mW are different units", ()
   const g: GraphData = { version: 1, claims: [claim("M", "MW là đơn vị công suất")], edges: [] };
   expect(mergeExtraction(g, ex("mW là đơn vị công suất"), null, "now", () => "n").added).toBe(1);
   expect(mergeExtraction(g, ex("MW  là đơn vị công suất "), null, "now", () => "n").added).toBe(0);
+});
+
+test("level tells how the learner showed a claim: right after learning, on their own, or still after days", () => {
+  const made = "2026-12-01T00:00:00.000Z";
+  const e = (source: "check" | "practice" | "review", result: "correct" | "partial" | "incorrect", day: number, hintsUsed = 0) =>
+    ({ source, result, hintsUsed, at: `2026-12-${String(day).padStart(2, "0")}T09:00:00.000Z` });
+  const c = (log: ReturnType<typeof e>[], correct = log.filter((x) => x.result === "correct").length, total = log.length) =>
+    claim("x", "X", null, { createdAt: made, evidence: { correct, total, log } });
+  expect(level(claim("x", "X"))).toBe("untested");
+  expect(level(c([e("check", "correct", 1)]))).toBe("right_after");
+  // Giải được nhưng có dùng gợi ý: chưa tính là tự giải.
+  expect(level(c([e("check", "correct", 1), e("practice", "correct", 1, 2)]))).toBe("right_after");
+  expect(level(c([e("check", "correct", 1), e("practice", "correct", 1)]))).toBe("on_own");
+  // Đúng không cần gợi ý sau ít nhất 3 ngày kể từ lần học đầu: nhớ lâu.
+  expect(level(c([e("check", "correct", 1), e("review", "correct", 3)]))).toBe("right_after");
+  expect(level(c([e("check", "correct", 1), e("review", "correct", 4)]))).toBe("lasting");
+  expect(level(c([e("check", "correct", 1), e("practice", "correct", 5)]))).toBe("lasting");
+  // Sai nhiều thì vẫn là chưa chắc, dù từng tự giải được.
+  expect(level(c([e("practice", "correct", 1), e("check", "incorrect", 2), e("check", "partial", 2)]))).toBe("shaky");
+  // Dữ liệu cũ không có lịch sử: giữ nhãn cũ.
+  expect(level(claim("x", "X", null, { evidence: { correct: 3, total: 3 } }))).toBe("solid");
+  expect(LEVEL_LABEL.lasting).toBe("nhớ lâu");
+});
+
+test("check results reach the graph with their source and level, and the log keeps only the latest entries", () => {
+  const entry = (i: number) => ({ source: "check" as const, result: "partial" as const, hintsUsed: 0, at: `2026-12-10T00:00:${String(i % 60).padStart(2, "0")}.000Z` });
+  const old = Array.from({ length: 50 }, (_, i) => entry(i));
+  const g: GraphData = { version: 1, claims: [claim("old1", "Định nghĩa đạo hàm", "m", { sources: [{ sessionId: "s1", nodeId: "a", eventId: null }], evidence: { correct: 0, total: 50, log: old } })], edges: [] };
+  const review = { source: "review" as const, result: "correct" as const, hintsUsed: 0, at: "2026-12-11T00:00:00.000Z" };
+  const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 1, total: 1, log: [review] } }], same: [], inferences: [] };
+  const merged = mergeExtraction(g, x, "m", "2026-12-11T00:00:00.000Z", () => "new").graph.claims[0].evidence.log!;
+  expect(merged).toHaveLength(50);
+  expect(merged.at(-1)).toEqual(review);
+  expect(old).toHaveLength(50);
+  // Bước đã ghi từ trước: kết quả câu kiểm tra của bước đó (nodeEvidence) cũng vào lịch sử.
+  const again = mergeExtraction(g, { sessionId: "s1", claims: [], same: [], inferences: [], nodeEvidence: [{ nodeId: "a", correct: 1, total: 1, log: [review] }] }, "m", "2026-12-11T00:00:00.000Z", () => "new");
+  expect(again.graph.claims[0].evidence.log!.at(-1)).toEqual(review);
+});
+
+test("the extractor logs each check answer: partial stays partial, and a review session counts as a review", () => {
+  const s = (reviewOf: string | null): Session => makeSession({
+    phase: "teach", currentNodeId: "b", reviewOf,
+    plan: { message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }] },
+    events: [
+      { id: "e1", at: "2026-12-10T08:00:00.000Z", type: "explanation", nodeId: "a", markdown: "m", isRepair: false, stepSummary: "s", method: null, review: null },
+      { id: "q1", at: "2026-12-10T08:00:00.000Z", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "c1" }) },
+      { id: "a1", at: "2026-12-10T08:01:00.000Z", type: "answer", answer: answer({ questionId: "c1", choiceIndex: 1 }), correct: false, assessment: { verdict: "partial", misconception: "m" } },
+      { id: "q2", at: "2026-12-10T08:02:00.000Z", type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "c2" }) },
+      { id: "a2", at: "2026-12-10T08:03:00.000Z", type: "answer", answer: answer({ questionId: "c2", choiceIndex: 0 }), correct: true },
+      { id: "x", at: "2026-12-10T08:04:00.000Z", type: "advance", completedNodeId: "a", feedback: "f", nextNodeId: "b" },
+    ] as Session["events"],
+  });
+  const out = { claims: [{ key: "k", text: "Ý A", kind: "concept" as const, nodeId: "a" }], same: [], inferences: [] };
+  const ctx = (reviewOf: string | null) => ({ session: s(reviewOf), profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: DEFAULT_SETTINGS, expect: "extract" as const, now: "n", newId: () => "i", materials: [] });
+  const logOf = (reviewOf: string | null) => extractor.apply(ctx(reviewOf) as never, out as never).extraction!.claims[0].evidence.log;
+  expect(logOf(null)).toEqual([
+    { source: "check", result: "partial", hintsUsed: 0, at: "2026-12-10T08:01:00.000Z" },
+    { source: "check", result: "correct", hintsUsed: 0, at: "2026-12-10T08:03:00.000Z" },
+  ]);
+  expect(logOf("old")!.map((e) => e.source)).toEqual(["review", "review"]);
 });

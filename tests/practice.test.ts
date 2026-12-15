@@ -81,7 +81,7 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice).toMatchObject({ level: 3, solved: 1, attempts: 1 });
   expect(t.engine.calls.at(-1)!.prompt).toContain("2x cos(x^2)");
   let g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 4, recent: [true] });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 4, recent: [true] });
   // Bài đã giải xong thì không nhận thêm lời giải hay câu trả lời, kẻo tính điểm hai lần.
   await expect(t.orch.submit(s.id, { type: "practice_attempt", text: "lại lần nữa", wantHint: false })).rejects.toBeInstanceOf(InputError);
   await expect(t.orch.submit(s.id, { type: "practice_solution" })).rejects.toBeInstanceOf(InputError);
@@ -95,7 +95,7 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice?.level).toBe(2);
   expect(s.events.at(-1)).toMatchObject({ type: "coach", verdict: "gave_up", solution: "Lời giải đầy đủ" });
   g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toEqual({ correct: 2, total: 5, recent: [true, false] });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 5, recent: [true, false], log: [{ source: "practice", result: "correct" }, { source: "practice", result: "incorrect" }] });
 
   t.queue.push({ action: { kind: "finish", summary: "Bạn vững quy tắc chuỗi", project: "Viết hàm tính đạo hàm số" } });
   await t.orch.submit(s.id, { type: "practice_end" });
@@ -321,4 +321,56 @@ test("Luyện tiếp of an interleaved practice keeps every claim it had, even w
   const p = (await t.sessions.load(next.id))!.practice!;
   expect(p.interleave).toBe(true);
   expect([...p.claimIds].sort()).toEqual(["c1", "c2", "c3", "c4"]);
+});
+
+test("hints for one problem climb a ladder: what to look at, then the knowledge it uses, then one concrete step", () => {
+  const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 1, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
+  const base = [
+    { id: "x0", at: "t", type: "exercise", exerciseKind: "apply", level: 1, markdown: "bài cũ", claimIds: ["c2"] },
+    { id: "h0", at: "t", type: "attempt", text: "", wantHint: true, solution: false },
+    { id: "k0", at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null },
+    { id: "x1", at: "t", type: "exercise", exerciseKind: "apply", level: 2, markdown: "bài", claimIds: ["c2"] },
+  ];
+  const ask = (n: number) => {
+    const events = [...base];
+    for (let i = 0; i < n; i++) {
+      events.push({ id: `h${i + 1}`, at: "t", type: "attempt", text: "", wantHint: true, solution: false });
+      if (i < n - 1) events.push({ id: `k${i + 1}`, at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null });
+    }
+    const ctx = { session: { events, practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: {} as never, expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
+    return coach.prompt(ctx as never);
+  };
+  // Đếm theo bài hiện tại: gợi ý của bài trước không tính.
+  expect(ask(1)).toContain("Gợi ý mức 1/3");
+  expect(ask(2)).toContain("Gợi ý mức 2/3");
+  expect(ask(3)).toContain("Gợi ý mức 3/3");
+  expect(ask(5)).toContain("Gợi ý mức 3/3");
+});
+
+test("practice and card results are logged with their source and the hints the learner used", async () => {
+  const t = await setup();
+  const log = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence.log ?? [];
+  await t.orch.recordEvidence(["c2"], true, "practice:e9", { source: "practice", hintsUsed: 2 });
+  expect((await log()).at(-1)).toMatchObject({ source: "practice", result: "correct", hintsUsed: 2 });
+  // Thử lại với kết quả khác (AI chấm khác): sửa đúng mục đó, không thêm mục mới.
+  await t.orch.recordEvidence(["c2"], false, "practice:e9", { source: "practice", hintsUsed: 2 });
+  expect(await log()).toHaveLength(1);
+  expect((await log()).at(-1)).toMatchObject({ result: "incorrect" });
+  await t.orch.recordEvidence(["c2"], true, "card:x:1");
+  expect((await log()).at(-1)).toMatchObject({ source: "review", result: "correct", hintsUsed: 0 });
+});
+
+test("a finished exercise reports how many hints the learner asked for on it", () => {
+  const p = { claimIds: ["c2"], level: 2, solved: 0, attempts: 2, hintsUsed: 3, exHints: 2, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false };
+  const events = [
+    { id: "x1", at: "t", type: "exercise", exerciseKind: "apply", level: 2, markdown: "bài", claimIds: ["c2"] },
+    { id: "h1", at: "t", type: "attempt", text: "", wantHint: true, solution: false },
+    { id: "k1", at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null },
+    { id: "h2", at: "t", type: "attempt", text: "thử", wantHint: true, solution: false },
+    { id: "k2", at: "t", type: "coach", verdict: "progress", hint: "g", feedback: "f", solution: null },
+    { id: "a3", at: "t", type: "attempt", text: "xong", wantHint: false, solution: false },
+  ];
+  const ctx = { session: { events, practice: p } as never, profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: {} as never, expect: "coach" as const, now: "n", newId: () => "i", materials: [] };
+  const r = coach.apply(ctx, respond("solved") as never);
+  expect(r.practiceResult).toMatchObject({ claimIds: ["c2"], correct: true, hintsUsed: 2 });
 });

@@ -1,6 +1,6 @@
 import { effectivePrompt, onPromptsChanged } from "../prompt-files";
-import type { MethodId, RoleName } from "../../shared/schemas";
-import { METHODS, renderMethodCard, type MethodPhase } from "../methods/catalog";
+import type { Expect, MethodId, RoleName } from "../../shared/schemas";
+import { METHODS, TEACHER_TURN_METHODS, renderMethodCard, type MethodPhase } from "../methods/catalog";
 
 const ROLE_PHASES: Record<RoleName, MethodPhase[]> = {
   profiler: [],
@@ -43,12 +43,13 @@ async function doc(name: string): Promise<string> {
 export const framesPrompt = () => doc("frames");
 
 /** shared.md + <role>.md + các thẻ phương pháp đang bật có phase khớp vai trò. */
-export async function buildSystemPrompt(role: RoleName, enabled: MethodId[]): Promise<string> {
+export async function buildSystemPrompt(role: RoleName, enabled: MethodId[], expect?: Expect): Promise<string> {
   const phases = ROLE_PHASES[role];
-  const cards = enabled
-    .map((id) => METHODS[id])
-    .filter((c) => c && c.phases.some((p) => phases.includes(p)))
-    .map(renderMethodCard);
+  const forRole = enabled.map((id) => METHODS[id]).filter((c) => c && c.phases.some((p) => phases.includes(p)));
+  // Lượt gia sư chỉ nhận thẻ hợp việc lượt đó làm; không thẻ nào trong số đó đang bật thì dùng mọi thẻ của vai như trước.
+  const fit = role === "teacher" && expect ? TEACHER_TURN_METHODS[expect] : undefined;
+  const forTurn = fit ? forRole.filter((c) => fit.includes(c.id)) : forRole;
+  const cards = (forTurn.length ? forTurn : forRole).map(renderMethodCard);
   // Chỉ ghép phần khớp với schema của vai: vai không có learnerModel / câu trắc nghiệm có đáp án thì không được dặn viết chúng.
   const parts = NO_SHARED.has(role) ? [] : [await doc("shared")];
   if (LEARNER_MODEL.has(role)) parts.push(await doc("learner-model"));

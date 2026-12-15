@@ -49,3 +49,17 @@ export function steerHint(s: { running: boolean; queued: boolean; failed: boolea
   if (s.later) return "Tin nhắn được ghi lại; AI đọc ở lượt kế tiếp.";
   return "↵ gửi · ⇧↵ xuống dòng";
 }
+
+/**
+ * Người học đã thử bài luyện này chưa (gửi suy nghĩ, xin gợi ý hay xem lời giải sau khi bài hiện ra). Chưa thử thì chưa
+ * hiện bài luyện mệnh đề nào: biết trước kiến thức cần dùng là đã được gợi ý mất một nửa.
+ */
+export function exerciseTried(events: Session["events"], exerciseId: string): boolean {
+  const i = events.findIndex((e) => e.id === exerciseId);
+  if (i < 0) return false;
+  for (const e of events.slice(i + 1)) {
+    if (e.type === "exercise") return false;
+    if (e.type === "attempt") return true;
+  }
+  return false;
+}

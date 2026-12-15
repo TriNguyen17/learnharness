@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import type { Exporter } from "./orchestrator";
-import { MASTERY_LABEL, conclusionsOf, inferencesOf, mastery, type Claim, type GraphData } from "../shared/graph";
+import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
 export const NOTES = "## Ghi chú của tôi";
@@ -62,6 +62,8 @@ function answerLine(q: Question, s: Session): string {
   const out = [`- ${bits.join(" · ")}`];
   if (a.thinking.trim()) out.push(`- _Suy nghĩ:_ ${a.thinking.trim()}`);
   if (e.correct === false && q.correctIndex !== null) out.push(`- _Đáp án đúng:_ ${q.options?.[q.correctIndex]}${q.explanation ? ` (${q.explanation})` : ""}`);
+  if (e.assessment?.verdict === "partial") out.push("- _Đúng một phần_");
+  if (e.assessment?.misconception) out.push(`- _Chỗ cần sửa:_ ${e.assessment.misconception}`);
   return out.join("\n");
 }
 
@@ -175,10 +177,10 @@ export function renderClaimNote(
   }).filter(Boolean);
   // Ghi chú của chính người học trong vault: link tới note gốc (bỏ đuôi .md).
   for (const n of new Set(c.sources.map((s) => s.note).filter((x): x is string => !!x))) srcs.push(`[[${n.replace(/\.(md|markdown|txt)$/i, "")}]]`);
-  const m = mastery(c);
+  const m = level(c);
   const body = [
     frontmatter({
-      lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: MASTERY_LABEL[m], tags: "[learnharness/kien-thuc]",
+      lh_id: c.id, loai: KIND_VI[c.kind], muc_hieu: LEVEL_LABEL[m], tags: "[learnharness/kien-thuc]",
       // Tên file giữ nguyên khi câu đổi: thêm câu mới làm bí danh để vẫn tìm và link được bằng câu mới trong Obsidian.
       aliases: fileOf(c) === claimFileName(c) ? null : JSON.stringify([c.text]),
     }),

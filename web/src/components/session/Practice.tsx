@@ -1,6 +1,6 @@
 import { Dumbbell, Eye, Flag, Lightbulb, Loader2, Send, SkipForward } from "lucide-react";
 import { useEffect, useState } from "react";
-import { MASTERY_LABEL, mastery, type Claim } from "../../../../shared/graph";
+import { LEVEL_LABEL, level, type Claim } from "../../../../shared/graph";
 import type { LearnerInput, Session } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { useDropTarget } from "../../drop";
@@ -11,6 +11,7 @@ import { Textarea } from "../ui/field";
 import { MicButton } from "./Voice";
 import { askConfirm } from "../ConfirmDialog";
 import { useStoredState } from "../../lib/stored";
+import { exerciseTried } from "../../sessionView";
 
 /** Số ảnh bài làm chép vào ô suy nghĩ mỗi lần thả. */
 const MAX_PHOTOS = 3;
@@ -88,6 +89,8 @@ export function PracticePanel({ s }: { s: Session }) {
     api.graph().then((g) => setClaims(g.claims.filter((c) => ids.split(",").includes(c.id)))).catch(() => {});
   }, [ids, graded]);
   const p = s.practice;
+  const exercise = s.events.findLast((e) => e.type === "exercise");
+  const tried = !exercise || exerciseTried(s.events, exercise.id);
   if (!p) return null;
   return (
     <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
@@ -104,16 +107,16 @@ export function PracticePanel({ s }: { s: Session }) {
       </section>
       <section className="px-5 py-4">
         <h3 className="label-mono mb-2.5">Đang luyện</h3>
-        <ul className="flex flex-col gap-2">
+        {!tried ? <p className="text-[12.5px] text-muted">Ẩn cho tới khi bạn thử bài này lần đầu: biết trước kiến thức cần dùng là đã được gợi ý mất một nửa.</p> : <ul className="flex flex-col gap-2">
           {claims.map((c) => (
             <li key={c.id}>
               <a href={`#/graph?c=${c.id}`} className="block rounded-md px-2 py-1.5 text-[13px] hover:bg-raised">
                 <InlineMarkdown>{c.text}</InlineMarkdown>
-                <span className="mt-0.5 block text-[11px] text-muted">{MASTERY_LABEL[mastery(c)]}{c.evidence.total ? `, đúng ${c.evidence.correct}/${c.evidence.total}` : ""}</span>
+                <span className="mt-0.5 block text-[11px] text-muted">{LEVEL_LABEL[level(c)]}{c.evidence.total ? `, đúng ${c.evidence.correct}/${c.evidence.total}` : ""}</span>
               </a>
             </li>
           ))}
-        </ul>
+        </ul>}
       </section>
     </aside>
   );
