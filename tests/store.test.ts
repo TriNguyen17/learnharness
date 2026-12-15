@@ -198,3 +198,20 @@ test("R40-35: a sessions folder that cannot be read is an error, not an empty li
   await writeFile(join(dir, "sessions"), "x");
   await expect(new SessionStore(dir).all()).rejects.toThrow();
 });
+
+test("R40b-35: one session file that cannot be read (not corrupt) is an error; a corrupt one is skipped", async () => {
+  const { mkdtemp, writeFile, mkdir, chmod } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SessionStore } = await import("../server/store/sessions");
+  const { makeSession } = await import("./helpers");
+  const dir = await mkdtemp(join(tmpdir(), "lh-sess40b-"));
+  const st = new SessionStore(dir);
+  await st.save(makeSession({ id: "s1" }));
+  await mkdir(join(dir, "sessions"), { recursive: true });
+  await writeFile(join(dir, "sessions", "hong.json"), "{ không phải json");
+  expect((await st.all()).map((s) => s.id)).toEqual(["s1"]);
+  await chmod(join(dir, "sessions", "s1.json"), 0o000);
+  await expect(new SessionStore(dir).all()).rejects.toThrow();
+  await chmod(join(dir, "sessions", "s1.json"), 0o644);
+});

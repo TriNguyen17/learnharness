@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Session } from "../../shared/schemas";
-import { readJson, writeJsonAtomic } from "./files";
+import { StoreError, readJson, writeJsonAtomic } from "./files";
 
 // Kiểu dùng chung server/web nằm ở shared/; giữ tên xuất ở đây cho code cũ.
 import type { SessionSummary } from "../../shared/summary";
@@ -72,7 +72,12 @@ export class SessionStore {
         if (session) this.cache.set(n, { ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, session });
         return session;
       } catch (e) {
-        console.error(`Bỏ qua file buổi học không đọc được: ${n}`, (e as Error).message);
+        // File vừa bị xóa: bỏ qua. Lỗi đọc ổ (EIO, quyền): ném, kẻo coi như buổi đó không có (tạo trùng buổi ôn, bỏ sót buổi
+        // đang chạy). Chỉ file có nội dung hỏng mới được bỏ qua để danh sách còn dùng được.
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return null;
+        if (code || (e instanceof StoreError && e.io)) throw e;
+        console.error(`Bỏ qua file buổi học hỏng: ${n}`, (e as Error).message);
         return null;
       }
     }));
