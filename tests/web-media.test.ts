@@ -42,3 +42,11 @@ test("R40-23: resolving more than 500 pending deletions is sent in batches the s
   let n = 0;
   await expect(resolveInBatches(ids, "restore", async () => { if (++n === 2) throw new Error("Mạng lỗi."); return st; })).rejects.toThrow("Đã xử lý 500/1201 mệnh đề");
 });
+
+test("R40b NEW-02: a save answered after the learner opened another prompt does not take over the editor", async () => {
+  const { afterSave } = await import("../web/src/components/PromptEditor");
+  const a = { name: "teacher", text: "A đã lưu", original: "A gốc", edited: true };
+  expect(afterSave({ gen: 1, before: "A sửa" }, 2, "nội dung B", a)).toBeNull();
+  expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa", a)).toEqual({ cur: a, text: "A đã lưu" });
+  expect(afterSave({ gen: 1, before: "A sửa" }, 1, "A sửa thêm", a)).toEqual({ cur: a, text: "A sửa thêm" });
+});
