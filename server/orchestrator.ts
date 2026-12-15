@@ -764,6 +764,7 @@ export class Orchestrator {
       case "practice_solution": {
         if (s.kind !== "practice" || s.phase !== "practice" || !s.practice) throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
         if (!s.events.some((e) => e.type === "exercise")) throw new InputError("Chưa có bài để làm.");
+        this.sameExercise(s, input.exerciseId);
         // Bài đã giải xong hoặc đã xem lời giải thì không nhận thêm, kẻo một bài được tính điểm hai lần.
         const lastEx = s.events.findLastIndex((e) => e.type === "exercise");
         if (s.events.slice(lastEx).some((e) => e.type === "coach" && (e.verdict === "solved" || e.verdict === "gave_up"))) {
@@ -788,10 +789,18 @@ export class Orchestrator {
       }
       case "practice_next":
         if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        this.sameExercise(s, input.exerciseId);
         return this.start(s, "coach", "exercise");
       case "practice_end":
         if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
         return this.start(s, "coach", "practice_finish");
+    }
+  }
+
+  /** Thao tác gửi kèm bài người học đang thấy: bài hiện tại đã khác (tab khác vừa sang bài mới) thì từ chối. */
+  private sameExercise(s: Session, exerciseId: string | undefined): void {
+    if (exerciseId !== undefined && exerciseId !== s.events.findLast((e) => e.type === "exercise")?.id) {
+      throw new ConflictError("Bài luyện đã đổi (có thể ở tab khác). Xem bài mới rồi làm tiếp nhé.");
     }
   }
 

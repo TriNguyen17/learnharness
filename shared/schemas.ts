@@ -421,9 +421,10 @@ export const LearnerInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("continue_learning") }),
   z.strictObject({ type: z.literal("end_session") }),
-  z.strictObject({ type: z.literal("practice_attempt"), text: z.string().max(8000), wantHint: z.boolean() }),
-  z.strictObject({ type: z.literal("practice_solution") }),
-  z.strictObject({ type: z.literal("practice_next") }),
+  // exerciseId: bài người học đang thấy lúc bấm; tab khác đã sang bài khác thì server từ chối, không tính nhầm sang bài mới.
+  z.strictObject({ type: z.literal("practice_attempt"), text: z.string().max(8000), wantHint: z.boolean(), exerciseId: z.string().optional() }),
+  z.strictObject({ type: z.literal("practice_solution"), exerciseId: z.string().optional() }),
+  z.strictObject({ type: z.literal("practice_next"), exerciseId: z.string().optional() }),
   z.strictObject({ type: z.literal("practice_end") }),
   z.strictObject({ type: z.literal("reflection"), text: z.string().max(4000) }),
 ]);

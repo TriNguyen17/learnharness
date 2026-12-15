@@ -526,3 +526,19 @@ test("R40-14: a practice session's title does not give away the claims being pra
   for (const id of s.practice!.claimIds) expect(s.title).not.toContain(g.claims.find((c) => c.id === id)!.text.slice(0, 12));
   expect(s.title).toMatch(/^Luyện tập .*: 2 ý$/);
 });
+
+test("R40-31: an answer, a solution request or 'next' sent for an exercise that is no longer the current one is refused", async () => {
+  const { ConflictError } = await import("../server/orchestrator");
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  const cur = (await t.sessions.load(s.id))!.events.findLast((e) => e.type === "exercise")!.id;
+  await expect(t.orch.submit(s.id, { type: "practice_attempt", text: "x", wantHint: false, exerciseId: "bai-cu" })).rejects.toBeInstanceOf(ConflictError);
+  await expect(t.orch.submit(s.id, { type: "practice_solution", exerciseId: "bai-cu" })).rejects.toBeInstanceOf(ConflictError);
+  await expect(t.orch.submit(s.id, { type: "practice_next", exerciseId: "bai-cu" })).rejects.toBeInstanceOf(ConflictError);
+  t.queue.push(respond("progress"));
+  await t.orch.submit(s.id, { type: "practice_attempt", text: "x", wantHint: false, exerciseId: cur });
+  await t.orch.idle(s.id);
+  expect((await t.sessions.load(s.id))!.events.at(-1)).toMatchObject({ type: "coach", verdict: "progress" });
+});

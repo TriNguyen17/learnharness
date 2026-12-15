@@ -21,7 +21,8 @@ export const EXERCISE_KIND = { apply: "Vận dụng", find_bug: "Tìm lỗi", co
 
 /** Khung nộp suy nghĩ của buổi luyện: gửi từng đoạn, xin gợi ý, xem lời giải, sang bài khác, kết thúc. */
 export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerInput) => Promise<boolean>; busy: boolean }) {
-  const exerciseId = s.events.findLast((e) => e.type === "exercise")?.id ?? "none";
+  const current = s.events.findLast((e) => e.type === "exercise")?.id;
+  const exerciseId = current ?? "none";
   // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
   const [text, setText, clearText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
   const [reading, setReading] = useState(false);
@@ -30,7 +31,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
   const submit = async (wantHint: boolean) => {
     // Chỉ xóa ô khi đã gửi được: lỗi 409/mất mạng thì bài viết vẫn còn nguyên.
-    if (await send({ type: "practice_attempt", text, wantHint })) clearText();
+    if (await send({ type: "practice_attempt", text, wantHint, exerciseId: current })) clearText();
   };
   // Thả ảnh bài làm viết tay: AI chép thành chữ rồi chèn vào ô suy nghĩ.
   useDropTarget(finished ? null : {
@@ -57,7 +58,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
       <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-5">
         <p className="flex-1 text-[13.5px] text-muted">{last.verdict === "solved" ? "Giải được rồi. Làm tiếp một bài khó hơn?" : "Đọc kỹ lời giải ở trên, rồi thử một bài tương tự."}</p>
         <Button disabled={busy} onClick={() => send({ type: "practice_end" })}><Flag />Kết thúc buổi luyện</Button>
-        <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next" })}><SkipForward />Bài tiếp theo</Button>
+        <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next", exerciseId: current })}><SkipForward />Bài tiếp theo</Button>
       </div>
     );
   }
@@ -72,9 +73,9 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
       <div className="flex items-center gap-2">
         <MicButton onText={(t) => setText((old) => (old ? `${old} ${t}` : t))} disabled={busy} />
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" disabled={busy} onClick={async () => { if (await askConfirm("Xem lời giải? Bài này sẽ tính là chưa giải được.", { confirmLabel: "Xem lời giải" })) void send({ type: "practice_solution" }); }}><Eye />Xem lời giải</Button>
-        <Button size="sm" disabled={busy} onClick={() => submit(true)}><Lightbulb />Xin gợi ý</Button>
-        <Button variant="primary" disabled={busy || !text.trim()} onClick={() => submit(false)}><Send />Gửi suy nghĩ</Button>
+        <Button variant="ghost" size="sm" disabled={busy || reading} onClick={async () => { if (await askConfirm("Xem lời giải? Bài này sẽ tính là chưa giải được.", { confirmLabel: "Xem lời giải" })) void send({ type: "practice_solution", exerciseId: current }); }}><Eye />Xem lời giải</Button>
+        <Button size="sm" disabled={busy || reading} onClick={() => submit(true)}><Lightbulb />Xin gợi ý</Button>
+        <Button variant="primary" disabled={busy || reading || !text.trim()} onClick={() => submit(false)}><Send />Gửi suy nghĩ</Button>
       </div>
     </div>
   );
