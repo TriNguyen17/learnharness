@@ -47,9 +47,10 @@ export type Inference = { id: string; premises: string[]; conclusion: string };
 /** notes: ghi chú đã nhập (đường dẫn → thời điểm sửa lúc nhập) để biết note nào mới hoặc đã đổi. */
 /**
  * ops: mã các lần ghi đã áp dụng (một lần ghi buổi học, kết quả một bài luyện), để thử lại sau lỗi hay sau crash không cộng
- * bằng chứng hai lần; chỉ giữ các mã gần nhất.
+ * bằng chứng hai lần; chỉ giữ các mã gần nhất. reviewReps: theo từng thẻ, số lần ôn lớn nhất đã ghi vào đồ thị; mã ôn thẻ
+ * tăng dần theo số lần ôn nên không cần nhớ từng mã, và không bị đẩy ra như ops.
  */
-export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string>; ops?: string[] };
+export type GraphData = { version: 1; claims: Claim[]; edges: Edge[]; notes?: Record<string, string>; ops?: string[]; reviewReps?: Record<string, number> };
 /** Số mã thao tác gần nhất được nhớ trong đồ thị. */
 export const OPS_KEEP = 500;
 

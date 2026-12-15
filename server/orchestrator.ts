@@ -163,6 +163,9 @@ export class Orchestrator {
       const ops = g.ops ?? [];
       // Mã dạng cũ (không kèm kết quả): đã ghi rồi.
       if (op && ops.includes(op)) return { graph: g, out: null };
+      // Lần ôn thẻ (review:<thẻ>:<số lần ôn>) đã ghi: theo số lần ôn của thẻ, vì mã của nó có thể đã bị đẩy khỏi ops.
+      const card = op ? /^review:(.+):(\d+)$/.exec(op) : null;
+      if (card && (g.reviewReps?.[card[1]] ?? -1) >= Number(card[2])) return { graph: g, out: null };
       // Cùng kết quả: không cộng lại, nhưng lần thử lại có thể đã xin gợi ý hay sai chỗ khác: sửa mục lịch sử của nó.
       const same = !!tag && ops.includes(tag);
       const mistakeNow = how.mistake?.slice(0, MAX_MISTAKE);
@@ -201,6 +204,7 @@ export class Orchestrator {
         graph: {
           ...g,
           ...(tag && !same ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          ...(card ? { reviewReps: { ...g.reviewReps, [card[1]]: Number(card[2]) } } : {}),
           claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
         },
         out: null,
