@@ -853,13 +853,25 @@ test("R40-11: a claim deleted while its card is being created leaves no card poi
   await t.orch.graph.change((g) => ({ graph: { ...g, claims: [claim] }, out: null }));
   const realCreate = t.cards.create.bind(t.cards);
   t.cards.create = (async (...a: Parameters<typeof realCreate>) => {
-    const card = await realCreate(...a);
-    // Đồng bộ Obsidian xác nhận xóa mệnh đề đúng lúc này.
+    // Đồng bộ Obsidian xác nhận xóa mệnh đề sau lần kiểm đầu, trước khi thẻ được ghi.
     await t.orch.graph.change((g) => ({ graph: { ...g, claims: [] }, out: null }));
-    return card;
+    return realCreate(...a);
   }) as typeof realCreate;
   const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "c-x" });
   expect(r.status).toBe(409);
+  expect(await t.cards.all()).toEqual([]);
+});
+
+test("R40b NEW-04: a card is checked against the graph inside its own write, so a graph read error leaves no card behind", async () => {
+  const t = await setup();
+  const claim = { id: "c-y", text: "Đạo hàm của x là 1", kind: "fact" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [claim] }, out: null }));
+  const realLoad = t.orch.graph.load.bind(t.orch.graph);
+  let n = 0;
+  // Lần đọc đầu (kiểm mệnh đề) được, lần đọc trong lượt ghi thẻ lỗi.
+  t.orch.graph.load = (async () => { if (++n === 2) throw new Error("EIO"); return realLoad(); }) as typeof realLoad;
+  const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "c-y" });
+  expect(r.status).toBe(500);
   expect(await t.cards.all()).toEqual([]);
 });
 

@@ -401,12 +401,13 @@ export function createApp(d: AppDeps): Hono {
     const { claim, subjectId } = await cardsFor(i);
     // Mệnh đề đã bị xóa (tab khác vừa xác nhận xóa): báo để người học quyết, không tạo thẻ trỏ tới mệnh đề không còn.
     if (i.claimId && !claim) throw new InputError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
-    const card = await cards.create(i, subjectId);
-    // Mệnh đề bị xóa trong lúc đang tạo thẻ (sau lần kiểm ở trên, đồng bộ Obsidian gỡ thẻ trước khi thẻ này có): bỏ thẻ vừa tạo.
-    if (i.claimId && !(await graphStore.load()).claims.some((x) => x.id === i.claimId)) {
-      await cards.remove(card.id);
-      throw new ConflictError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
-    }
+    // Mệnh đề bị xóa trong lúc đang tạo thẻ: kiểm lại ngay trong lượt ghi thẻ, không ghi rồi xóa bù (thẻ đã ghi thì tab khác có
+    // thể đã sửa nó, xóa bù làm mất chỉnh sửa đó; lỗi đọc đồ thị thì không có thẻ nào được ghi).
+    const card = await cards.create(i, subjectId, async () => {
+      if (i.claimId && !(await graphStore.load()).claims.some((x) => x.id === i.claimId)) {
+        throw new ConflictError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
+      }
+    });
     // Môn bị xóa trong lúc đang tạo thẻ (sau lần kiểm môn ở trên): bỏ môn khỏi thẻ, như lần xóa môn đã làm với thẻ khác.
     if (subjectId && !(await subjects.exists(subjectId))) {
       await cards.clearSubject(subjectId);
