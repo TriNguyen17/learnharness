@@ -461,6 +461,8 @@ export type SyncStatus = {
   enabled: boolean; lastSync: string | null; waitingSessions: number; pendingDeletes: { id: string; text: string }[]; errors: string[];
   /** Chỉ có ở kết quả của một lần xóa/khôi phục: lỗi của đúng thao tác đó (errors còn gồm lỗi đồng bộ trước đó). */
   actionErrors?: string[];
+  /** Chỉ có ở kết quả của một lần xóa/khôi phục: số mệnh đề đã thực sự được xóa hay khôi phục. */
+  done?: number;
 };
 
 export class ObsidianSync implements Exporter {
@@ -745,7 +747,7 @@ export class ObsidianSync implements Exporter {
         await this.writeRound(vault, st, sessions, errors, pulled);
         st.errors = errors;
         await this.save(st);
-        return { ...(await this.statusOf(st, true)), actionErrors: errors };
+        return { ...(await this.statusOf(st, true)), actionErrors: errors, done: 0 };
       }
       await this.writeRound(vault, st, sessions, errors, pulled);
       const chosen = ids.filter((id) => st.pendingDeletes.includes(id));
@@ -774,7 +776,7 @@ export class ObsidianSync implements Exporter {
       }
       if (errors.length) st.errors = errors;
       await this.save(st);
-      return { ...(await this.statusOf(st, true)), actionErrors: errors };
+      return { ...(await this.statusOf(st, true)), actionErrors: errors, done: chosen.length };
     });
   }
 

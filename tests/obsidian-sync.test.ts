@@ -1172,3 +1172,11 @@ test("a known session note that the learner unmanaged (lh_managed removed, lh_id
   expect((await t.sync.sessionNotes())[t.s.id]).toBe("NEW");
   expect(await readFile(join(t.sdir, t.orig), "utf8")).toBe(raw.replace("lh_managed: true\n", ""));
 });
+
+test("R40b-23: resolving deletions reports how many claims were really deleted or restored", async () => {
+  const t = await setup();
+  await rm(await t.pathOf(A.id));
+  await t.sync.pull();
+  expect((await t.sync.resolveDeletes([A.id, "khong-co"], "restore")).done).toBe(1);
+  expect((await t.sync.resolveDeletes([A.id], "restore")).done).toBe(0);
+});

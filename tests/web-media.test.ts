@@ -72,3 +72,19 @@ test("R40b-30: accepting an AI proposal keeps the profile edit check alive when 
   // Không ai đổi tóm tắt: giữ chữ đang sửa, dựa vào bản mới.
   expect(draftAfter({ summary: "S1 sửa", base: "v1" }, before, { summary: "S1", updatedAt: "v2" })).toEqual({ summary: "S1 sửa", base: "v2" });
 });
+
+test("R40b-23 / NEW-08: a stopped batch run reports what the server really did, keeps earlier notices, and hands each finished batch to the page", async () => {
+  const { resolveInBatches } = await import("../web/src/components/ObsidianSync");
+  const ids = Array.from({ length: 501 }, (_, i) => `c${i}`);
+  const st = { enabled: true, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] };
+  const seen: number[] = [];
+  let n = 0;
+  const send = async () => {
+    if (++n === 2) throw new Error("Mạng lỗi.");
+    return { ...st, actionErrors: ["500 mệnh đề đã bị xóa hẳn, không khôi phục được."], done: 0 };
+  };
+  const err = await resolveInBatches(ids, "restore", send, undefined, (x) => seen.push(x.done ?? -1)).catch((e: Error) => e.message);
+  expect(err).toContain("Đã xử lý 0/501");
+  expect(err).toContain("không khôi phục được");
+  expect(seen).toEqual([0]);
+});
