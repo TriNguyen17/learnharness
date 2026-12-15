@@ -846,3 +846,19 @@ test("GET /api/today → an empty plan when nothing is due", async () => {
   const t = await setup();
   expect(await (await t.app.request("/api/today")).json()).toEqual({ minutes: 0, items: [] });
 });
+
+test("R40-11: a claim deleted while its card is being created leaves no card pointing at it", async () => {
+  const t = await setup();
+  const claim = { id: "c-x", text: "Đạo hàm của hằng số bằng 0", kind: "fact" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [claim] }, out: null }));
+  const realCreate = t.cards.create.bind(t.cards);
+  t.cards.create = (async (...a: Parameters<typeof realCreate>) => {
+    const card = await realCreate(...a);
+    // Đồng bộ Obsidian xác nhận xóa mệnh đề đúng lúc này.
+    await t.orch.graph.change((g) => ({ graph: { ...g, claims: [] }, out: null }));
+    return card;
+  }) as typeof realCreate;
+  const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "c-x" });
+  expect(r.status).toBe(409);
+  expect(await t.cards.all()).toEqual([]);
+});
