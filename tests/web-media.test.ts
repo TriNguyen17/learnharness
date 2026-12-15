@@ -30,3 +30,15 @@ test("R40-22: a cancel that lands while the server answers 'done' still cancels 
   await expect(transcribeMedia(file, () => {}, ac.signal)).rejects.toThrow("Đã hủy.");
   expect(calls.cancel).toBe(1);
 });
+
+test("R40-23: resolving more than 500 pending deletions is sent in batches the server accepts, and a failed batch says how far it got", async () => {
+  const { resolveInBatches } = await import("../web/src/components/ObsidianSync");
+  const ids = Array.from({ length: 1201 }, (_, i) => `c${i}`);
+  const sizes: number[] = [];
+  const st = { enabled: true, lastSync: null, waitingSessions: 0, pendingDeletes: [], errors: [] };
+  const r = await resolveInBatches(ids, "delete", async (xs) => { sizes.push(xs.length); return { ...st, actionErrors: xs.length === 201 ? ["lỗi lô cuối"] : [] }; });
+  expect(sizes).toEqual([500, 500, 201]);
+  expect(r.actionErrors).toEqual(["lỗi lô cuối"]);
+  let n = 0;
+  await expect(resolveInBatches(ids, "restore", async () => { if (++n === 2) throw new Error("Mạng lỗi."); return st; })).rejects.toThrow("Đã xử lý 500/1201 mệnh đề");
+});
