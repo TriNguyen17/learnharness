@@ -50,8 +50,19 @@ async function setup(out: unknown) {
   const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { engine, sessions, json, orch };
+  return { engine, sessions, json, orch, hub };
 }
+
+test("while a figure is being drawn the hub lists the paragraph it is for, and clears it when done or failed", async () => {
+  const t = await setup({ kind: "svg", title: "t", caption: "c", content: '<svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" stroke="white"/></svg>' });
+  const seen: string[][] = [];
+  t.hub.subscribeDrawing("s1", (ids) => seen.push(ids));
+  await t.orch.illustrate("s1", "ex1");
+  expect(seen).toEqual([["ex1"], []]);
+  const bad = await setup({ kind: "svg", title: "t", caption: "c", content: "<div>không phải svg</div>" });
+  await expect(bad.orch.illustrate("s1", "ex1")).rejects.toThrow();
+  expect(bad.hub.drawingOf("s1")).toEqual([]);
+});
 
 test("illustrate an explanation: sanitized SVG is stored as an illustration event tied to it, with usage", async () => {
   const t = await setup({ kind: "svg", title: "Cát tuyến", caption: "Khi h nhỏ dần", content: '<svg viewBox="0 0 10 10"><script>x</script><line x1="0" y1="0" x2="10" y2="10" stroke="white"/></svg>' });

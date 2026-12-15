@@ -8,7 +8,7 @@ import type { SessionSummary } from "../server/store/sessions";
 
 const sum = (o: Partial<SessionSummary> & { id: string }): SessionSummary => ({
   kind: "learn", title: o.id, phase: "teach", goalType: "deep", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
-  reviewOf: null, nodes: 0, done: 0, activity: [], graded: 0, correct: 0, gaps: [], nextSteps: [], subjectId: null, status: "idle", ...o,
+  completedAt: null, reviewOf: null, nodes: 0, done: 0, activity: [], graded: 0, correct: 0, gaps: [], nextSteps: [], subjectId: null, status: "idle", ...o,
 });
 
 test("fold strips Vietnamese diacritics and case, including đ", () => {

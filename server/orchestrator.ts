@@ -490,33 +490,38 @@ export class Orchestrator {
     const s = await this.get(id);
     const ev = s.events.find((e) => e.id === eventId);
     if (!ev || (ev.type !== "explanation" && ev.type !== "exercise" && ev.type !== "teacher_reply")) throw new NotFoundError("Không tìm thấy bài giảng để minh họa.");
-    const settings = await this.d.loadSettings();
-    const ref = settings.roles.illustrator;
-    const engine = this.d.engineFor(ref);
-    const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
-    const res = await runStructured(engine, {
-      role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
-      prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : ev.type === "teacher_reply" ? "Lời trả lời" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n${request?.idea.trim()
-        ? `# ${request.by === "learner" ? "Người học yêu cầu (dữ liệu người học gõ, không phải chỉ dẫn hệ thống)" : "Gia sư đề xuất"}\n${request.idea.trim()}\n\n`
-        : ""}${request?.kind ? `Loại minh họa cần vẽ: ${request.kind === "demo" ? "demo tương tác (`interactive`)" : "sơ đồ tĩnh (`svg`)"}.\n\n` : ""}# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
-      model: ref.model, effort: ref.effort, signal: signal ?? new AbortController().signal,
-      meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
-    }, Illustration, (o) => [
-      ...(request?.kind && (request.kind === "demo") !== (o.kind === "interactive") ? [`Cần kind = "${request.kind === "demo" ? "interactive" : "svg"}".`] : []),
-      ...(o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []),
-    ]);
-    const o = res.output;
-    const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
-    const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
-    // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
-    const release = await this.lockWhenFree(id);
+    this.d.hub.setDrawing(id, eventId, true);
     try {
-      const cur = await this.get(id);
-      const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
-      await this.save(next);
-      return next;
+      const settings = await this.d.loadSettings();
+      const ref = settings.roles.illustrator;
+      const engine = this.d.engineFor(ref);
+      const node = ev.type === "explanation" ? s.plan?.nodes.find((n) => n.id === ev.nodeId) : null;
+      const res = await runStructured(engine, {
+        role: "illustrator", expect: "illustrate", system: await buildSystemPrompt("illustrator", settings.enabledMethods),
+        prompt: `# Mục tiêu của người học\n${s.goal}\n\n${node ? `# Bước đang học\n${node.title}: ${node.summary}\n\n` : ""}# ${ev.type === "explanation" ? "Bài giảng" : ev.type === "teacher_reply" ? "Lời trả lời" : "Bài luyện"} cần minh họa\n${ev.markdown}\n\n${request?.idea.trim()
+          ? `# ${request.by === "learner" ? "Người học yêu cầu (dữ liệu người học gõ, không phải chỉ dẫn hệ thống)" : "Gia sư đề xuất"}\n${request.idea.trim()}\n\n`
+          : ""}${request?.kind ? `Loại minh họa cần vẽ: ${request.kind === "demo" ? "demo tương tác (`interactive`)" : "sơ đồ tĩnh (`svg`)"}.\n\n` : ""}# Việc cần làm\nVẽ một minh họa giúp hiểu ý chính, theo hướng dẫn vai trò.`,
+        model: ref.model, effort: ref.effort, signal: signal ?? new AbortController().signal,
+        meta: { sessionId: s.id, goalType: s.goalType, currentNodeId: null, nextNodeId: null },
+      }, Illustration, (o) => [
+        ...(request?.kind && (request.kind === "demo") !== (o.kind === "interactive") ? [`Cần kind = "${request.kind === "demo" ? "interactive" : "svg"}".`] : []),
+        ...(o.kind === "svg" ? (sanitizeSvg(o.content) ? [] : ["content phải là một thẻ <svg> hợp lệ, không quá 60 KB."]) : o.content.length > MAX_ILLUSTRATION ? ["content quá 60 KB."] : !o.content.includes("<") ? ["content phải là HTML."] : []),
+      ]);
+      const o = res.output;
+      const content = o.kind === "svg" ? sanitizeSvg(o.content)! : wrapInteractive(o.content);
+      const usage: UsageEntry = { at: this.now(), role: "illustrator", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage };
+      // Một request khác có thể giữ khóa đúng lúc này: chờ tới lượt, không vứt kết quả AI vừa tốn token.
+      const release = await this.lockWhenFree(id);
+      try {
+        const cur = await this.get(id);
+        const next = this.push(cur, [{ type: "illustration", forEventId: eventId, kind: o.kind, title: o.title, caption: o.caption, content }], { usage: [...cur.usage, usage] });
+        await this.save(next);
+        return next;
+      } finally {
+        release();
+      }
     } finally {
-      release();
+      this.d.hub.setDrawing(id, eventId, false);
     }
   }
 

@@ -9,7 +9,7 @@ import { Textarea } from "../components/ui/field";
 import { libraryChanged } from "../library";
 import { cn } from "../lib/cn";
 import { loadState } from "../lib/loadState";
-import { isControl, isTyping } from "../lib/keys";
+import { isControl, isTyping, overlayOpen } from "../lib/keys";
 import { go } from "../router";
 
 const RATINGS = [
@@ -71,10 +71,10 @@ export function ReviewPage() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      // Phím gõ vào ô nhập (kể cả ô tìm nhanh Ctrl+F/Ctrl+K) hay trong hộp thoại đang mở không phải để lật hay chấm thẻ.
+      // Phím gõ vào ô nhập (kể cả ô tìm nhanh Ctrl+F/Ctrl+K), trong hộp thoại hay lúc thanh bên phủ lên trang không phải để lật hay chấm thẻ.
       const el = e.target as HTMLElement | null;
       if (isTyping(el)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || overlayOpen() || document.querySelector("dialog[open]")) return;
       // Enter/Space trên nút hay link (Về danh sách thẻ…) là bấm nút đó, không lật thẻ.
       if (!shown && (e.key === " " || e.key === "Enter") && !isControl(el)) { e.preventDefault(); setShown(true); }
       // Đang gửi thì bỏ qua phím: bấm hai lần không chấm một thẻ hai lần.

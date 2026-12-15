@@ -13,7 +13,8 @@ import { libraryChanged, useLibrary } from "../library";
 import { PlanPanel } from "../components/session/PlanPanel";
 import { PracticeDock, PracticePanel } from "../components/session/Practice";
 import { BreakOverlay, FocusRitual, FocusTimer, RecallPrompt, useFocus, type FocusState } from "../components/Focus";
-import { QuestionDock, WrapupForm } from "../components/session/QuestionDock";
+import { QuestionDock, unsentAnswers, WrapupForm } from "../components/session/QuestionDock";
+import { askConfirm } from "../components/ConfirmDialog";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
 import { TurnStatus } from "../components/session/TurnStatus";
@@ -103,12 +104,12 @@ function TitleEdit({ s }: { s: Session }) {
 function ResearchLine({ s }: { s: Session }) {
   if (s.kind !== "learn") return null;
   if (s.researchStartedAt) {
-    return <p className="flex items-center gap-2"><span className="label-mono">Tìm nguồn</span><AnimatedShinyText className="font-mono text-[11px]">đang tìm và kiểm link…</AnimatedShinyText></p>;
+    return <p className="flex items-center gap-2"><span className="label-caption">Tìm nguồn</span><AnimatedShinyText className="font-mono text-[11px]">đang tìm và kiểm link…</AnimatedShinyText></p>;
   }
   if (!s.sources.length) return null;
   return (
     <p className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
-      <span className="label-mono text-good">Tìm nguồn xong</span>· {s.sources.length} nguồn ·
+      <span className="label-caption text-good">Tìm nguồn xong</span>· {s.sources.length} nguồn ·
       <Popover>
         <PopoverTrigger asChild><button type="button" className="cursor-pointer text-muted underline decoration-faint underline-offset-2 hover:text-text">xem</button></PopoverTrigger>
         <PopoverContent align="start" className="max-h-[440px] w-[440px] overflow-y-auto border-line-strong bg-surface p-3"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} /></PopoverContent>
@@ -121,7 +122,7 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
   const gap = calibration?.gap ?? 0;
   return (
     <header className="flex flex-col gap-2 pt-8 pb-1">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-faint uppercase">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-faint">
         <span className={s.phase === "done" ? "text-good" : "text-star"}>{PHASE[s.phase]}</span>
         {s.kind === "learn" && <span>· {GOAL_TYPE[s.goalType].label}</span>}
         {s.kind !== "profile" && <span className="normal-case tracking-normal"><SubjectSelect s={s} /></span>}
@@ -202,7 +203,7 @@ function DonePanel({ s }: { s: Session }) {
 }
 
 export function SessionPage({ id, eventId }: { id: string; eventId?: string | null }) {
-  const { session: s, connected, draft, error: loadError } = useSession(id);
+  const { session: s, connected, draft, error: loadError, drawing } = useSession(id);
   const [focusCfg, setFocusCfg] = useState<{ enabled: boolean; workMinutes: number; breakMinutes: number } | null>(null);
   // Phần nào của bước tự tổng kết cuối buổi hiện ra, theo công tắc phương pháp. Chưa tải được Cài đặt thì hiện đủ cả hai.
   const [wrapup, setWrapup] = useState({ explain: true, reflect: true });
@@ -261,8 +262,8 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
     if (drafting && !eventId) document.getElementById("draft")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [drafting, eventId]);
 
-  if (!s && loadError) return <div className="flex h-screen flex-col items-center justify-center gap-3 text-muted"><p className="max-w-xl text-center">{loadError}</p><div className="flex gap-4 text-sm"><button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>Thử lại</button><a href="#/" className="underline">Về trang chủ</a></div></div>;
-  if (!s) return <div className="flex h-screen items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
+  if (!s && loadError) return <div className="flex h-full flex-col items-center justify-center gap-3 text-muted"><p className="max-w-xl text-center">{loadError}</p><div className="flex gap-4 text-sm"><button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>Thử lại</button><a href="#/" className="underline">Về trang chủ</a></div></div>;
+  if (!s) return <div className="flex h-full items-center justify-center text-muted"><Loader2 className="mr-2 size-5 animate-spin" />Đang mở buổi học…</div>;
 
   /** Gửi một thao tác; trả false nếu server từ chối hoặc mất mạng (lỗi đã hiện), để nơi gọi giữ nguyên chữ đang viết. */
   const send = async (input: LearnerInput): Promise<boolean> => {
@@ -294,7 +295,12 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
         {((p.role === "probe" && s.goalType !== "check") || ((p.role === "probe" || p.role === "profile") && answered > 0)) && (
           <div className="mt-4 flex items-center justify-between border-t border-line pt-4 text-sm text-muted">
             <span>{p.role === "probe" ? "Đủ để AI hiểu bạn đang ở đâu rồi?" : "Muốn dừng phỏng vấn ở đây?"}</span>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" })}><Hand />Đủ rồi</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
+              // Dừng lượt thì server bỏ cả bộ câu đang chờ, kể cả câu đã làm mà chưa gửi.
+              const n = unsentAnswers(p.questions);
+              if (n && !(await askConfirm(`Bạn đã làm ${n} câu trong lượt này nhưng chưa gửi. Dừng bây giờ thì các câu đó bị bỏ.`, { confirmLabel: "Vẫn dừng" }))) return;
+              void send({ type: p.role === "probe" ? "stop_probe" : "stop_interview" });
+            }}><Hand />Đủ rồi</Button>
           </div>
         )}
       </div>
@@ -318,12 +324,12 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
   }
 
   return (
-    <div className="flex">
-      <div className="flex h-screen min-w-0 flex-1 flex-col">
+    <div className="flex h-full">
+      <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-8">
             <Header s={s} calibration={calibration} connected={connected} focus={focus} />
-            <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} />
+            <Transcript s={s} methods={methods} highlight={eventId} draft={draft?.text ?? null} drawing={drawing} />
             {error && <ErrorNote message={error} />}
             <RecallPrompt f={focus} onSave={(text) => send({ type: "reflection", text })} />
             {dock && (

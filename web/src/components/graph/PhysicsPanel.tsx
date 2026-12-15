@@ -10,7 +10,7 @@ const LABEL: Record<keyof typeof PHYSICS_RANGE, string> = {
 export function PhysicsPanel({ p, set }: { p: Physics; set: (p: Physics) => void }) {
   return (
     <div className="flex w-60 flex-col gap-2 text-[12px]">
-      <p className="label-mono">Chỉnh lực</p>
+      <p className="label-caption">Chỉnh lực</p>
       {(Object.keys(PHYSICS_RANGE) as (keyof typeof PHYSICS_RANGE)[]).map((k) => {
         const [lo, hi, step] = PHYSICS_RANGE[k];
         return (

@@ -22,14 +22,17 @@ export function loadFailure(e: unknown): string | null {
  * Theo dõi một buổi học qua SSE. EventSource tự nối lại khi mất mạng; khi nó đóng hẳn (server hay proxy trả lỗi lúc đang
  * khởi động lại) thì hook tự nối lại sau một lúc, chờ lâu dần tới 15 giây, trừ khi server báo lỗi không thử lại được.
  */
-export function useSession(id: string): { session: Session | null; connected: boolean; draft: Draft | null; error: string | null } {
+export function useSession(id: string): { session: Session | null; connected: boolean; draft: Draft | null; error: string | null; drawing: string[] } {
   const [session, setSession] = useState<Session | null>(null);
+  // Các đoạn đang được vẽ minh họa ở nền (server báo qua SSE).
+  const [drawing, setDrawing] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setSession(null);
     setDraft(null);
+    setDrawing([]);
     setConnected(false);
     setError(null);
     let current: Session | null = null;
@@ -54,6 +57,7 @@ export function useSession(id: string): { session: Session | null; connected: bo
       const src = new EventSource(`/api/sessions/${id}/events`);
       es = src;
       src.addEventListener("session", (e) => show(JSON.parse((e as MessageEvent).data)));
+      src.addEventListener("drawing", (e) => setDrawing(JSON.parse((e as MessageEvent).data)));
       src.addEventListener("draft", (e) => {
         const d: Draft = JSON.parse((e as MessageEvent).data);
         if (current && stillRunning(current, d)) setDraft(d);
@@ -61,6 +65,8 @@ export function useSession(id: string): { session: Session | null; connected: bo
       src.onopen = () => { wait = 1_000; setConnected(true); };
       src.onerror = () => {
         setConnected(false);
+        // Mất luồng thì không còn biết hình nào đang vẽ; nối lại thì server gửi lại danh sách.
+        setDrawing([]);
         // Hỏi thẳng buổi học: server báo lỗi không thử lại được (không có buổi này, file hỏng) thì dừng và báo; lấy được thì
         // hiện ngay, không đợi luồng nối lại.
         api.session(id).then(show, (e) => {
@@ -88,5 +94,5 @@ export function useSession(id: string): { session: Session | null; connected: bo
       es?.close();
     };
   }, [id]);
-  return { session, connected, draft, error };
+  return { session, connected, draft, error, drawing };
 }

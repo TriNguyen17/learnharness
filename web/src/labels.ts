@@ -64,12 +64,25 @@ export function dueLabel(iso: string, now = Date.now()): string {
 }
 
 /** Dòng trạng thái của một buổi trong thanh bên: đang chờ ai, và đã bao lâu. */
-export function sessionStatusLine(s: Pick<SessionSummary, "status" | "phase" | "updatedAt">, now = Date.now()): string {
-  if (s.status === "running") return "AI đang làm…";
+/**
+ * Dòng trạng thái của một buổi ở thanh bên: việc đang chờ, tiến độ bước, buổi ôn thứ mấy, xong khi nào, để phân biệt các
+ * buổi trùng tên. reviewNo: buổi ôn này là lần ôn thứ mấy của buổi gốc.
+ */
+export function sessionStatusLine(
+  s: Pick<SessionSummary, "status" | "phase" | "updatedAt"> & Partial<Pick<SessionSummary, "kind" | "reviewOf" | "nodes" | "done" | "completedAt">>,
+  now = Date.now(), reviewNo?: number,
+): string {
+  // Bước đang học chỉ có nghĩa lúc đang dạy: lúc duyệt lộ trình chưa học bước nào, lúc tổng kết đã học hết.
+  const step = s.nodes && s.phase === "teach" ? ` · Bước ${Math.min((s.done ?? 0) + 1, s.nodes)}/${s.nodes}` : "";
+  if (s.status === "running") return `AI đang làm…${step}`;
   if (s.status === "error") return "Lượt AI bị lỗi";
-  const when = relTime(s.updatedAt, now);
-  if (s.status === "waiting") return `Chờ bạn trả lời · ${when}`;
-  return `${s.phase === "done" ? "Xong" : PHASE[s.phase]} · ${when}`;
+  // Buổi đã xong tính từ lúc hoàn thành: đổi tên hay thêm hình minh họa sau đó không làm nó thành "vừa xong".
+  const when = relTime(s.phase === "done" ? s.completedAt ?? s.updatedAt : s.updatedAt, now);
+  const kind = s.reviewOf ? `Ôn lần ${reviewNo ?? 1} · ` : s.kind === "practice" ? "Luyện tập · " : "";
+  if (s.phase === "done") return `${kind}Đã xong · ${when}`;
+  if (s.status === "waiting") return `${kind}${s.phase === "plan" ? "Chờ bạn duyệt lộ trình" : "Chờ bạn trả lời"}${step} · ${when}`;
+  if (kind) return `${kind}${when}`;
+  return `${step ? "Đang học" : PHASE[s.phase]}${step} · ${when}`;
 }
 
 /** Dòng trạng thái server ở cuối thanh bên. Demo chỉ hứa "dữ liệu riêng" khi đúng là đang dùng thư mục riêng của demo. */

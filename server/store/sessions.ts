@@ -8,12 +8,12 @@ import type { SessionSummary } from "../../shared/summary";
 export type { SessionSummary };
 
 export function summarize(s: Session): SessionSummary {
-  const { id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf } = s;
+  const { id, kind, title, phase, goalType, createdAt, updatedAt, completedAt, reviewOf } = s;
   const finish = s.events.findLast((e) => e.type === "finish");
   const status = s.turn.status === "running" ? "running" : s.turn.status === "error" ? "error"
     : s.pending || (s.phase === "plan" && s.plan && !s.planAccepted) || s.phase === "report" || (s.kind === "practice" && s.phase === "practice") ? "waiting" : "idle";
   return {
-    id, kind, title, phase, goalType, createdAt, updatedAt, reviewOf, status,
+    id, kind, title, phase, goalType, createdAt, updatedAt, completedAt, reviewOf, status,
     nodes: s.plan?.nodes.length ?? 0,
     done: s.completedNodeIds.length,
     activity: s.events.filter((e) => e.type === "answer").map((e) => e.at),

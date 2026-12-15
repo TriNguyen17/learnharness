@@ -25,3 +25,16 @@ test("arrow keys move through answer choices like native radios, wrapping at the
   expect(radioStep("End", 0, 4)).toBe(3);
   expect(radioStep("a", 0, 4)).toBeNull();
 });
+
+test("Esc closes only the overlay opened last, and page shortcuts wait while any overlay is open", async () => {
+  const { isTopOverlay, openOverlay, overlayOpen } = await import("../web/src/lib/keys");
+  const sidebar = () => {}, panel = () => {};
+  expect(overlayOpen()).toBe(false);
+  const closeSidebar = openOverlay(sidebar);
+  const closePanel = openOverlay(panel);
+  expect([overlayOpen(), isTopOverlay(sidebar), isTopOverlay(panel)]).toEqual([true, false, true]);
+  closePanel();
+  expect(isTopOverlay(sidebar)).toBe(true);
+  closeSidebar();
+  expect(overlayOpen()).toBe(false);
+});

@@ -12,6 +12,7 @@ import { MicButton } from "./Voice";
 import { askConfirm } from "../ConfirmDialog";
 import { useStoredState } from "../../lib/stored";
 import { exerciseTried } from "../../sessionView";
+import { SidePanel } from "./SidePanel";
 
 /** Số ảnh bài làm chép vào ô suy nghĩ mỗi lần thả. */
 const MAX_PHOTOS = 3;
@@ -62,7 +63,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
   }
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-surface p-5">
-      <div className="flex items-center gap-2"><Dumbbell className="size-3.5 text-faint" /><span className="label-mono">Bài luyện · suy nghĩ của bạn</span><span className="text-[12px] text-faint">gửi từng đoạn; AI chỉ gợi ý khi cần</span></div>
+      <div className="flex items-center gap-2"><Dumbbell className="size-3.5 text-faint" /><span className="label-caption">Bài luyện · suy nghĩ của bạn</span><span className="text-[12px] text-faint">gửi từng đoạn; AI chỉ gợi ý khi cần</span></div>
       <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Làm ở đây, nghĩ thành lời… (thả ảnh bài làm viết tay vào đây để chép thành chữ)"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (text.trim() && !busy && !reading) void submit(false); } }} />
       <p className="-mt-2 font-mono text-[10px] text-faint">↵ gửi · ⇧↵ xuống dòng</p>
@@ -93,9 +94,9 @@ export function PracticePanel({ s }: { s: Session }) {
   const tried = !exercise || exerciseTried(s.events, exercise.id);
   if (!p) return null;
   return (
-    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
+    <SidePanel label="số liệu buổi luyện">
       <section className="border-b border-line px-5 py-4">
-        <h3 className="label-mono mb-3">Độ khó</h3>
+        <h3 className="label-caption mb-3">Độ khó</h3>
         <div className="flex gap-1">
           {[1, 2, 3, 4, 5].map((n) => <span key={n} className={cn("h-1.5 flex-1 rounded-full", n <= p.level ? "bg-star" : "bg-raised")} />)}
         </div>
@@ -106,7 +107,7 @@ export function PracticePanel({ s }: { s: Session }) {
         </div>
       </section>
       <section className="px-5 py-4">
-        <h3 className="label-mono mb-2.5">Đang luyện</h3>
+        <h3 className="label-caption mb-2.5">Đang luyện</h3>
         {!tried ? <p className="text-[12.5px] text-muted">Ẩn cho tới khi bạn thử bài này lần đầu: biết trước kiến thức cần dùng là đã được gợi ý mất một nửa.</p> : <ul className="flex flex-col gap-2">
           {claims.map((c) => (
             <li key={c.id}>
@@ -118,6 +119,6 @@ export function PracticePanel({ s }: { s: Session }) {
           ))}
         </ul>}
       </section>
-    </aside>
+    </SidePanel>
   );
 }

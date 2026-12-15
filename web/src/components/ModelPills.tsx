@@ -48,7 +48,7 @@ export function ModelPills({ role, value, onChange, disabled }: { role: RoleName
           <button type="button" className={cn(PILL, value && "text-text")} title="Model cho buổi này">{modelName(model)}<ChevronDown /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-40 border-line-strong bg-surface font-mono text-[12px]">
-          <DropdownMenuLabel className="label-mono">Model ({base.engine})</DropdownMenuLabel>
+          <DropdownMenuLabel className="label-caption">Model ({base.engine})</DropdownMenuLabel>
           {models.map((m) => <DropdownMenuItem key={m} onSelect={() => set({ model: m })} className={cn(m === model && "text-bright")}>{modelLabel(m)}</DropdownMenuItem>)}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => onChange(null)}>Theo Cài đặt</DropdownMenuItem>
@@ -59,7 +59,7 @@ export function ModelPills({ role, value, onChange, disabled }: { role: RoleName
           <button type="button" className={cn(PILL, value && "text-text")} title="Mức suy nghĩ cho buổi này">{effort}<ChevronDown /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-32 border-line-strong bg-surface font-mono text-[12px]">
-          <DropdownMenuLabel className="label-mono">Mức suy nghĩ</DropdownMenuLabel>
+          <DropdownMenuLabel className="label-caption">Mức suy nghĩ</DropdownMenuLabel>
           {EFFORTS.map((e) => <DropdownMenuItem key={e} onSelect={() => set({ effort: e })} className={cn(e === effort && "text-bright")}>{e}{e === "max" ? " (chậm)" : ""}</DropdownMenuItem>)}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => onChange(null)}>Theo Cài đặt</DropdownMenuItem>

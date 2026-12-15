@@ -156,7 +156,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
           <div role="radiogroup" aria-label="Chế độ" className="flex h-6 rounded-md border border-line bg-surface/90 p-0.5 backdrop-blur-md">
             {([["learn", "Học"], ["practice", "Luyện"]] as const).map(([m, label]) => (
               <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
-                className={cn("relative cursor-pointer rounded px-2.5 font-mono text-[10.5px] tracking-wide uppercase transition-colors", mode === m ? "text-bright" : "text-faint hover:text-muted")}>
+                className={cn("relative cursor-pointer rounded px-2.5 text-[12px] transition-colors", mode === m ? "text-bright" : "text-faint hover:text-muted")}>
                 {mode === m && <motion.span layoutId="mode-pill" className="absolute inset-0 rounded bg-raised" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
                 <span className="relative">{label}</span>
               </button>
@@ -167,7 +167,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><button type="button" className={PILL} title={GOAL_TYPE[goalType].hint}>{GOAL_TYPE[goalType].label}<ChevronDown /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64 border-line-strong bg-surface">
-                  <DropdownMenuLabel className="label-mono">Kiểu mục tiêu</DropdownMenuLabel>
+                  <DropdownMenuLabel className="label-caption">Kiểu mục tiêu</DropdownMenuLabel>
                   {(Object.keys(GOAL_TYPE) as GoalType[]).map((t) => (
                     <DropdownMenuItem key={t} onSelect={() => setGoalType(t)} className="flex flex-col items-start gap-0">
                       <span className={cn("text-[13px]", t === goalType ? "text-bright" : "text-text")}>{GOAL_TYPE[t].label}</span>
@@ -183,7 +183,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto border-line-strong bg-surface">
-                  <DropdownMenuLabel className="label-mono">Môn học</DropdownMenuLabel>
+                  <DropdownMenuLabel className="label-caption">Môn học</DropdownMenuLabel>
                   <DropdownMenuItem onSelect={() => setSubjectId(null)}>Chưa xếp môn</DropdownMenuItem>
                   {subjects.map((s) => (
                     <DropdownMenuItem key={s.id} onSelect={() => setSubjectId(s.id)} className={cn(s.id === subjectId && "text-bright")}>

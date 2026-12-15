@@ -22,7 +22,7 @@ export function CardHeader({ className, icon, meta, children, ...props }: HTMLAt
 }
 
 export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={cn("label-mono text-muted", className)} {...props} />;
+  return <h2 className={cn("label-caption text-muted", className)} {...props} />;
 }
 
 export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {

@@ -215,6 +215,21 @@ test("GET /api/sessions/:id/events forwards drafts as 'draft' events after the f
   await reader.cancel().catch(() => {});
 });
 
+test("GET /api/sessions/:id/events from a client that has already gone unsubscribes instead of listening forever", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  let live = 0;
+  const subscribe = t.hub.subscribe.bind(t.hub);
+  t.hub.subscribe = (id, fn) => { live++; const off = subscribe(id, fn); return () => { live--; off(); }; };
+  const ac = new AbortController();
+  ac.abort();
+  const r = await t.app.request(`/api/sessions/${s.id}/events`, { signal: ac.signal });
+  await r.body?.cancel().catch(() => {});
+  await new Promise((r) => setTimeout(r, 20));
+  expect(live).toBe(0);
+});
+
 test("Obsidian sync routes answer 'not enabled' without a sync object and validate deletions input", async () => {
   const t = await setup();
   expect(await (await t.app.request("/api/obsidian/sync")).json()).toEqual({ enabled: false, lastSync: null, pendingDeletes: [], errors: [] });

@@ -10,6 +10,7 @@ import { UploadQueue } from "../UploadQueue";
 import { SourceList } from "../Sources";
 import { cn } from "../../lib/cn";
 import { InlineMarkdown } from "../Markdown";
+import { SidePanel } from "./SidePanel";
 
 type Status = "done" | "current" | "todo";
 
@@ -98,7 +99,7 @@ export function PlanMap({ nodes, status }: { nodes: PlanNode[]; status: (id: str
 function Section({ title, children, open = false }: { title: string; children: React.ReactNode; open?: boolean }) {
   return (
     <details open={open} className="group border-b border-line px-4 py-3">
-      <summary className="label-mono flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
+      <summary className="label-caption flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-muted [&::-webkit-details-marker]:hidden">
         <span className="inline-block transition-transform group-open:rotate-90">›</span>{title}
       </summary>
       <div className="mt-2.5">{children}</div>
@@ -161,7 +162,7 @@ export function PlanPanel({ s }: { s: Session }) {
   const open = s.openQuestions.filter((q) => q.status !== "answered");
   const order = plan ? topoOrder(plan.nodes) : [];
   return (
-    <aside className="flex h-screen w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-[#0b0b0c]">
+    <SidePanel label="lộ trình buổi học">
       {plan ? (
         <>
           <Section title="Bức tranh lớn"><p className="font-serif text-[14.5px] leading-relaxed text-text"><InlineMarkdown>{plan.bigPicture}</InlineMarkdown></p></Section>
@@ -213,6 +214,6 @@ export function PlanPanel({ s }: { s: Session }) {
       </Section>
       {s.kind === "learn" && <MaterialsPanel s={s} />}
       {s.kind === "learn" && <Section title="Nguồn đáng đọc"><SourceList sources={s.sources} onSearch={() => api.research(s.id)} compact background={!!s.researchStartedAt} /></Section>}
-    </aside>
+    </SidePanel>
   );
 }

@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Layers3, LayoutDashboard, Library, Plus, Power, Search, Settings2, UserRound } from "lucide-react";
+import { Layers3, LayoutDashboard, Library, Menu, Plus, Power, Search, Settings2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Status } from "../../../server/status";
 import type { SessionSummary } from "../../../shared/summary";
@@ -10,6 +10,7 @@ import { requestShutdown } from "@/components/Shutdown";
 import { serverStatusLine, sessionStatusLine } from "@/labels";
 import { useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
+import { useOverlay } from "@/lib/keys";
 import { go, type Route } from "@/router";
 import { focusGoal } from "@/focusGoal";
 
@@ -38,6 +39,11 @@ export function Sidebar({ route }: { route: Route }) {
   const [status, setStatus] = useState<Status | null>(null);
   const key = route.name === "session" || route.name === "subject" ? route.id : route.name;
   const { sessions, reviews, reload } = useLibrary(key);
+  // Cửa sổ dưới 1100px: thanh bên là lớp phủ, mở bằng nút ở góc trên trái; đổi trang thì đóng.
+  const [open, setOpen] = useState(false);
+  const where = JSON.stringify(route);
+  useEffect(() => setOpen(false), [where]);
+  useOverlay(open, setOpen, 1100);
   const [tab, setTab] = useState<Tab>(readTab);
   const [cardsDue, setCardsDue] = useState(0);
   const [now, setNow] = useState(Date.now());
@@ -80,6 +86,14 @@ export function Sidebar({ route }: { route: Route }) {
     const keep = (s: SessionSummary) => (tab === "all" ? true : s.kind === tab);
     return sessions.filter(keep).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [sessions, tab]);
+  // Buổi ôn là lần ôn thứ mấy của buổi gốc (theo thứ tự tạo).
+  const reviewNo = useMemo(() => {
+    const m = new Map<string, number>();
+    const chains = new Map<string, SessionSummary[]>();
+    for (const s of sessions) if (s.reviewOf) chains.set(s.reviewOf, [...(chains.get(s.reviewOf) ?? []), s]);
+    for (const c of chains.values()) c.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((s, i) => m.set(s.id, i + 1));
+    return m;
+  }, [sessions]);
   const pickTab = (t: Tab) => {
     setTab(t);
     try { localStorage.setItem(TAB_KEY, t); } catch { /* không lưu được thì thôi */ }
@@ -87,17 +101,29 @@ export function Sidebar({ route }: { route: Route }) {
   const ok = status?.claude.ok;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-[220px] shrink-0 flex-col border-r border-line bg-[#0b0b0c]">
+    <>
+    <button
+      type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? "Đóng thanh bên" : "Mở thanh bên"}
+      className="fixed top-3 left-3 z-[60] flex size-8 cursor-pointer items-center justify-center rounded-md border border-line-strong bg-surface text-muted hover:text-bright min-[1100px]:hidden"
+    >
+      {open ? <X className="size-4" /> : <Menu className="size-4" />}
+    </button>
+    {open && <div className="fixed inset-0 z-40 bg-black/50 min-[1100px]:hidden" onClick={() => setOpen(false)} />}
+    <aside className={cn(
+      "sticky top-0 flex h-screen w-[220px] shrink-0 flex-col border-r border-line bg-[#0b0b0c]",
+      "max-[1100px]:fixed max-[1100px]:left-0 max-[1100px]:z-50 max-[1100px]:pt-10",
+      !open && "max-[1100px]:hidden",
+    )}>
       <a href="#/" className="flex h-12 items-center gap-2 px-4">
         <Logo className="size-5" />
         <span className="text-[13.5px] font-semibold tracking-tight text-bright">LearnHarness</span>
       </a>
       <div className="flex flex-col gap-1 px-2.5">
-        <button type="button" onClick={() => { go("/"); focusGoal(); }}
+        <button type="button" onClick={() => { setOpen(false); go("/"); focusGoal(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md border border-line px-2 text-[12.5px] text-text transition-colors hover:border-line-strong hover:text-bright">
           <Plus className="size-3.5" />Buổi học mới
         </button>
-        <button type="button" onClick={openSearch}
+        <button type="button" onClick={() => { setOpen(false); openSearch(); }}
           className="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12.5px] text-muted transition-colors hover:bg-raised/60 hover:text-text">
           <Search className="size-3.5" /><span className="flex-1 text-left">Tìm</span>
           <kbd className="tabular rounded border border-line px-1 text-[10px] text-faint">Ctrl K</kbd>
@@ -107,7 +133,7 @@ export function Sidebar({ route }: { route: Route }) {
       <div role="tablist" aria-label="Loại buổi" className="mx-2.5 mt-3 flex rounded-md border border-line p-0.5">
         {TABS.map(([t, label]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => pickTab(t)}
-            className={cn("relative h-6 flex-1 cursor-pointer rounded font-mono text-[10.5px] tracking-wide uppercase transition-colors", tab === t ? "text-bright" : "text-faint hover:text-muted")}>
+            className={cn("relative h-6 flex-1 cursor-pointer rounded text-[12px] transition-colors", tab === t ? "text-bright" : "text-faint hover:text-muted")}>
             {tab === t && <motion.span layoutId="sidebar-tab" className="absolute inset-0 rounded bg-raised" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
             <span className="relative">{label}</span>
           </button>
@@ -121,13 +147,15 @@ export function Sidebar({ route }: { route: Route }) {
           <ul className="flex flex-col">
             {list.map((s) => {
               const active = route.name === "session" && route.id === s.id;
+              const line = sessionStatusLine(s, now, reviewNo.get(s.id));
               return (
                 <li key={s.id}>
-                  <a href={`#/s/${s.id}`} title={s.title} aria-current={active ? "page" : undefined}
+                  {/* Dòng trạng thái có thể bị cắt ở thanh bên hẹp: chú thích khi rê chuột hiện đủ. */}
+                  <a href={`#/s/${s.id}`} title={`${s.title}\n${line}`} aria-current={active ? "page" : undefined}
                     className={cn("block rounded-md px-2.5 py-1.5 transition-colors", active ? "bg-raised" : "hover:bg-raised/50")}>
-                    <span className={cn("block truncate text-[12.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
-                    <span className={cn("block truncate font-mono text-[10.5px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
-                      {sessionStatusLine(s, now)}
+                    <span className={cn("block truncate text-[13.5px]", active ? "text-bright" : "text-text")}>{s.title}</span>
+                    <span className={cn("block truncate text-[12px]", s.status === "running" ? "text-star" : s.status === "error" ? "text-bad" : s.status === "waiting" ? "text-muted" : "text-faint")}>
+                      {line}
                     </span>
                   </a>
                 </li>
@@ -162,5 +190,6 @@ export function Sidebar({ route }: { route: Route }) {
         </button>
       </div>
     </aside>
+    </>
   );
 }

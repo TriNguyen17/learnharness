@@ -597,6 +597,13 @@ export function createApp(d: AppDeps): Hono {
     return streamSSE(c, async (stream) => {
       // Mọi lần ghi (session đầu tiên, bản publish, bản nháp) đi qua một chuỗi promise nên giữ đúng thứ tự.
       // Đăng ký nghe trước rồi mới đọc, để không lỡ lần publish xảy ra giữa hai bước; session cũ hơn bản đã gửi thì bỏ.
+      // Theo dõi việc đóng trước lần await đầu tiên: client đóng lúc đang đọc session thì vẫn biết mà gỡ các listener,
+      // không treo mãi (onAbort và sự kiện abort đăng ký muộn không bắn lại).
+      const closed = new Promise<void>((resolve) => {
+        stream.onAbort(resolve);
+        c.req.raw.signal.addEventListener("abort", () => resolve());
+        if (stream.aborted || c.req.raw.signal.aborted) resolve();
+      });
       let chain = Promise.resolve();
       let lastAt = "";
       const write = (event: string, data: unknown) => {
@@ -612,17 +619,16 @@ export function createApp(d: AppDeps): Hono {
       const off = d.hub.subscribe(id, sendSession);
       // Bản nháp tới trước session đầu tiên thì client tự bỏ qua (chưa biết lượt nào đang chạy).
       const offDraft = d.hub.subscribeDraft(id, (dr) => write("draft", dr));
+      const offDrawing = d.hub.subscribeDrawing(id, (ids) => write("drawing", ids));
       const first = await store.load(id);
       if (first) sendSession(first);
+      write("drawing", d.hub.drawingOf(id));
       const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
-      const closed = new Promise<void>((resolve) => {
-        stream.onAbort(resolve);
-        c.req.raw.signal.addEventListener("abort", () => resolve());
-      });
       await closed;
       clearInterval(ping);
       off();
       offDraft();
+      offDrawing();
     });
   });
 

@@ -4,6 +4,7 @@ import { DropOverlay } from "./components/DropOverlay";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Shutdown } from "./components/Shutdown";
 import { Sidebar } from "./components/Sidebar";
+import { cn } from "./lib/cn";
 import { useRoute, type Route } from "./router";
 
 // Mỗi trang (Markdown, KaTeX, tô màu code, đồ thị canvas…) chỉ nạp khi mở tới.
@@ -22,12 +23,14 @@ const Subjects = page(() => import("./pages/Subjects"), "Subjects");
 export function App() {
   const route: Route = useRoute();
   if (route.name === "voice") return <Suspense fallback={null}><VoicePage id={route.id} /></Suspense>;
+  const fullHeight = route.name === "home" || route.name === "graph" || route.name === "session";
   return (
     <div className="flex min-h-screen">
       <Sidebar route={route} />
-      <main className="relative min-w-0 flex-1">
+      {/* Dưới 1100px thanh bên thành lớp phủ: chừa chỗ cho nút mở nó ở góc trên trái. */}
+      <main className={cn("relative min-w-0 flex-1", fullHeight ? "h-screen max-[1100px]:pt-12" : "max-[1100px]:pt-10")}>
         <ErrorBoundary resetKey={JSON.stringify(route)}>
-          <Suspense fallback={<div className="flex h-screen items-center justify-center font-mono text-[12px] text-faint">Đang mở…</div>}>
+          <Suspense fallback={<div className={cn("flex items-center justify-center font-mono text-[12px] text-faint", fullHeight ? "h-full" : "h-screen")}>Đang mở…</div>}>
             {/* Một phần tử cho cả "/" và "/graph?c=…": bấm một mệnh đề không dựng lại đồ thị (giữ vị trí, mệnh đề đang chọn). */}
             {(route.name === "home" || route.name === "graph") && (
               <GraphHome subjectId={route.name === "home" ? route.subjectId : null} claimId={route.name === "graph" ? route.claimId : null} />
