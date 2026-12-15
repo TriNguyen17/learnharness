@@ -511,7 +511,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/api/notes/vault", async (c) => {
     const vault = (await loadSettings(d.dir)).vaultPath;
     if (!vault) return c.json({ vault: null, notes: [], total: 0 });
-    return c.json({ vault, ...(await listVaultNotes(vault, (await graphStore.load()).notes ?? {}, 500, (c.req.query("q") ?? "").slice(0, 200))) });
+    return c.json({ vault, ...(await listVaultNotes(vault, await d.orch.importHistory(vault), 500, (c.req.query("q") ?? "").slice(0, 200))) });
   });
   app.post("/api/notes/import", async (c) => {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {

@@ -35,7 +35,7 @@ import { research } from "./researcher";
 import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
-import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, readVaultNote } from "./importer";
+import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, migrateImportHistory, readVaultNote } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 
@@ -624,6 +624,16 @@ export class Orchestrator {
     // Lộ trình có thể vừa được lập lại trong lúc tạo buổi (id cũ dùng cho mục khác): chỉ gắn buổi vào đúng mục đã mở.
     await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => sameItem(y, item)); if (it) it.sessionId = s.id; });
     return s;
+  }
+
+  /** Lịch sử nhập ghi chú (khóa theo vault), sau khi đã chuyển lịch sử từ bản cũ sang vault đang dùng. */
+  async importHistory(vault: string): Promise<Record<string, string>> {
+    const g = await this.graph.load();
+    if (!migrateImportHistory(g.notes ?? {}, vault)) return g.notes ?? {};
+    return this.graph.change((cur) => {
+      const notes = migrateImportHistory(cur.notes ?? {}, vault) ?? cur.notes ?? {};
+      return { graph: { ...cur, notes }, out: notes };
+    });
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */

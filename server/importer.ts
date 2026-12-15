@@ -18,12 +18,27 @@ const BATCH_CHARS = 24_000;
 export type VaultNote = { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" };
 
 /**
- * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Lịch sử từ
- * bản cũ chỉ có đường dẫn: coi là của vault đang dùng.
+ * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Khóa luôn bắt
+ * đầu bằng đường dẫn tuyệt đối của vault; lịch sử từ bản cũ (chỉ có đường dẫn tương đối) được migrateImportHistory chuyển sang.
  * shortcut: vault nhận theo đường dẫn; dời vault sang đường dẫn khác thì các note hiện lại là "mới". Cần giữ thì dùng mã vault.
  */
 export const importKey = (vault: string, rel: string) => `${resolve(vault)}::${rel}`;
-const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)] ?? imported[rel];
+const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)];
+
+/**
+ * Lịch sử nhập từ bản cũ (khóa chỉ là đường dẫn tương đối): gắn một lần vào vault đang dùng lúc nâng cấp (bản cũ chỉ nhập từ
+ * vault đang dùng), để vault khác có note cùng đường dẫn không bị coi là đã nhập. null: không có gì cần chuyển.
+ */
+export function migrateImportHistory(notes: Record<string, string>, vault: string): Record<string, string> | null {
+  const bare = Object.keys(notes).filter((k) => !k.startsWith("/"));
+  if (!bare.length) return null;
+  const out = { ...notes };
+  for (const k of bare) {
+    out[importKey(vault, k)] ??= out[k];
+    delete out[k];
+  }
+  return out;
+}
 
 /**
  * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, tối đa limit note; q lọc theo

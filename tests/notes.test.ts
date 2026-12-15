@@ -179,6 +179,20 @@ test("R40-37: the vault list reports the total and can be searched, so notes bey
 test("R40b-36: splitting a long note never cuts an emoji (surrogate pair) in half", async () => {
   const { splitNote } = await import("../server/importer");
   const parts = splitNote("a".repeat(11999) + "😀z");
-  expect(parts.every((x) => x.isWellFormed())).toBe(true);
+  // Không có nửa cặp surrogate nào lẻ loi ở đầu hay cuối một phần.
+  expect(parts.some((x) => /[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(x))).toBe(false);
   expect(parts.join("")).toBe("a".repeat(11999) + "😀z");
+});
+
+test("R40b-27: import history from the old version is tied once to the vault in use, so another vault's note at the same path is new", async () => {
+  const t = await setup();
+  await new GraphStore(t.dir).change((g) => ({ graph: { ...g, notes: { "Toán/Đạo hàm.md": "2999-01-01T00:00:00.000Z" } }, out: null }));
+  const a = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(a.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("imported");
+  const other = join(t.dir, "vault-b");
+  await mkdir(join(other, "Toán"), { recursive: true });
+  await writeFile(join(other, "Toán", "Đạo hàm.md"), "Ghi chú của vault B");
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: other });
+  const b = await (await t.json("GET", "/api/notes/vault")).json();
+  expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
 });
