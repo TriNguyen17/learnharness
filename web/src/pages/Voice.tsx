@@ -26,6 +26,9 @@ export function VoicePage({ id }: { id: string }) {
   const sent = useRef(false);
   const rec = useRef<Rec | null>(null);
   const text = `${final} ${interim}`.trim();
+  // Chữ đang có, cho bộ theo dõi kết nối (chạy trong effect, không thấy giá trị mới của state).
+  const textRef = useRef(text);
+  textRef.current = text;
 
   const finish = async (value: string | null) => {
     if (sent.current) return;
@@ -84,8 +87,14 @@ export function VoicePage({ id }: { id: string }) {
       fails = r ? 0 : fails + 1;
       const over = r ? r.status === "cancelled" || r.status === "missing" : fails >= 3;
       if (over && !sent.current) {
-        sent.current = true;
         rec.current?.stop();
+        // Mất kết nối mà còn chữ chưa gửi: tắt micro nhưng giữ cửa sổ và chữ, để gửi lại khi app chạy lại (app chủ động hủy
+        // phiên nghe thì vẫn đóng).
+        if (!r && textRef.current) {
+          setError("Mất kết nối với app. Chữ vẫn còn ở đây: bấm Gửi khi app chạy lại, hoặc Hủy để bỏ.");
+          return;
+        }
+        sent.current = true;
         window.close();
       }
     }, 1000);

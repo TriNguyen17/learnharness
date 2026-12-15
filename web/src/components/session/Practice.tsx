@@ -25,7 +25,9 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
   const exerciseId = current ?? "none";
   // Bài đang viết lưu theo bài luyện: lỡ bấm sang trang khác vẫn còn.
   const [text, setText, clearText] = useStoredState(`lh.draft.practice.${s.id}.${exerciseId}`, "");
-  const [reading, setReading] = useState(false);
+  // Số lần thả ảnh đang chép: thả ảnh B trong lúc ảnh A còn chép thì xong A chưa mở lại nút gửi.
+  const [readingCount, setReadingCount] = useState(0);
+  const reading = readingCount > 0;
   const [error, setError] = useState<string | null>(null);
   const last = s.events.findLast((e) => e.type === "exercise" || e.type === "coach");
   const finished = last?.type === "coach" && (last.verdict === "solved" || last.verdict === "gave_up");
@@ -39,7 +41,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     owner: `practice:${s.id}:${exerciseId}`,
     limit: MAX_PHOTOS,
     onFiles: async (files) => {
-      setReading(true);
+      setReadingCount((n) => n + 1);
       setError(null);
       try {
         for (const f of files.slice(0, MAX_PHOTOS)) {
@@ -49,7 +51,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
       } catch (e) {
         setError((e as Error).message);
       } finally {
-        setReading(false);
+        setReadingCount((n) => n - 1);
       }
     },
   });
