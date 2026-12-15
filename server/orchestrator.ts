@@ -662,9 +662,10 @@ export class Orchestrator {
       const s = await this.get(id);
       if (s.turn.status === "running") throw new ConflictError();
       if (!s.materials.some((m) => m.id === materialId)) throw new NotFoundError("Không tìm thấy tài liệu.");
-      await deleteMaterialText(this.d.dir, s.id, materialId);
+      // Lưu danh sách mới trước rồi mới xóa chữ: lưu lỗi thì tài liệu còn nguyên, không còn tên mà mất nội dung.
       const next = this.patch(s, { materials: s.materials.filter((m) => m.id !== materialId) });
       await this.save(next);
+      await deleteMaterialText(this.d.dir, s.id, materialId);
       return next;
     } finally {
       release();

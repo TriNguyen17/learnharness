@@ -1069,3 +1069,20 @@ test("a mid-session graph write whose subject cleanup fails still exports the no
   const A = g.claims.find((c) => c.text === "Mệnh đề A")!;
   expect(t.exported.claims).toContain(A.id);
 });
+
+test("R40-04: removing a material whose session save fails keeps the material's text", async () => {
+  const { saveMaterialText, loadMaterialTexts } = await import("../server/store/materials");
+  const t = await setup();
+  const meta = { id: "m1", name: "study.md", kind: "text" as const, chars: 5, truncated: false, addedAt: "2026-12-10T10:00:00.000Z" };
+  const s = makeSessionForTest({ id: "s1", materials: [meta] });
+  await t.sessions.save(s);
+  await saveMaterialText(t.dir, s.id, meta.id, "study");
+  const realSave = t.sessions.save.bind(t.sessions);
+  t.sessions.save = async () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); };
+  await expect(t.orch.removeMaterial(s.id, meta.id)).rejects.toThrow("EIO");
+  t.sessions.save = realSave;
+  expect((await loadMaterialTexts(t.dir, s.id, [meta]))[0].text).toBe("study");
+  await t.orch.removeMaterial(s.id, meta.id);
+  expect((await t.sessions.load(s.id))!.materials).toEqual([]);
+  expect((await loadMaterialTexts(t.dir, s.id, [meta]))[0].text).toBe("");
+});
