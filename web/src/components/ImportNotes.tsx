@@ -35,11 +35,16 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
   const vault = useRef<string | null>(null);
   // Một mã cho mỗi lần mở, tìm kiếm và đóng: phản hồi của lần cũ về muộn (kể cả của lần mở trước) thì bỏ.
   const gen = useRef(0);
-  const search = (text: string) => {
+  // Từ khóa của danh sách đang hiện, để "Xem thêm" tải tiếp đúng danh sách đó.
+  const shownQ = useRef("");
+  const search = (text: string, more = false) => {
     const my = ++gen.current;
-    api.vaultNotes(text).then((l) => {
+    const offset = more && list ? list.notes.length : 0;
+    api.vaultNotes(text, offset).then((l) => {
       if (my !== gen.current) return;
-      setList(l);
+      shownQ.current = text;
+      // Trang tiếp của cùng vault thì nối vào; vault đã đổi thì thay cả danh sách.
+      setList((cur) => (more && cur && cur.vault === l.vault ? { ...l, notes: [...cur.notes, ...l.notes] } : l));
       const from = vault.current;
       vault.current = l.vault;
       setPicked((cur) => {
@@ -60,6 +65,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
       setPicked(new Set());
       setList(null);
       setQ("");
+      shownQ.current = "";
       if (!files.length) {
         api.vaultNotes().then((l) => {
           if (my !== gen.current) return;
@@ -112,7 +118,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
               <form className="mb-1.5" onSubmit={(e) => { e.preventDefault(); search(q); }}>
                 <Input type="search" className="h-8 text-[13px]" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm ghi chú theo tên hoặc thư mục (Enter)" aria-label="Tìm ghi chú trong vault" />
               </form>
-              {list.total > list.notes.length && <p className="mb-1.5 text-xs text-faint">Đang hiện {list.notes.length} ghi chú mới sửa nhất trong <span className="tabular">{list.total}</span>; tìm theo tên để thấy ghi chú cũ hơn.</p>}
+              {list.total > list.notes.length && <p className="mb-1.5 text-xs text-faint">Đang hiện {list.notes.length} trong <span className="tabular">{list.total}</span> ghi chú (khớp đúng tên lên đầu, rồi mới sửa trước).</p>}
               <ul className="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-line">
                 {list.notes.map((n) => (
                   <li key={n.path}>
@@ -125,6 +131,9 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
                   </li>
                 ))}
                 {!list.notes.length && <li className="px-3 py-4 text-center text-[13px] text-muted">{q ? "Không có ghi chú nào khớp." : "Vault chưa có ghi chú nào (ngoài thư mục LearnHarness)."}</li>}
+                {list.total > list.notes.length && (
+                  <li><button type="button" className="w-full cursor-pointer px-3 py-2 text-center text-[12.5px] text-star hover:bg-raised/50" onClick={() => search(shownQ.current, true)}>Xem thêm</button></li>
+                )}
               </ul>
             </div>
           )}

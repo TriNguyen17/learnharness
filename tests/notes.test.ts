@@ -196,3 +196,16 @@ test("R40b-27: import history from the old version is tied once to the vault in 
   const b = await (await t.json("GET", "/api/notes/vault")).json();
   expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
 });
+
+test("R40b-37: an exact name match comes first even among 500 newer partial matches, and further pages load with offset", async () => {
+  const t = await setup();
+  const old = new Date("2020-01-01");
+  await writeFile(join(t.vault, "a.md"), "x");
+  await utimes(join(t.vault, "a.md"), old, old);
+  for (let i = 1; i <= 500; i++) await writeFile(join(t.vault, `${i}a.md`), "x");
+  const found = await (await t.json("GET", "/api/notes/vault?q=a.md")).json();
+  expect(found.total).toBe(501);
+  expect(found.notes[0].path).toBe("a.md");
+  const next = await (await t.json("GET", "/api/notes/vault?q=a.md&offset=500")).json();
+  expect(next.notes).toHaveLength(1);
+});

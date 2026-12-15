@@ -41,10 +41,10 @@ export function migrateImportHistory(notes: Record<string, string>, vault: strin
 }
 
 /**
- * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, tối đa limit note; q lọc theo
- * đường dẫn (không phân biệt hoa thường). total: số note khớp, để giao diện biết còn note không hiện.
+ * Liệt kê note trong vault (bỏ thư mục LearnHarness/ của app, thư mục ẩn), mới sửa trước, từ vị trí offset, tối đa limit note;
+ * q lọc theo đường dẫn (không phân biệt hoa thường), note có đường dẫn hay tên đúng bằng q đứng đầu. total: số note khớp.
  */
-export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500, q = ""): Promise<{ notes: VaultNote[]; total: number }> {
+export async function listVaultNotes(vault: string, imported: Record<string, string>, limit = 500, q = "", offset = 0): Promise<{ notes: VaultNote[]; total: number }> {
   const out: VaultNote[] = [];
   const needle = q.trim().toLowerCase();
   const walk = async (dir: string): Promise<void> => {
@@ -65,7 +65,13 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
     }
   };
   await walk(vault);
-  return { notes: out.sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, limit), total: out.length };
+  const exact = (p: string) => {
+    const l = p.toLowerCase();
+    const name = l.split("/").pop()!;
+    return needle && [l, name, name.replace(/\.(md|txt)$/, "")].includes(needle) ? 0 : 1;
+  };
+  out.sort((a, b) => exact(a.path) - exact(b.path) || b.mtime.localeCompare(a.mtime));
+  return { notes: out.slice(offset, offset + limit), total: out.length };
 }
 
 /** Đọc note trong vault theo đường dẫn tương đối; chặn đường dẫn ra ngoài vault và thư mục của app. */
