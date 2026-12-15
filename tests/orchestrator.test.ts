@@ -1086,3 +1086,35 @@ test("R40-04: removing a material whose session save fails keeps the material's 
   expect((await t.sessions.load(s.id))!.materials).toEqual([]);
   expect((await loadMaterialTexts(t.dir, s.id, [meta]))[0].text).toBe("");
 });
+
+test("R40-05: a turn whose first session read fails does not leave the session stuck running; Stop and Retry work", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  const realLoad = t.sessions.load.bind(t.sessions);
+  // Lượt kế: lần đọc buổi ngay đầu lượt lỗi (chỉ một lần).
+  let fails = 0;
+  t.sessions.load = async (id: string) => {
+    const cur = await realLoad(id);
+    if (cur?.turn.status === "running" && fails++ === 0) throw Object.assign(new Error("EIO"), { code: "EIO" });
+    return cur;
+  };
+  t.queues.prober.push(probeAsk());
+  await t.orch.submit(s.id, { type: "answers", answers: answersFor((await realLoad(s.id))!) });
+  await t.orch.idle(s.id);
+  const after = (await realLoad(s.id))!;
+  expect(after.turn.status).toBe("error");
+  // Thử lại chạy lại được.
+  await t.orch.submit(s.id, { type: "retry" } as never);
+  await t.orch.idle(s.id);
+  expect((await realLoad(s.id))!.turn.status).toBe("idle");
+});
+
+test("R40-05: Stop on a session saved as running with no live turn brings it back to an error the learner can retry", async () => {
+  const t = await setup();
+  const s = makeSessionForTest({ id: "stuck", turn: { status: "running", role: "teacher", expect: "explain_or_advance", error: null, startedAt: "t" } } as never);
+  await t.sessions.save(s);
+  await t.orch.abort(s.id);
+  expect((await t.sessions.load(s.id))!.turn.status).toBe("error");
+});

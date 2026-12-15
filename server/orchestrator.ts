@@ -791,7 +791,18 @@ export class Orchestrator {
   }
 
   async abort(id: string): Promise<void> {
-    this.d.hub.controller(id)?.abort();
+    const c = this.d.hub.controller(id);
+    if (c) return c.abort();
+    // Không còn lượt nào thật sự chạy mà buổi vẫn ghi "đang chạy" (lượt hỏng giữa chừng, không lưu được trạng thái lỗi):
+    // Dừng đưa buổi về trạng thái lỗi để người học bấm Thử lại.
+    await this.unstick(id);
+  }
+
+  /** Buổi ghi "đang chạy" mà không có lượt nào chạy, không ai giữ khóa: chuyển như khi server khởi động lại giữa lượt. */
+  private async unstick(id: string): Promise<void> {
+    if (this.running.has(id) || this.locked.has(id)) return;
+    const s = await this.d.sessions.load(id);
+    if (s?.turn.status === "running" && !this.running.has(id) && !this.locked.has(id)) await this.save(this.interrupted(s, "Lượt bị gián đoạn giữa chừng."));
   }
 
   /** Lúc tắt server: dừng mọi lượt và chờ chúng lưu trạng thái, tối đa ms. */
@@ -817,14 +828,19 @@ export class Orchestrator {
         if (s !== s0) await this.save(s);
         continue;
       }
-      await this.save(s.turn.role === "extractor"
-        ? this.graphNotWritten(s, 'Lượt ghi buổi này vào đồ thị tri thức bị gián đoạn (server khởi động lại). Bấm "Ghi vào đồ thị" để thử lại.')
-        : s.turn.role === "teacher" && s.turn.expect === "reply"
-          ? this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: "Lượt trả lời tin nhắn bị gián đoạn (server khởi động lại). Gia sư sẽ đọc tin nhắn đó ở lượt sau." }])
-          : { ...s, turn: { ...s.turn, status: "error", error: RECOVER_MESSAGE } });
+      await this.save(this.interrupted(s, "Server khởi động lại.", RECOVER_MESSAGE));
       n++;
     }
     return n;
+  }
+
+  /** Buổi có lượt bị cắt ngang (khởi động lại, lượt hỏng mà không lưu được lỗi): về trạng thái để người học làm tiếp. */
+  private interrupted(s: Session, why: string, error = `${why} Bấm Thử lại để chạy lại lượt này.`): Session {
+    return s.turn.role === "extractor"
+      ? this.graphNotWritten(s, `Lượt ghi buổi này vào đồ thị tri thức bị gián đoạn (${why.replace(/\.$/, "").toLowerCase()}). Bấm "Ghi vào đồ thị" để thử lại.`)
+      : s.turn.role === "teacher" && s.turn.expect === "reply"
+        ? this.push({ ...s, turn: { ...IDLE } }, [{ type: "feedback", nodeId: null, text: `Lượt trả lời tin nhắn bị gián đoạn (${why.replace(/\.$/, "").toLowerCase()}). Gia sư sẽ đọc tin nhắn đó ở lượt sau.` }])
+        : { ...s, turn: { ...s.turn, status: "error", error } };
   }
 
   /**
@@ -894,9 +910,11 @@ export class Orchestrator {
     }
     const job = this.loop(next.id, role, expect, controller)
       .catch((e) => console.error(`Lượt của buổi ${next.id} lỗi ngoài dự kiến:`, e))
-      .finally(() => {
+      .finally(async () => {
         this.running.delete(next.id);
         if (this.d.hub.controller(next.id) === controller) this.d.hub.clear(next.id);
+        // Lượt kết thúc mà buổi còn ghi "đang chạy" (đọc buổi lỗi ngay đầu lượt…): đừng để buổi kẹt, nút Dừng hết tác dụng.
+        await this.unstick(next.id).catch((e) => console.error(`Không đưa được buổi ${next.id} về trạng thái lỗi:`, e));
       });
     this.running.set(next.id, job);
     return next;
