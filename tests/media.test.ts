@@ -278,3 +278,16 @@ test("a small audio file sent the ordinary way (for example inside a dropped fol
   expect(s.materials.map((m) => [m.name, m.kind])).toEqual([["ghi-am.mp3", "audio"], ["ghi-chu.md", "text"]]);
   await t.orch.idle(s.id);
 });
+
+test("R40-07: an upload that cannot be deleted after its job does not stop the jobs queued behind it", async () => {
+  const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
+  const { j, dir } = await jobs(async (_path, name) => material(name));
+  // Một thư mục không rỗng ở chỗ file tải lên: rm (không đệ quy) lỗi, như file đang bị khóa.
+  const locked = join(dir, "media-tmp", "khoa");
+  await mk(locked, { recursive: true });
+  await wf(join(locked, "x"), "x");
+  const a = j.create("a.mp3", locked);
+  const b = j.create("b.mp3", await j.store(new Uint8Array([4])));
+  await until(() => j.status(b.id)!.stage === "done");
+  expect(j.status(a.id)!.stage).toBe("done");
+});
