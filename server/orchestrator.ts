@@ -364,8 +364,9 @@ export class Orchestrator {
     if (!picked.length) throw new InputError("Chưa có mệnh đề nào để luyện. Học xong một buổi để AI ghi kiến thức vào đồ thị trước.");
     const subjects = new Set(picked.map((c) => c.subjectId));
     const subjectId = i.subjectId ?? (subjects.size === 1 ? picked.find((c) => c.subjectId)?.subjectId ?? null : null);
-    const head = picked[0].text.replace(/\$/g, "");
-    const title = i.interleave ? `Luyện xen kẽ: ${picked.length} ý từ ${subjects.size} môn` : `Luyện tập: ${head.length > 60 ? `${head.slice(0, 59)}…` : head}${picked.length > 1 ? ` và ${picked.length - 1} ý khác` : ""}`;
+    // Tiêu đề không nêu câu mệnh đề (hiện ở đầu trang và thanh bên trước khi làm bài: lộ đáp án), chỉ nói luyện gì ở môn nào.
+    const subName = subjectId ? (await this.subjects.load()).subjects.find((x) => x.id === subjectId)?.name : undefined;
+    const title = i.interleave ? `Luyện xen kẽ: ${picked.length} ý từ ${subjects.size} môn` : `Luyện tập${subName ? ` ${subName}` : ""}: ${picked.length} ý`;
     const level = picked.every((c) => mastery(c) === "solid") ? 3 : 2;
     const s = this.blank("practice", title, this.now(), {
       goal: picked.map((c) => c.text).join("\n"), phase: "practice", modelOverride: i.model ?? null,

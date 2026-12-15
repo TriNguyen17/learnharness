@@ -516,3 +516,13 @@ test("R40-15: when the practised claims were deleted (through Obsidian), an exer
   expect(coach.check(c as never, { action: { ...exercise().action, claimIds: [] } } as never)).toEqual([]);
   expect(coach.check(c as never, exercise() as never).join()).toContain("c2");
 });
+
+test("R40-14: a practice session's title does not give away the claims being practised", async () => {
+  const t = await setup();
+  t.queue.push(exercise());
+  const s = await t.orch.createPracticeSession({ subjectId: t.sub.id });
+  await t.orch.idle(s.id);
+  const g = await t.graph.load();
+  for (const id of s.practice!.claimIds) expect(s.title).not.toContain(g.claims.find((c) => c.id === id)!.text.slice(0, 12));
+  expect(s.title).toMatch(/^Luyện tập .*: 2 ý$/);
+});
