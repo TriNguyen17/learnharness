@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -143,6 +143,19 @@ test("R40-27: an import picked from one vault is refused after another tab switc
   await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: other });
   const b = await (await t.json("GET", "/api/notes/vault")).json();
   expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
+});
+
+test("a vault moved to another path keeps its import history once the sync has marked it with a vault id", async () => {
+  const t = await setup();
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null, vault: t.vault })).status).toBe(200);
+  // Phần đồng bộ ghi file đánh dấu vault sau lần nhập (lịch sử đang theo đường dẫn): lần liệt kê sau chuyển sang mã vault.
+  await writeFile(join(t.vault, "LearnHarness", ".lh-vault-id"), "vault-abc\n");
+  const status = async () => (await (await t.json("GET", "/api/notes/vault")).json()).notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status;
+  expect(await status()).toBe("imported");
+  const moved = join(t.dir, "vault-moved");
+  await rename(t.vault, moved);
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: moved });
+  expect(await status()).toBe("imported");
 });
 
 test("R40-36: a note longer than one part is read whole in several parts, not cut at 12,000 characters", async () => {

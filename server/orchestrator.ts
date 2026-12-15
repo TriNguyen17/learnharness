@@ -34,7 +34,7 @@ import { research } from "./researcher";
 import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
-import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, migrateImportHistory, readVaultNote } from "./importer";
+import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, historyOf, importKey, migrateImportHistory, readVaultNote, vaultKey } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 import { extractOp, skipApplied } from "./extract-op";
@@ -602,14 +602,17 @@ export class Orchestrator {
     return s;
   }
 
-  /** Lịch sử nhập ghi chú (khóa theo vault), sau khi đã chuyển lịch sử từ bản cũ sang vault đang dùng. */
+  /** Lịch sử nhập ghi chú của vault (đường dẫn tương đối → lúc sửa khi nhập), sau khi đã chuyển lịch sử cũ sang khóa của vault. */
   async importHistory(vault: string): Promise<Record<string, string>> {
-    const g = await this.graph.load();
-    if (!migrateImportHistory(g.notes ?? {}, vault)) return g.notes ?? {};
-    return this.graph.change((cur) => {
-      const notes = migrateImportHistory(cur.notes ?? {}, vault) ?? cur.notes ?? {};
-      return { graph: { ...cur, notes }, out: notes };
-    });
+    const key = await vaultKey(vault);
+    let notes = (await this.graph.load()).notes ?? {};
+    if (migrateImportHistory(notes, vault, key)) {
+      notes = await this.graph.change((cur) => {
+        const next = migrateImportHistory(cur.notes ?? {}, vault, key) ?? cur.notes ?? {};
+        return { graph: { ...cur, notes: next }, out: next };
+      });
+    }
+    return historyOf(notes, key);
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
@@ -635,6 +638,7 @@ export class Orchestrator {
     const liveSubjectId = subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId) ? subjectId : null;
     let added = 0;
     const touched = new Set<string>();
+    const key = settings.vaultPath ? await vaultKey(settings.vaultPath) : null;
     await this.graph.change((g) => {
       let cur = g;
       for (const x of extractions) {
@@ -645,8 +649,8 @@ export class Orchestrator {
       }
       const marks = { ...(cur.notes ?? {}) };
       for (const nt of notes) {
-        if (!nt.mtime || !settings.vaultPath) continue;
-        marks[importKey(settings.vaultPath, nt.path)] = nt.mtime;
+        if (!nt.mtime || !key) continue;
+        marks[importKey(key, nt.path)] = nt.mtime;
         delete marks[nt.path];
       }
       cur = { ...cur, notes: marks };
