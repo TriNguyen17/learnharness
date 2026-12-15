@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { AdaptProposal, behaviorStats, formatBehavior, metricsFor } from "../server/adapt";
+import { AdaptProposal, behaviorStats, dayIn, formatBehavior, metricsFor } from "../server/adapt";
 import { createApp } from "../server/app";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -220,4 +220,10 @@ test("a proposal made for an experiment that has since changed is refused, not w
 
 test("adjusted requires a replacement experiment", () => {
   expect(AdaptProposal.safeParse({ ...adjustment, experiment: null }).success).toBe(false);
+});
+
+test("ngày bắt đầu thử nghiệm theo múi giờ người học, không theo giờ UTC của server", () => {
+  expect(dayIn("2026-12-15T22:43:00.000Z", "Asia/Ho_Chi_Minh")).toBe("2026-12-16");
+  expect(dayIn("2026-12-15T22:43:00.000Z", "UTC")).toBe("2026-12-15");
+  expect(dayIn("2026-12-15T22:43:00.000Z", "Khong/Co")).toBe("2026-12-15");
 });
