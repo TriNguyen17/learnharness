@@ -1,5 +1,6 @@
 // Prompt hệ thống xem và sửa được trong app. Bản gốc nằm ở server/prompts/vi/*.md (đi theo code); bản người học sửa
 // nằm ở <dataDir>/prompts/<tên>.md và được dùng thay bản gốc. Xóa bản sửa là về lại bản gốc.
+import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,9 @@ export function onPromptsChanged(f: () => void): void {
 }
 
 const overridePath = (dir: string, name: string) => join(dir, "prompts", `${name}.md`);
+/** Mã băm của bản gốc lúc người học lưu bản sửa: bản gốc đổi sau đó (app thêm hay đổi trường AI phải ghi) thì báo bản sửa đã cũ. */
+const basePath = (dir: string, name: string) => join(dir, "prompts", `${name}.base`);
+const hash = (t: string) => createHash("sha1").update(t).digest("hex");
 
 /** Tên các prompt gốc (không đuôi .md), xếp theo chữ cái. */
 export async function promptNames(): Promise<string[]> {
@@ -51,27 +55,38 @@ export async function effectivePrompt(name: string): Promise<string> {
   return o ?? readBuiltin(name);
 }
 
-export async function listPrompts(dir: string): Promise<{ name: string; edited: boolean }[]> {
-  return Promise.all((await promptNames()).map(async (name) => ({ name, edited: (await readOverride(dir, name)) !== null })));
+/** Bản sửa làm theo một bản gốc cũ hơn bản gốc hiện tại; bản sửa từ trước khi app ghi mã bản gốc cũng tính là cũ. */
+async function outdated(dir: string, name: string, original: string): Promise<boolean> {
+  return (await readFile(basePath(dir, name), "utf8").catch(() => null))?.trim() !== hash(original);
 }
 
-export async function getPrompt(dir: string, name: string): Promise<{ name: string; text: string; original: string; edited: boolean }> {
+export async function listPrompts(dir: string): Promise<{ name: string; edited: boolean; outdated: boolean }[]> {
+  return Promise.all((await promptNames()).map(async (name) => {
+    const edited = (await readOverride(dir, name)) !== null;
+    return { name, edited, outdated: edited && (await outdated(dir, name, await readBuiltin(name))) };
+  }));
+}
+
+export async function getPrompt(dir: string, name: string): Promise<{ name: string; text: string; original: string; edited: boolean; outdated: boolean }> {
   await known(name);
   const [original, o] = await Promise.all([readBuiltin(name), readOverride(dir, name)]);
-  return { name, text: o ?? original, original, edited: o !== null };
+  return { name, text: o ?? original, original, edited: o !== null, outdated: o !== null && (await outdated(dir, name, original)) };
 }
 
 /** Lưu bản sửa; trùng bản gốc thì xóa bản sửa (coi như khôi phục). */
 export async function savePrompt(dir: string, name: string, text: string): Promise<void> {
   await known(name);
-  if (text === (await readBuiltin(name))) return resetPrompt(dir, name);
+  const original = await readBuiltin(name);
+  if (text === original) return resetPrompt(dir, name);
   await mkdir(join(dir, "prompts"), { recursive: true });
   await writeTextAtomic(overridePath(dir, name), text);
+  await writeTextAtomic(basePath(dir, name), hash(original));
   for (const f of listeners) f();
 }
 
 export async function resetPrompt(dir: string, name: string): Promise<void> {
   await known(name);
   await rm(overridePath(dir, name), { force: true });
+  await rm(basePath(dir, name), { force: true });
   for (const f of listeners) f();
 }

@@ -7,7 +7,7 @@ import { ErrorNote } from "./ErrorNote";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/field";
 
-type P = { name: string; text: string; original: string; edited: boolean };
+type P = { name: string; text: string; original: string; edited: boolean; outdated: boolean };
 
 /**
  * Trình soạn sau khi một lần lưu (hay khôi phục) trả về p. sent: phiên mở và chữ lúc bấm lưu. Người học đã mở prompt khác thì
@@ -21,7 +21,7 @@ export function afterSave(sent: { gen: number; before: string }, gen: number, ty
 
 /** Xem và sửa prompt hệ thống của từng vai AI. Bản sửa lưu riêng trong thư mục dữ liệu; khôi phục là về bản gốc. */
 export function PromptEditor() {
-  const [list, setList] = useState<{ name: string; edited: boolean }[]>([]);
+  const [list, setList] = useState<{ name: string; edited: boolean; outdated: boolean }[]>([]);
   const [cur, setCur] = useState<P | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +64,7 @@ export function PromptEditor() {
           <li key={p.name}>
             <button type="button" onClick={() => void open(p.name)}
               className={cn("flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-left font-mono text-[12.5px]", cur?.name === p.name ? "bg-raised text-bright" : "text-muted hover:bg-raised/60 hover:text-text")}>
-              {p.name}{p.edited && <span className="text-[10.5px] text-star" title="Đã sửa">đã sửa</span>}
+              {p.name}{p.outdated ? <span className="text-[10.5px] text-bad" title="Bản gốc đã đổi sau lần bạn sửa">gốc đã đổi</span> : p.edited && <span className="text-[10.5px] text-star" title="Đã sửa">đã sửa</span>}
             </button>
           </li>
         ))}
@@ -72,6 +72,15 @@ export function PromptEditor() {
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         {cur ? (
           <>
+            {cur.outdated && (
+              <div role="status" className="rounded-md border border-star/40 bg-star/10 px-3 py-2 text-[12.5px] text-text">
+                Bản gốc của prompt này đã đổi sau lần bạn sửa: app có thể đã thêm hay đổi trường AI phải ghi, nên bản sửa cũ có thể
+                làm AI trả lời lệch định dạng. Xem bản gốc mới rồi sửa lại và lưu, hoặc khôi phục bản gốc.
+                <details className="mt-1.5"><summary className="cursor-pointer text-star">Xem bản gốc mới</summary>
+                  <pre className="mt-1.5 max-h-64 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-muted">{cur.original}</pre>
+                </details>
+              </div>
+            )}
             <Textarea aria-label={`Prompt ${cur.name}`} rows={22} value={text} onChange={(e) => { setText(e.target.value); setSaved(false); }} className="font-mono text-[12.5px] leading-relaxed" spellCheck={false} />
             <ErrorNote message={err} />
             <div className="flex items-center gap-2">

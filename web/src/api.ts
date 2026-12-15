@@ -181,9 +181,9 @@ export const api = {
   obsidianDeletions: (ids: string[], action: "delete" | "restore") => call<SyncStatus>("POST", "/obsidian/deletions", { ids, action }),
   extract: (id: string) => call<Session>("POST", `/sessions/${id}/graph`),
   rename: (id: string, title: string) => call<Session>("PUT", `/sessions/${id}/title`, { title }),
-  prompts: () => call<{ name: string; edited: boolean }[]>("GET", "/prompts"),
-  prompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean }>("GET", `/prompts/${encodeURIComponent(name)}`),
-  savePrompt: (name: string, text: string) => call<{ name: string; text: string; original: string; edited: boolean }>("PUT", `/prompts/${encodeURIComponent(name)}`, { text }),
-  resetPrompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean }>("DELETE", `/prompts/${encodeURIComponent(name)}`),
+  prompts: () => call<{ name: string; edited: boolean; outdated: boolean }[]>("GET", "/prompts"),
+  prompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean; outdated: boolean }>("GET", `/prompts/${encodeURIComponent(name)}`),
+  savePrompt: (name: string, text: string) => call<{ name: string; text: string; original: string; edited: boolean; outdated: boolean }>("PUT", `/prompts/${encodeURIComponent(name)}`, { text }),
+  resetPrompt: (name: string) => call<{ name: string; text: string; original: string; edited: boolean; outdated: boolean }>("DELETE", `/prompts/${encodeURIComponent(name)}`),
   shutdown: () => call<{ ok: boolean }>("POST", "/shutdown"),
 };
