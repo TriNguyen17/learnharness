@@ -238,3 +238,20 @@ test("R40b-03: claims to export are owed on disk even when reading the graph fai
   t.graph.load = realLoad;
   expect(JSON.parse(await readFile(join(t.dir, "obsidian-sync.json"), "utf8")).dirty).toContain(A.id);
 });
+
+test("R40b-26: with an earlier conflict copy already there, the old note is still kept aside under a free name before it is replaced", async () => {
+  const { keepAside, writeManaged } = await import("../server/obsidian");
+  const t = await setup();
+  const path = await t.pathOf(A.id);
+  const first = path.replace(/\.md$/, " (xung đột).md");
+  await writeFile(first, "bản xung đột cũ");
+  const kept = await keepAside(path);
+  expect(kept).toBe(path.replace(/\.md$/, " (xung đột 2).md"));
+  // Bản giữ là cùng một file (hard link): người học sửa tại chỗ thì nội dung mới nằm ở đó.
+  await writeFile(path, "\nsửa tại chỗ", { flag: "a" });
+  expect(await readFile(kept!, "utf8")).toContain("sửa tại chỗ");
+  await rm(kept!);
+  await writeManaged(path, (ex) => `${ex}\nlần ghi mới`, A.id);
+  expect(await readFile(first, "utf8")).toBe("bản xung đột cũ");
+  expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột 2"))).toEqual([]);
+});
