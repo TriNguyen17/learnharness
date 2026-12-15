@@ -1,4 +1,5 @@
 // Hồi quy cho các lỗi Obsidian trong lượt review Codex 40 mục (R40-xx).
+import { writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,4 +174,23 @@ test("R40-25: a session note deleted in Obsidian and written again keeps the lea
   await t.sync.exportSession(s);
   expect(await readFile(join(sdir, file), "utf8")).toContain("ôn lại quy tắc chuỗi");
   expect(await t.sync.sessionNotes()).toEqual({ sess01: "ôn lại quy tắc chuỗi" });
+});
+
+test("R40-26: an edit the learner saves while the app is writing the note is not overwritten", async () => {
+  const { writeManaged, NoteChanged } = await import("../server/obsidian");
+  const t = await setup();
+  const path = await t.pathOf(A.id);
+  const before = await readFile(path, "utf8");
+  const write = writeManaged(path, (ex) => {
+    // Người học lưu đúng lúc app đang dựng và ghi bản mới.
+    writeFileSync(path, `${ex}\nchỉnh sửa mới`);
+    return `${ex}\nbản của app`;
+  }, A.id);
+  await expect(write).rejects.toBeInstanceOf(NoteChanged);
+  expect(await readFile(path, "utf8")).toBe(`${before}\nchỉnh sửa mới`);
+  expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột") || f.endsWith(".tmp"))).toEqual([]);
+  // Không ai sửa thì ghi bình thường, không để lại bản xung đột.
+  await writeManaged(path, (ex) => `${ex}\nlần hai`, A.id);
+  expect(await readFile(path, "utf8")).toContain("lần hai");
+  expect((await readdir(t.kdir)).filter((f) => f.includes("xung đột"))).toEqual([]);
 });

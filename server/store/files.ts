@@ -28,11 +28,13 @@ export async function writeJsonAtomic(path: string, value: unknown, mode?: numbe
  * exclusive: chỉ tạo file mới, không bao giờ thay một file đã có ở path (lỗi EEXIST). Dùng hard link (nguyên tử); ổ không
  * hỗ trợ link thì sao chép kèm cờ "không ghi đè".
  */
-export async function writeTextAtomic(path: string, text: string, mode?: number, exclusive = false): Promise<void> {
+export async function writeTextAtomic(path: string, text: string, mode?: number, exclusive = false, beforeReplace?: () => Promise<void>): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, text, mode === undefined ? "utf8" : { encoding: "utf8", mode });
+    // Kiểm lại ngay trước khi thay (file đích có thể vừa đổi trong lúc ghi file tạm); ném thì không thay.
+    await beforeReplace?.();
     if (!exclusive) {
       await rename(tmp, path);
       return;

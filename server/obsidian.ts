@@ -1,5 +1,5 @@
 // Xuất buổi học và hồ sơ ra note Markdown trong vault Obsidian.
-import { mkdir, readFile } from "node:fs/promises";
+import { link as hardLink, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
@@ -254,10 +254,26 @@ export async function writeManaged(path: string, render: (existing: string | nul
     throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa sau lần quét; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
   }
   const text = render(existing);
+  // Người học lưu note trong lúc app ghi: ngay trước khi thay, đọc lại; đã khác bản vừa đọc thì không thay. Còn một khe rất
+  // nhỏ giữa lần đọc lại và lúc thay: giữ bản cũ bằng một hard link, thay xong mà bản đó khác bản app đã đọc thì để nó lại
+  // thành note "(xung đột)" cho người học gộp tay, không mất chỉnh sửa.
+  const conflict = path.replace(/(\.md)?$/i, " (xung đột)$1");
+  let kept = false;
+  const recheck = async () => {
+    if (existing === null) return;
+    const now = await readOrNull(path);
+    if (now !== existing) throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa trong lúc app ghi; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
+    kept = await hardLink(path, conflict).then(() => true, () => false);
+  };
   // Tên còn trống lúc đọc: tạo mới mà không thay một file người học vừa tạo ở đúng tên đó.
-  await writeTextAtomic(path, text, undefined, existing === null).catch((e: NodeJS.ErrnoException) => {
+  await writeTextAtomic(path, text, undefined, existing === null, recheck).catch(async (e: NodeJS.ErrnoException) => {
+    if (kept) await unlink(conflict).catch(() => {});
     if (e.code === "EEXIST") throw new Error(`Chưa ghi ${path}: vừa có file ở tên này; giữ nguyên file đó, sẽ thử lại ở lần đồng bộ sau.`);
     throw e;
   });
+  if (kept) {
+    if ((await readOrNull(conflict).catch(() => null)) === existing) await unlink(conflict).catch(() => {});
+    else console.warn(`Obsidian: ${path} được sửa đúng lúc app ghi; bản của người học giữ ở "${conflict}".`);
+  }
   return text;
 }
