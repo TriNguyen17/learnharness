@@ -19,7 +19,7 @@ async function app(remote: string, onShutdown = () => {}) {
 test("GET /api/health → 200 {ok:true}; POST /api/shutdown from a non-loopback address → 403", async () => {
   let stopped = 0;
   const local = await app("127.0.0.1", () => stopped++);
-  expect(await (await local.request("http://localhost:4321/api/health")).json()).toEqual({ ok: true });
+  expect(await (await local.request("http://localhost:4321/api/health")).json()).toMatchObject({ ok: true, app: "learnharness" });
   expect((await local.request("http://localhost:4321/api/shutdown", { method: "POST" })).status).toBe(202);
   await new Promise((r) => setTimeout(r, 20));
   expect(stopped).toBe(1);

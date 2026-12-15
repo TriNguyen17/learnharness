@@ -891,3 +891,8 @@ test("R40-20: when the stream's session read fails, the event stream still unsub
   await new Promise((r) => setTimeout(r, 20));
   expect(live).toBe(0);
 });
+
+test("R40-21: /api/health says it is LearnHarness, whether it serves the app, and whether the desktop launcher started it", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/health")).json()).toEqual({ ok: true, app: "learnharness", ui: false, desktop: false });
+});

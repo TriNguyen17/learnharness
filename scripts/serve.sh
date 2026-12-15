@@ -11,4 +11,4 @@ mkdir -p "$data"
 if [ -f "$data/server.log" ] && [ "$(stat -c %s "$data/server.log")" -gt 5242880 ]; then
   mv -f "$data/server.log" "$data/server.log.1"
 fi
-exec env NODE_ENV=production LH_PORT="${1:-4321}" "${2:-node}" node_modules/tsx/dist/cli.mjs server/main.ts >>"$data/server.log" 2>&1
+exec env NODE_ENV=production LH_DESKTOP=1 LH_PORT="${1:-4321}" "${2:-node}" node_modules/tsx/dist/cli.mjs server/main.ts >>"$data/server.log" 2>&1

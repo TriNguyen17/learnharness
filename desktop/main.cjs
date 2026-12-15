@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { ensureServer: ensureServerWith, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
+const { ensureServer: ensureServerWith, healthState, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions } = require("./lib.cjs");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -16,6 +16,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win = null;
 let quitting = false;
+/** Server đang dùng do launcher của app bật (không phải server người học tự chạy): đóng app thì tắt nó. */
+let ownsServer = false;
 
 const SPLASH = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>LearnHarness</title><style>
 html,body{margin:0;height:100%;background:#07080b;color:#7a8291;font:500 13px system-ui,sans-serif}
@@ -24,11 +26,15 @@ svg{width:46px;height:46px;animation:p 1.6s ease-in-out infinite}@keyframes p{50
 <svg viewBox="0 0 32 32"><path d="M6 24 L13 9 L20 17 L26 6" fill="none" stroke="#d2a85b" stroke-opacity=".5" stroke-width="1.2"/><circle cx="6" cy="24" r="2" fill="#bfc4cd"/><circle cx="13" cy="9" r="2.2" fill="#bfc4cd"/><circle cx="20" cy="17" r="1.8" fill="#bfc4cd"/><circle cx="26" cy="6" r="3" fill="#d2a85b"/></svg>
 Đang khởi động LearnHarness…</body></html>`)}`;
 
-/** Server trả lời ra sao: "up" (200), "starting" (503: đang khởi động), "down" (không ai trả lời, hay trả lời khác). */
+/** Server trả lời ra sao: xem healthState ("up", "starting", "foreign", "down"). */
 async function probe() {
   try {
     const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) });
-    return r.ok ? "up" : r.status === 503 ? "starting" : "down";
+    const json = await r.json().catch(() => null);
+    const state = healthState(r.status, json);
+    // Server bản cũ không báo desktop: như trước, coi là của app.
+    if (state === "up") ownsServer = json.desktop ?? true;
+    return state;
   } catch {
     return "down";
   }
@@ -95,7 +101,9 @@ async function createWindow() {
 
   await win.loadURL(SPLASH);
   if (!(await ensureServer())) {
-    dialog.showErrorBox("LearnHarness", `Không bật được server trong WSL (${cfg.distro}).\n\nXem log trong WSL: ~/.local/share/learnharness/server.log`);
+    dialog.showErrorBox("LearnHarness", (await probe()) === "foreign"
+      ? `Cổng ${cfg.port} đang có một server khác (không phải LearnHarness có giao diện, ví dụ server dev). Tắt nó rồi mở lại app.`
+      : `Không bật được server trong WSL (${cfg.distro}).\n\nXem log trong WSL: ~/.local/share/learnharness/server.log`);
     app.quit();
     return;
   }
@@ -153,7 +161,8 @@ app.on("before-quit", (e) => {
   if (quitting) return;
   quitting = true;
   e.preventDefault();
-  stopServer(base).catch(() => {}).finally(() => app.exit(0));
+  // Chỉ tắt server do launcher của app bật; server người học tự chạy (terminal, server dev) thì để nguyên.
+  (ownsServer ? stopServer(base) : Promise.resolve()).catch(() => {}).finally(() => app.exit(0));
 });
 
 app.whenReady().then(() => {

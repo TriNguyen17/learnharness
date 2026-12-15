@@ -164,7 +164,9 @@ export function createApp(d: AppDeps): Hono {
   const isJson = (c: Context) => (c.req.header("content-type") ?? "").startsWith("application/json");
   const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  // app/ui: để app desktop nhận ra đúng server LearnHarness có giao diện (không phải server dev hay chương trình khác trên
+  // cổng đó); desktop: server do launcher của app desktop bật (scripts/serve.sh), app đóng thì được tắt nó.
+  app.get("/api/health", (c) => c.json({ ok: true, app: "learnharness", ui: !!d.staticDir, desktop: process.env.LH_DESKTOP === "1" }));
   app.post("/api/shutdown", (c) => {
     const addr = (d.remoteAddress ?? socketAddress)(c);
     if (!addr || !LOOPBACK.has(addr)) return c.json({ error: "Chỉ tắt được từ chính máy này." }, 403);
