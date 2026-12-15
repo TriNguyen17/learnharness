@@ -872,3 +872,22 @@ test("R40-30: a profile edit made from a stale copy is refused instead of overwr
   expect(b.status).toBe(409);
   expect((await (await t.json("GET", "/api/profile")).json()).profile.summary).toBe("tab A");
 });
+
+test("R40-20: when the stream's session read fails, the event stream still unsubscribes its listeners", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  let live = 0;
+  const subscribe = t.hub.subscribe.bind(t.hub);
+  t.hub.subscribe = (id, fn) => { live++; const off = subscribe(id, fn); return () => { live--; off(); }; };
+  const realLoad = t.sessions.load.bind(t.sessions);
+  let reads = 0;
+  // Lần đọc đầu (kiểm buổi có tồn tại) được, lần đọc thứ hai trong luồng lỗi.
+  t.sessions.load = async (id: string) => { if (++reads === 2) throw new Error("EIO"); return realLoad(id); };
+  const ac = new AbortController();
+  const r = await t.app.request(`/api/sessions/${s.id}/events`, { signal: ac.signal });
+  await r.body?.cancel().catch(() => {});
+  ac.abort();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(live).toBe(0);
+});

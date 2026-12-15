@@ -652,15 +652,20 @@ export function createApp(d: AppDeps): Hono {
       // Bản nháp tới trước session đầu tiên thì client tự bỏ qua (chưa biết lượt nào đang chạy).
       const offDraft = d.hub.subscribeDraft(id, (dr) => write("draft", dr));
       const offDrawing = d.hub.subscribeDrawing(id, (ids) => write("drawing", ids));
-      const first = await store.load(id);
-      if (first) sendSession(first);
-      write("drawing", d.hub.drawingOf(id));
-      const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
-      await closed;
-      clearInterval(ping);
-      off();
-      offDraft();
-      offDrawing();
+      let ping: ReturnType<typeof setInterval> | undefined;
+      // Đọc session lỗi (luồng đóng vì lỗi) thì vẫn gỡ mọi listener và timer.
+      try {
+        const first = await store.load(id);
+        if (first) sendSession(first);
+        write("drawing", d.hub.drawingOf(id));
+        ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
+        await closed;
+      } finally {
+        clearInterval(ping);
+        off();
+        offDraft();
+        offDrawing();
+      }
     });
   });
 
