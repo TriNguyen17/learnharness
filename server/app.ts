@@ -460,6 +460,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
     const { rating, reps, front, back } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0), front: z.string().optional(), back: z.string().optional() }));
+    // Trang bản cũ không gửi nội dung đã xem: không chấm (thẻ có thể đã được sửa), để người học tải lại.
+    if (front === undefined || back === undefined) throw new ConflictError("Trang đang mở là bản cũ của app. Tải lại trang rồi chấm thẻ nhé.");
     let card;
     try {
       card = await cards.review(c.req.param("id"), rating, new Date(), reps, front !== undefined && back !== undefined ? { front, back } : undefined);

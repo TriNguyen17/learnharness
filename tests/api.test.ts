@@ -582,11 +582,11 @@ test("deleting a subject that is cut off midway can be run again and clears the 
 test("a card review is graded once: a repeated or second-tab grade from the same state is refused, and a graph hiccup does not make the learner grade again", async () => {
   const t = await setup();
   const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: null })).json();
-  const ok = await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 });
+  const ok = await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back });
   expect(ok.status).toBe(200);
   expect((await ok.json()).srs.reps).toBe(1);
   // Bấm lại (hay tab khác) từ cùng trạng thái reps 0: không chấm thêm.
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBe(409);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBe(409);
   const after = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === card.id);
   expect(after.srs.reps).toBe(1);
   // Thiếu reps: không biết người học chấm từ trạng thái nào, nên không nhận (hai lần gửi sẽ chấm hai lần).
@@ -598,13 +598,13 @@ test("a card review is graded once: a repeated or second-tab grade from the same
   const real = t.orch.recordEvidence.bind(t.orch);
   let fail = true;
   t.orch.recordEvidence = (async (...a: Parameters<typeof real>) => { if (fail) { fail = false; throw new Error("EBUSY: graph.json"); } return real(...a); }) as typeof real;
-  const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 });
+  const r = await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0, front: linked.front, back: linked.back });
   expect(r.status).toBeGreaterThanOrEqual(500);
   const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
   expect((await evidence()).total).toBe(0);
-  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0, front: linked.front, back: linked.back })).status).toBe(409);
   expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
-  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0 })).status).toBe(409);
+  expect((await t.json("POST", `/api/cards/${linked.id}/review`, { rating: 4, reps: 0, front: linked.front, back: linked.back })).status).toBe(409);
   expect((await evidence()).total).toBe(1);
   const card2 = (await (await t.json("GET", "/api/cards")).json()).find((c: { id: string }) => c.id === linked.id);
   expect(card2.srs.reps).toBe(1);
@@ -619,7 +619,7 @@ test("review results the graph missed are written when the due list is opened ag
   const real = t.orch.recordEvidence.bind(t.orch);
   const broken = new Set(["cl1", "cl2"]);
   t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken.has(x[0][0])) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
-  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   // Ghi cl2 được lại, cl1 vẫn lỗi (thẻ a đứng trước b): mở danh sách đến hạn thì b được ghi nốt, không chờ khởi động lại.
   broken.delete("cl2");
   expect((await t.app.request("/api/cards/due")).status).toBe(200);
@@ -649,12 +649,12 @@ test("a card graded again in another tab while it is being deleted is not delete
     if (x[2] === `review:${card.id}:1` && !regraded) {
       regraded = true;
       broken = true;
-      expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 1 })).status).toBeGreaterThanOrEqual(500);
+      expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 1, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
       broken = false;
     }
     return real(...x);
   }) as typeof real;
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   broken = false;
   expect((await t.app.request(`/api/cards/${card.id}`, { method: "DELETE" })).status).toBe(200);
   expect(regraded).toBe(true);
@@ -671,7 +671,7 @@ test("a review result written to the graph later keeps the time it was graded, n
   let broken = true;
   t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
   const before = Date.now();
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   // Bốn ngày sau mới ghi được: lần ôn vẫn là lần ôn ngay hôm tạo mệnh đề, không thành lần nhớ lại sau nhiều ngày.
   broken = false;
   clock = new Date(before + 4 * 86_400_000).toISOString();
@@ -691,7 +691,7 @@ test("a review result saved by an older version without its grading time takes t
   let broken = true;
   t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
   const before = Date.now();
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   // Bản cũ: kết quả chờ không có at.
   const file = join(t.dir, "cards.json");
   const data = JSON.parse(await readFile(file, "utf8"));
@@ -717,7 +717,7 @@ test("when a card cannot drop a review the graph already took, the rest of that 
   let broken = true;
   const calls: string[] = [];
   t.orch.recordEvidence = (async (...x: Parameters<typeof real>) => { calls.push(x[0][0]); if (broken) throw new Error("EBUSY: graph.json"); return real(...x); }) as typeof real;
-  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0 })).status).toBeGreaterThanOrEqual(500);
+  for (const card of [a, b]) expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 3, reps: 0, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   broken = false;
   calls.length = 0;
   const settled = t.cards.settled.bind(t.cards);
@@ -784,14 +784,14 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   const evidence = async () => (await t.orch.graph.load()).claims.find((c) => c.id === "cl1")!.evidence;
   const card = await (await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "cl1" })).json();
   // Tab A chấm Dễ; tab B (cùng trạng thái) chấm Quên và bị từ chối: đồ thị giữ kết quả của A.
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 })).status).toBe(200);
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0 })).status).toBe(409);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0, front: card.front, back: card.back })).status).toBe(200);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0, front: card.front, back: card.back })).status).toBe(409);
   expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
   expect((await evidence()).recent!.map(recentOk)).toEqual([true]);
   // Lần chấm sau: ghi đồ thị lỗi; người học tải lại trang (không gửi lại). Lần khởi động sau ghi nốt, đúng một lần.
   const real = t.orch.recordEvidence.bind(t.orch);
   t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
-  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 })).status).toBeGreaterThanOrEqual(500);
+  expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1, front: card.front, back: card.back })).status).toBeGreaterThanOrEqual(500);
   t.orch.recordEvidence = real;
   expect((await evidence()).total).toBe(1);
   createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
