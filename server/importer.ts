@@ -10,6 +10,7 @@ import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import type { Extraction } from "./graph";
 import { splitFrontmatter } from "./obsidian";
+import { vaultMarker } from "./obsidian-files";
 
 export const MAX_IMPORT = MAX_IMPORT_NOTES;
 /** Ngân sách chữ cho mỗi lượt AI; nhiều note thì chia lượt. */
@@ -18,23 +19,35 @@ const BATCH_CHARS = 24_000;
 export type VaultNote = { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" };
 
 /**
- * Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. Khóa luôn bắt
- * đầu bằng đường dẫn tuyệt đối của vault; lịch sử từ bản cũ (chỉ có đường dẫn tương đối) được migrateImportHistory chuyển sang.
- * shortcut: vault nhận theo đường dẫn; dời vault sang đường dẫn khác thì các note hiện lại là "mới". Cần giữ thì dùng mã vault.
+ * Khóa của vault trong lịch sử nhập: mã vault trong file đánh dấu do phần đồng bộ ghi (dời vault sang đường dẫn khác vẫn là
+ * cùng vault, các note đã nhập không hiện lại là "mới"); vault chưa có file đánh dấu thì theo đường dẫn tuyệt đối.
  */
-export const importKey = (vault: string, rel: string) => `${resolve(vault)}::${rel}`;
-const importedAt = (imported: Record<string, string>, vault: string, rel: string): string | undefined => imported[importKey(vault, rel)];
+export async function vaultKey(vault: string): Promise<string> {
+  const id = await vaultMarker(vault).catch(() => null);
+  return id ? `vault:${id}` : resolve(vault);
+}
+
+/** Khóa của một note trong lịch sử nhập: theo vault, để note cùng đường dẫn ở vault khác không bị coi là đã nhập. */
+export const importKey = (key: string, rel: string) => `${key}::${rel}`;
+
+/** Lịch sử nhập của một vault (khóa vaultKey), theo đường dẫn tương đối của note. */
+export const historyOf = (notes: Record<string, string>, key: string): Record<string, string> =>
+  Object.fromEntries(Object.entries(notes).flatMap(([k, v]) => (k.startsWith(`${key}::`) ? [[k.slice(key.length + 2), v]] : [])));
 
 /**
- * Lịch sử nhập từ bản cũ (khóa chỉ là đường dẫn tương đối): gắn một lần vào vault đang dùng lúc nâng cấp (bản cũ chỉ nhập từ
- * vault đang dùng), để vault khác có note cùng đường dẫn không bị coi là đã nhập. null: không có gì cần chuyển.
+ * Chuyển lịch sử sang khóa của vault đang dùng: lịch sử từ bản cũ (khóa chỉ là đường dẫn tương đối, bản cũ chỉ nhập từ vault
+ * đang dùng), và lịch sử theo đường dẫn của vault này khi vault đã có mã. null: không có gì cần chuyển.
  */
-export function migrateImportHistory(notes: Record<string, string>, vault: string): Record<string, string> | null {
-  const bare = Object.keys(notes).filter((k) => !k.startsWith("/"));
-  if (!bare.length) return null;
+export function migrateImportHistory(notes: Record<string, string>, vault: string, key: string): Record<string, string> | null {
+  const path = resolve(vault);
+  const rel = (k: string) => (!k.startsWith("/") && !k.startsWith("vault:") ? k : key !== path && k.startsWith(`${path}::`) ? k.slice(path.length + 2) : null);
+  const moving = Object.keys(notes).filter((k) => rel(k) !== null);
+  if (!moving.length) return null;
   const out = { ...notes };
-  for (const k of bare) {
-    out[importKey(vault, k)] ??= out[k];
+  for (const k of moving) {
+    // Cùng note có cả hai khóa (lần đọc mã vault lỗi nên ghi theo đường dẫn): giữ lần nhập sau.
+    const to = importKey(key, rel(k)!);
+    if (!out[to] || out[to] < out[k]) out[to] = out[k];
     delete out[k];
   }
   return out;
@@ -60,7 +73,7 @@ export async function listVaultNotes(vault: string, imported: Record<string, str
       const st = await stat(full).catch(() => null);
       if (!st?.isFile()) continue;
       const mtime = st.mtime.toISOString();
-      const at = importedAt(imported, vault, rel);
+      const at = imported[rel];
       out.push({ path: rel, mtime, size: st.size, status: !at ? "new" : at < mtime ? "changed" : "imported" });
     }
   };

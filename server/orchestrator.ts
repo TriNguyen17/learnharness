@@ -34,7 +34,7 @@ import { research } from "./researcher";
 import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
-import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, migrateImportHistory, readVaultNote } from "./importer";
+import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, historyOf, importKey, migrateImportHistory, readVaultNote, vaultKey } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
 import { extractOp, skipApplied } from "./extract-op";
@@ -163,6 +163,9 @@ export class Orchestrator {
       const ops = g.ops ?? [];
       // Mã dạng cũ (không kèm kết quả): đã ghi rồi.
       if (op && ops.includes(op)) return { graph: g, out: null };
+      // Lần ôn thẻ (review:<thẻ>:<số lần ôn>) đã ghi: theo số lần ôn của thẻ, vì mã của nó có thể đã bị đẩy khỏi ops.
+      const card = op ? /^review:(.+):(\d+)$/.exec(op) : null;
+      if (card && (g.reviewReps?.[card[1]] ?? -1) >= Number(card[2])) return { graph: g, out: null };
       // Cùng kết quả: không cộng lại, nhưng lần thử lại có thể đã xin gợi ý hay sai chỗ khác: sửa mục lịch sử của nó.
       const same = !!tag && ops.includes(tag);
       const mistakeNow = how.mistake?.slice(0, MAX_MISTAKE);
@@ -201,6 +204,7 @@ export class Orchestrator {
         graph: {
           ...g,
           ...(tag && !same ? { ops: flip ? ops.map((x) => (x === opposite ? tag : x)) : [...ops, tag].slice(-OPS_KEEP) } : {}),
+          ...(card ? { reviewReps: { ...g.reviewReps, [card[1]]: Number(card[2]) } } : {}),
           claims: g.claims.map((c) => (claimIds.includes(c.id) ? { ...c, evidence: evidence(c.evidence), updatedAt: now } : c)),
         },
         out: null,
@@ -598,14 +602,17 @@ export class Orchestrator {
     return s;
   }
 
-  /** Lịch sử nhập ghi chú (khóa theo vault), sau khi đã chuyển lịch sử từ bản cũ sang vault đang dùng. */
+  /** Lịch sử nhập ghi chú của vault (đường dẫn tương đối → lúc sửa khi nhập), sau khi đã chuyển lịch sử cũ sang khóa của vault. */
   async importHistory(vault: string): Promise<Record<string, string>> {
-    const g = await this.graph.load();
-    if (!migrateImportHistory(g.notes ?? {}, vault)) return g.notes ?? {};
-    return this.graph.change((cur) => {
-      const notes = migrateImportHistory(cur.notes ?? {}, vault) ?? cur.notes ?? {};
-      return { graph: { ...cur, notes }, out: notes };
-    });
+    const key = await vaultKey(vault);
+    let notes = (await this.graph.load()).notes ?? {};
+    if (migrateImportHistory(notes, vault, key)) {
+      notes = await this.graph.change((cur) => {
+        const next = migrateImportHistory(cur.notes ?? {}, vault, key) ?? cur.notes ?? {};
+        return { graph: { ...cur, notes: next }, out: next };
+      });
+    }
+    return historyOf(notes, key);
   }
 
   /** Nhập ghi chú vào đồ thị: từ vault (đường dẫn tương đối) hoặc nội dung file thả vào. */
@@ -631,6 +638,7 @@ export class Orchestrator {
     const liveSubjectId = subjectId && (await this.subjects.load()).subjects.some((x) => x.id === subjectId) ? subjectId : null;
     let added = 0;
     const touched = new Set<string>();
+    const key = settings.vaultPath ? await vaultKey(settings.vaultPath) : null;
     await this.graph.change((g) => {
       let cur = g;
       for (const x of extractions) {
@@ -641,8 +649,8 @@ export class Orchestrator {
       }
       const marks = { ...(cur.notes ?? {}) };
       for (const nt of notes) {
-        if (!nt.mtime || !settings.vaultPath) continue;
-        marks[importKey(settings.vaultPath, nt.path)] = nt.mtime;
+        if (!nt.mtime || !key) continue;
+        marks[importKey(key, nt.path)] = nt.mtime;
         delete marks[nt.path];
       }
       cur = { ...cur, notes: marks };

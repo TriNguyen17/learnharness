@@ -1,6 +1,6 @@
 // Xuất buổi học và hồ sơ ra note Markdown trong vault Obsidian.
 import { link as hardLink, readFile, unlink } from "node:fs/promises";
-import { planToMermaid, type NodeStatus } from "../shared/plan";
+import { planToMermaid, returnStep, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
 import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
@@ -116,8 +116,7 @@ export function renderSessionNote(s: Session, existing: string | null, savedNote
   }
   if (log.length) parts.push(`## Diễn biến\n\n${log.join("\n\n")}`);
   const open = s.openQuestions.filter((q) => q.status !== "answered");
-  const laterStep = (id: string | null) => { const n = s.plan?.nodes.find((x) => x.id === id); return n ? `, trả lời ở bước "${n.title}"` : ""; };
-  if (open.length) parts.push(`## Câu hỏi còn mở\n${open.map((q) => `- ${q.text}${q.status === "parked" ? ` (để sau${laterStep(q.returnNodeId)})` : ""}`).join("\n")}`);
+  if (open.length) parts.push(`## Câu hỏi còn mở\n${open.map((q) => `- ${q.text}${q.status === "parked" ? ` (để sau${returnStep(s, q) ? `, trả lời ở bước "${returnStep(s, q)}"` : ""})` : ""}`).join("\n")}`);
   const fin = [...s.events].reverse().find((e) => e.type === "finish");
   if (fin && fin.type === "finish") {
     parts.push([

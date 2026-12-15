@@ -257,6 +257,23 @@ test("an old mark left in the middle of a step still counts that step's check, o
   expect(m.touched).toContain("x");
 });
 
+test("an old mark in the middle of a step with no claim yet: the extractor must and may write that step's claim (Codex P9)", () => {
+  // Mốc của bản cũ nằm tại câu kiểm tra b; lần ghi trước chưa tạo mệnh đề nào cho b; người học trả lời sai b rồi học c.
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", false),
+      ev.ex("ec", "c"), ev.q("qc", "c", "cc"), ev.a("ac", "cc", true)],
+  });
+  const writtenA = claim("wa", "Mệnh đề a đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "a", eventId: "ea" }] });
+  const c = ctx(s, [writtenA]);
+  const onlyC = { claims: [{ key: "k1", text: "Mệnh đề C", kind: "fact" as const, nodeId: "c" }], same: [], inferences: [] };
+  expect(extractor.check(c, onlyC as never).join()).toContain("Bước b");
+  const withB = { ...onlyC, claims: [...onlyC.claims, { key: "k2", text: "Mệnh đề B", kind: "fact" as const, nodeId: "b" }] };
+  expect(extractor.check(c, withB as never)).toEqual([]);
+  expect(extractor.prompt(c)).toMatch(/- b: /);
+  expect(extractor.apply(c, withB as never).extraction?.claims[1]).toMatchObject({ nodeId: "b", eventId: "eb", evidence: { correct: 0, total: 1 } });
+});
+
 test("after everything was written mid-lesson, the closing extraction may add no new claim", () => {
   const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a"], plan: threeNodes, graphedThrough: "aa",
     events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });

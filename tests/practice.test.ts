@@ -276,6 +276,20 @@ test("Luyện tiếp keeps what the practice was about: the learner's own proble
   if (profile) await expect(t.orch.createPracticeSession({ continueOf: profile.id })).rejects.toBeInstanceOf(InputError);
 });
 
+test("a card review written again after its op was pushed out of the last 500 ops is not counted twice (Codex P8)", async () => {
+  const t = await setup();
+  const c2 = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence;
+  const before = await c2();
+  await t.orch.recordEvidence(["c2"], true, "review:card1:1");
+  // 500 thao tác khác đẩy mã của lần ôn ra khỏi ops.
+  await t.graph.change((g) => ({ graph: { ...g, ops: Array.from({ length: 500 }, (_, i) => `practice:x${i}=1`) }, out: null }));
+  await t.orch.recordEvidence(["c2"], true, "review:card1:1");
+  expect((await c2()).total).toBe(before.total + 1);
+  // Lần ôn sau của cùng thẻ vẫn được ghi.
+  await t.orch.recordEvidence(["c2"], false, "review:card1:2");
+  expect((await c2()).total).toBe(before.total + 2);
+});
+
 test("a retried exercise result that the AI graded differently replaces the first one in the graph instead of being dropped", async () => {
   const t = await setup();
   const c2 = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence;

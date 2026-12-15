@@ -22,6 +22,7 @@ const GraphFile = z.strictObject({
   edges: z.array(z.strictObject({ from: z.string(), to: z.string(), inf: z.string().optional() })),
   notes: z.record(z.string(), z.string()).default({}),
   ops: z.array(z.string()).optional(),
+  reviewReps: z.record(z.string(), z.number()).optional(),
 });
 
 /** Đồ thị tri thức chung của mọi buổi học, lưu ở <dir>/graph.json; ghi tuần tự. */

@@ -163,3 +163,13 @@ test("a check answer that was only partly right shows that, and what the learner
   expect(n).toContain("_Đúng một phần_");
   expect(n).toContain("_Chỗ cần sửa:_ Quên hệ số 2");
 });
+
+test("a parked question in the session note names the step the teacher will answer it at", () => {
+  const plan = { message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: [{ id: "n2", title: "Độ dốc tại một điểm", summary: "s", dependsOn: [] }] };
+  const n = renderSessionNote(makeSession({ plan, openQuestions: [
+    { id: "q1", text: "Đạo hàm của sin x?", status: "parked", askedAt: at, returnNodeId: "n2" },
+    { id: "q2", text: "Vì sao h về 0?", status: "parked", askedAt: at, returnNodeId: null },
+  ] }), null);
+  expect(n).toContain('- Đạo hàm của sin x? (để sau, trả lời ở bước "Độ dốc tại một điểm")');
+  expect(n).toContain("- Vì sao h về 0? (để sau)");
+});

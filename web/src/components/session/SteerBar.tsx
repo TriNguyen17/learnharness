@@ -1,6 +1,7 @@
 import { CornerDownLeft, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../../../shared/schemas";
+import { returnStep } from "../../../../shared/plan";
 import { api } from "@/api";
 import { cn } from "@/lib/cn";
 import { useStoredState } from "@/lib/stored";
@@ -59,10 +60,7 @@ export function SteerBar({ s }: { s: Session }) {
     void send();
   }, [queued, running]);
   // Câu hỏi gia sư đã hẹn trả lời sau: nhắc ngay dưới ô nhập để người học biết chưa bị quên.
-  const parked = s.openQuestions.filter((q) => q.status === "parked").map((q) => {
-    const step = s.plan?.nodes.find((n) => n.id === q.returnNodeId);
-    return step ? `${q.text} (→ ${step.title})` : q.text;
-  });
+  const parked = s.openQuestions.filter((q) => q.status === "parked").map((q) => (returnStep(s, q) ? `${q.text} (→ ${returnStep(s, q)})` : q.text));
   const later = s.phase === "probe" || s.phase === "plan" || s.phase === "report";
   return (
     <div className="sticky bottom-0 z-10 bg-[linear-gradient(transparent,var(--color-void)_35%)] pt-6 pb-4">

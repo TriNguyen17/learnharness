@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { demoResponder } from "../server/engines/demo";
+import { demoResponder, saysNumber } from "../server/engines/demo";
 import { FakeEngine, scripted } from "../server/engines/fake";
 import { toEngineSchema } from "../server/engines/schema";
 import { runStructured, StructuredOutputError } from "../server/engines/structured";
@@ -128,4 +128,11 @@ test("demo adapter says the data is too thin when few answers carry a confidence
   expect(obs("- Tự tin trung bình 85% so với tỉ lệ đúng 55% (lệch 30, trên 20 câu)")).toMatch(/đi trước/);
   expect(obs("- Tự tin trung bình 50% so với tỉ lệ đúng 80% (lệch -30, trên 20 câu)")).toMatch(/nhiều hơn bạn nghĩ/);
   expect(obs("- Tự tin trung bình 70% so với tỉ lệ đúng 72.5% (lệch -2.5, trên 20 câu)")).toMatch(/sát/);
+});
+
+test("demo grading reads common ways to write a number (Codex P10)", () => {
+  for (const t of ["6 m/s", "6,0 m/s", "6.0 m/s", "Lấy đạo hàm 2t, thay t = 3.\n\nVậy 6 m/s."]) expect(saysNumber(t, 6)).toBe(true);
+  for (const t of ["-6 m/s", "−6 m/s", "16 m/s", "6,5"]) expect(saysNumber(t, 6)).toBe(false);
+  expect(saysNumber("18", 8)).toBe(false);
+  expect(saysNumber("y' = 2x, tại x = 4 được 8.", 8)).toBe(true);
 });

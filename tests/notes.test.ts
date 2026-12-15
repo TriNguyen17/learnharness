@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -145,6 +145,19 @@ test("R40-27: an import picked from one vault is refused after another tab switc
   expect(b.notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status).toBe("new");
 });
 
+test("a vault moved to another path keeps its import history once the sync has marked it with a vault id", async () => {
+  const t = await setup();
+  expect((await t.json("POST", "/api/notes/import", { paths: ["Toán/Đạo hàm.md"], subjectId: null, vault: t.vault })).status).toBe(200);
+  // Phần đồng bộ ghi file đánh dấu vault sau lần nhập (lịch sử đang theo đường dẫn): lần liệt kê sau chuyển sang mã vault.
+  await writeFile(join(t.vault, "LearnHarness", ".lh-vault-id"), "vault-abc\n");
+  const status = async () => (await (await t.json("GET", "/api/notes/vault")).json()).notes.find((n: { path: string }) => n.path === "Toán/Đạo hàm.md").status;
+  expect(await status()).toBe("imported");
+  const moved = join(t.dir, "vault-moved");
+  await rename(t.vault, moved);
+  await saveSettings(t.dir, { ...(await loadSettings(t.dir)), vaultPath: moved });
+  expect(await status()).toBe("imported");
+});
+
 test("R40-36: a note longer than one part is read whole in several parts, not cut at 12,000 characters", async () => {
   const t = await setup();
   const para = "Một đoạn ghi chú dài về đạo hàm. ".repeat(100);
@@ -208,4 +221,11 @@ test("R40b-37: an exact name match comes first even among 500 newer partial matc
   expect(found.notes[0].path).toBe("a.md");
   const next = await (await t.json("GET", "/api/notes/vault?q=a.md&offset=500")).json();
   expect(next.notes).toHaveLength(1);
+});
+
+test("moving import history onto the vault id keeps the later import when a note has both keys", async () => {
+  const { migrateImportHistory } = await import("../server/importer");
+  const vault = "/v";
+  const out = migrateImportHistory({ "vault:abc::a.md": "2026-12-01T00:00:00.000Z", "/v::a.md": "2026-12-10T00:00:00.000Z", "vault:abc::b.md": "2026-12-10T00:00:00.000Z", "/v::b.md": "2026-12-01T00:00:00.000Z" }, vault, "vault:abc");
+  expect(out).toEqual({ "vault:abc::a.md": "2026-12-10T00:00:00.000Z", "vault:abc::b.md": "2026-12-10T00:00:00.000Z" });
 });

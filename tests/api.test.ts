@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -524,7 +524,15 @@ test("system prompts: list, edit (used by the next turn), reset to the original;
     expect(got).toMatchObject({ name: "reviewer", edited: false });
     expect(before).toContain(got.original.trim().slice(0, 40));
     const saved = await (await t.json("PUT", "/api/prompts/reviewer", { text: "Prompt soát bài của tôi." })).json();
-    expect(saved).toMatchObject({ edited: true, text: "Prompt soát bài của tôi." });
+    expect(saved).toMatchObject({ edited: true, outdated: false, text: "Prompt soát bài của tôi." });
+    // Bản gốc đổi sau lần sửa (mô phỏng bằng mã bản gốc khác), hay bản sửa từ trước khi app ghi mã: báo bản sửa đã cũ.
+    await writeFile(join(t.dir, "prompts", "reviewer.base"), "ma-cu");
+    expect(await (await t.json("GET", "/api/prompts/reviewer")).json()).toMatchObject({ edited: true, outdated: true });
+    expect((await (await t.json("GET", "/api/prompts")).json() as { name: string; outdated: boolean }[]).find((p) => p.name === "reviewer")!.outdated).toBe(true);
+    await rm(join(t.dir, "prompts", "reviewer.base"));
+    expect(await (await t.json("GET", "/api/prompts/reviewer")).json()).toMatchObject({ outdated: true });
+    // Lưu lại (đã xem bản gốc mới): hết cũ.
+    expect(await (await t.json("PUT", "/api/prompts/reviewer", { text: "Prompt soát bài của tôi." })).json()).toMatchObject({ outdated: false });
     expect(await buildSystemPrompt("reviewer", [])).toContain("Prompt soát bài của tôi.");
     const reset = await (await t.json("DELETE", "/api/prompts/reviewer")).json();
     expect(reset.edited).toBe(false);

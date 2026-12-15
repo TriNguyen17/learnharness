@@ -1,4 +1,4 @@
-import type { PlanNode, Session } from "./schemas";
+import type { OpenQuestion, PlanNode, Session } from "./schemas";
 
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 
@@ -92,3 +92,7 @@ export function graphWindow(s: Pick<Session, "events" | "graphedThrough" | "phas
   }
   return { start, end: Math.max(start, end) };
 }
+
+/** Tên bước gia sư hẹn quay lại trả lời một câu hỏi để sau; null nếu chưa hẹn bước (hay bước không còn trong kế hoạch). */
+export const returnStep = (s: Pick<Session, "plan">, q: Pick<OpenQuestion, "returnNodeId">): string | null =>
+  s.plan?.nodes.find((n) => n.id === q.returnNodeId)?.title ?? null;
