@@ -10,7 +10,7 @@ import { applyClaimNote, parseClaimNote } from "../server/obsidian-notes";
 import { CardStore } from "../server/store/cards";
 import { GraphStore } from "../server/store/graph";
 import type { Session } from "../shared/schemas";
-import { makeSession } from "./helpers";
+import { makeSession, asRoot } from "./helpers";
 
 const claim = (id: string, text: string, over: Partial<Claim> = {}): Claim => ({
   id, text, kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 },
@@ -410,7 +410,7 @@ test("a multi-premise step is written as one '[[A]] ∧ [[B]]' line, reads back 
   expect(r.errors).toEqual([]);
 });
 
-test("a claim note that cannot be read is reported and kept, never offered for deletion", async () => {
+test.skipIf(asRoot)("a claim note that cannot be read is reported and kept, never offered for deletion", async () => {
   const { chmod } = await import("node:fs/promises");
   const t = await setup();
   const path = await t.pathOf(A.id);
@@ -439,7 +439,7 @@ test("deleting a premise note of A ∧ B ⟹ C removes the whole step: C's note 
   expect(await readFile(await t.pathOf(C.id), "utf8")).not.toContain("## Tiền đề");
 });
 
-test("a note renamed in Obsidian that cannot be read is not offered for deletion", async () => {
+test.skipIf(asRoot)("a note renamed in Obsidian that cannot be read is not offered for deletion", async () => {
   const { chmod, rename: mv } = await import("node:fs/promises");
   const t = await setup();
   const old = await t.pathOf(A.id);
@@ -455,7 +455,7 @@ test("a note renamed in Obsidian that cannot be read is not offered for deletion
   }
 });
 
-test("a session note that cannot be read is reported in the sync status", async () => {
+test.skipIf(asRoot)("a session note that cannot be read is reported in the sync status", async () => {
   const { chmod } = await import("node:fs/promises");
   const t = await setup();
   const s = makeSession({ kind: "learn", title: "Giới hạn" });
@@ -523,7 +523,7 @@ test("a note restored from the trash leaves the delete list even when another fi
   }
 });
 
-test("a note that could not be rewritten is rewritten on a later sync, even though the learner never touched it", async () => {
+test.skipIf(asRoot)("a note that could not be rewritten is rewritten on a later sync, even though the learner never touched it", async () => {
   const { chmod } = await import("node:fs/promises");
   const t = await setup({ version: 1, claims: [A, B, C], edges: [{ from: A.id, to: C.id, inf: "i1" }, { from: B.id, to: C.id, inf: "i1" }], notes: {} });
   await rm(await t.pathOf(A.id));
@@ -917,7 +917,7 @@ test("a new vault holding two notes of one session reports the conflict instead 
   expect((await sync.sessionNotes())[t.s.id]).toBeUndefined();
 });
 
-test("a renamed session note that cannot be read yet is not replaced by a new note at the old name", async () => {
+test.skipIf(asRoot)("a renamed session note that cannot be read yet is not replaced by a new note at the old name", async () => {
   const t = await sessionSetup();
   const { chmod } = await import("node:fs/promises");
   await rename(join(t.sdir, t.orig), join(t.sdir, "Tên mới.md"));
@@ -1051,7 +1051,7 @@ async function moveVault(t: Awaited<ReturnType<typeof sessionSetup>>) {
 }
 const mdFiles = async (dir: string) => (await readdir(dir)).filter((f) => f.endsWith(".md")).sort();
 
-test("just after a vault move, a session note that cannot be read yet is not replaced by a new note", async () => {
+test.skipIf(asRoot)("just after a vault move, a session note that cannot be read yet is not replaced by a new note", async () => {
   const t = await sessionSetup();
   const { chmod } = await import("node:fs/promises");
   await rename(join(t.sdir, t.orig), join(t.sdir, "B.md"));
@@ -1096,7 +1096,7 @@ test("a held-back export retried while the folder cannot be listed does not writ
   expect((await m.sync.sessionNotes())[t.s.id]).toBe("NEW");
 });
 
-test("a session note renamed only in letter case and unreadable for a moment is not replaced by a new note", async () => {
+test.skipIf(asRoot)("a session note renamed only in letter case and unreadable for a moment is not replaced by a new note", async () => {
   const t = await sessionSetup();
   const { chmod } = await import("node:fs/promises");
   const lower = t.orig.toLowerCase();
@@ -1142,7 +1142,7 @@ test("a new session waits until the next scan can read every note", async () => 
   expect(await mdFiles(dir)).toHaveLength(2);
 });
 
-test("a session export that fails to create the notes folder is written by a later scan", async () => {
+test.skipIf(asRoot)("a session export that fails to create the notes folder is written by a later scan", async () => {
   const t = await setup();
   const { chmod } = await import("node:fs/promises");
   const s = makeSession({ kind: "learn", title: "Hiểu đạo hàm" });

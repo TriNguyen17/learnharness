@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { isManaged, noteFileName, renderProfileNote, renderSessionNote, splitFrontmatter } from "../server/obsidian";
 import { cleanNote } from "../server/importer";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
-import { answer, choiceQ, makeSession, openQ } from "./helpers";
+import { answer, choiceQ, makeSession, openQ, asRoot } from "./helpers";
 import { ObsidianSync } from "../server/obsidian-sync";
 import { userNotesOf } from "../server/obsidian-notes";
 import { CardStore } from "../server/store/cards";
@@ -137,7 +137,7 @@ test("renderSessionNote keeps the learner's steering messages and the tutor's re
   expect(n.indexOf("vẽ demo SGD")).toBeLessThan(n.indexOf("SGD đi theo gradient"));
 });
 
-test("a note that cannot be read is not treated as missing: writeManaged refuses instead of overwriting the learner's notes", async () => {
+test.skipIf(asRoot)("a note that cannot be read is not treated as missing: writeManaged refuses instead of overwriting the learner's notes", async () => {
   const { chmod } = await import("node:fs/promises");
   const { readOrNull, writeManaged } = await import("../server/obsidian");
   const dir = await mkdtemp(join(tmpdir(), "lh-unreadable-"));

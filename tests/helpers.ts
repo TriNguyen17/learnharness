@@ -77,3 +77,6 @@ export function answer(overrides: Partial<Answer> = {}): Answer {
     ...overrides,
   };
 }
+
+/** Chạy bằng root (container của act, Docker): chmod không chặn được việc đọc file, nên các test "file không đọc được" bỏ qua. */
+export const asRoot = process.getuid?.() === 0;
