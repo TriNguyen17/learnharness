@@ -6,7 +6,8 @@ import { isManaged, noteFileName, renderProfileNote, renderSessionNote, splitFro
 import { cleanNote } from "../server/importer";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ } from "./helpers";
-import { ObsidianSync, userNotesOf } from "../server/obsidian-sync";
+import { ObsidianSync } from "../server/obsidian-sync";
+import { userNotesOf } from "../server/obsidian-notes";
 import { CardStore } from "../server/store/cards";
 import { GraphStore } from "../server/store/graph";
 
