@@ -131,3 +131,36 @@ test("R40-34: a roadmap session moved to another subject no longer counts for th
   const cb = new ContextBuilder({ dir: "", graph: t.orch.graph, subjects: t.orch.subjects } as never);
   expect(await cb.roadmapFor((await t.sessions.load(s.id))!, [])).toBeNull();
 });
+
+test("R40b-33: a roadmap re-planned while an item's session is being created does not get that session on a different item with the same id", async () => {
+  let next = items;
+  let replan: (() => Promise<unknown>) | null = null;
+  const t = await setup(() => ({ message: "m", items: next }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua" });
+  const realCreate = t.orch.createLearnSession.bind(t.orch);
+  t.orch.createLearnSession = (async (...a: Parameters<typeof realCreate>) => {
+    const s = await realCreate(...a);
+    await replan?.();
+    return s;
+  }) as typeof realCreate;
+  next = [{ id: "r1", title: "Tích phân", goal: "Hiểu tích phân", why: "x", dependsOn: [] }, { id: "r2", title: "Chuỗi", goal: "Hiểu chuỗi", why: "y", dependsOn: ["r1"] }];
+  replan = async () => { replan = null; await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua", feedback: "đổi" }); };
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`);
+  const rm = (await t.orch.subjects.load()).subjects.find((x) => x.id === sub.id)!.roadmap!;
+  expect(rm.items.find((x) => x.id === "r1")!.sessionId).toBeNull();
+});
+
+test("R40b-34: a session moved to another subject while the old subject's roadmap is being re-planned is not linked back", async () => {
+  let moving: (() => Promise<unknown>) | null = null;
+  const t = await setup(async () => { await moving?.(); return { message: "m", items }; });
+  const a = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  const b = await (await t.json("POST", "/api/subjects", { name: "Giải tích 2", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${a.id}/roadmap`, { goal: "Thi qua" });
+  const s = await (await t.json("POST", `/api/subjects/${a.id}/roadmap/r1/start`)).json();
+  await t.orch.idle(s.id);
+  moving = async () => { moving = null; await t.json("PUT", `/api/sessions/${s.id}/subject`, { subjectId: b.id }); };
+  await t.json("POST", `/api/subjects/${a.id}/roadmap`, { goal: "Thi qua", feedback: "giữ nguyên" });
+  const rm = (await t.orch.subjects.load()).subjects.find((x) => x.id === a.id)!.roadmap!;
+  expect(rm.items.find((x) => x.id === "r1")!.sessionId).toBeNull();
+});

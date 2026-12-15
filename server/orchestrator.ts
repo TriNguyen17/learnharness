@@ -32,7 +32,7 @@ import { GraphStore } from "./store/graph";
 import { coach, coachExcerpts } from "./agents/coach";
 import { reviewQuestions, reviewSolution, reviewStep, type Author } from "./reviewer";
 import { research } from "./researcher";
-import { buildRoadmap, startedOn } from "./curriculum";
+import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
 import { selectExcerpts } from "./materials";
 import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, importKey, readVaultNote } from "./importer";
@@ -596,7 +596,8 @@ export class Orchestrator {
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);
     // Trong lúc AI lập lộ trình (khoảng một phút), người học có thể đã bắt đầu một buổi: lấy sessionId từ bản đang lưu.
     return this.subjects.edit(subjectId, (s) => {
-      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: startedOn(s.roadmap?.items, x) ?? x.sessionId })) };
+      // Liên kết buổi chỉ lấy từ bản đang lưu: buổi vừa chuyển môn (đã gỡ khỏi mục) không được bản cũ lúc bắt đầu lập gắn lại.
+      s.roadmap = { ...roadmap, items: roadmap.items.map((x) => ({ ...x, sessionId: startedOn(s.roadmap?.items, x) })) };
     });
   }
 
@@ -620,7 +621,8 @@ export class Orchestrator {
       if (existing && existing.phase !== "done") return existing;
     }
     const s = await this.createLearnSession({ goal: item.goal, context: `Buổi "${item.title}" trong lộ trình dài hạn: ${sub.roadmap!.goal}`, goalType: "deep", subjectId, roadmapItemId: item.id });
-    await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => y.id === itemId); if (it) it.sessionId = s.id; });
+    // Lộ trình có thể vừa được lập lại trong lúc tạo buổi (id cũ dùng cho mục khác): chỉ gắn buổi vào đúng mục đã mở.
+    await this.subjects.edit(subjectId, (x) => { const it = x.roadmap?.items.find((y) => sameItem(y, item)); if (it) it.sessionId = s.id; });
     return s;
   }
 

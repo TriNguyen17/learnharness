@@ -48,9 +48,13 @@ export async function buildRoadmap(
  * lại lộ trình hay dùng lại id r1, r2… cho mục khác: không có điều kiện này thì mục mới thừa hưởng tiến độ của mục cũ.
  */
 export function startedOn(previous: { id: string; title: string; goal: string; sessionId: string | null }[] | undefined, x: { id: string; title: string; goal: string }): string | null {
-  const old = previous?.find((y) => y.id === x.id);
-  return old && (old.title.trim() === x.title.trim() || old.goal.trim() === x.goal.trim()) ? old.sessionId : null;
+  const old = previous?.find((y) => sameItem(y, x));
+  return old ? old.sessionId : null;
 }
+
+/** Cùng một mục lộ trình: cùng id và cùng tên hoặc cùng mục tiêu (AI lập lại lộ trình có thể dùng lại id cho mục khác). */
+export const sameItem = (a: { id: string; title: string; goal: string }, b: { id: string; title: string; goal: string }) =>
+  a.id === b.id && (a.title.trim() === b.title.trim() || a.goal.trim() === b.goal.trim());
 
 /** Mục cho planner: buổi này nằm ở đâu trong lộ trình, để không dạy tràn sang buổi khác. */
 export function roadmapSection(r: Roadmap, itemId: string, phaseOf: Map<string, string>): string {
