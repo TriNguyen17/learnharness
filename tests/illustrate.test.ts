@@ -138,3 +138,10 @@ test("a learner's own request and chosen kind reach the illustrator; a drawing o
   const s = (await sessions.load("s1"))!;
   expect(s.events.find((e) => e.type === "illustration")).toMatchObject({ kind: "interactive", forEventId: "ex1" });
 });
+
+test("R40-39: the demo engine draws an interactive demo when one is asked for", async () => {
+  const { demoResponder } = await import("../server/engines/demo");
+  const req = (prompt: string) => ({ role: "illustrator", expect: "illustrate", prompt, system: "", meta: { sessionId: "s" } }) as never;
+  expect((demoResponder(req("Loại minh họa cần vẽ: demo tương tác (`interactive`).")) as { kind: string }).kind).toBe("interactive");
+  expect((demoResponder(req("Loại minh họa cần vẽ: sơ đồ tĩnh (`svg`).")) as { kind: string }).kind).toBe("svg");
+});
