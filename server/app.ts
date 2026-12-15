@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { mkdir } from "node:fs/promises";
 import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -201,6 +202,11 @@ export function createApp(d: AppDeps): Hono {
     for (const [role, ref] of Object.entries(s.roles)) {
       if (role === "researcher" && ref.engine !== "claude") throw new InputError("Vai tìm nguồn trên web chỉ chạy được với Claude.");
       if (ref.model !== null && !models[ref.engine].includes(ref.model)) throw new InputError(`Model "${ref.model}" không thuộc engine ${ref.engine} (vai ${role}).`);
+    }
+    // Người học vừa đặt đường dẫn vault mới: tạo thư mục ngay lúc này (thao tác chủ động). Đồng bộ chạy nền không bao giờ tự tạo
+    // thư mục vault, nên ổ chưa gắn về sau không bị thay bằng một thư mục trống ở chỗ khác.
+    if (s.vaultPath && s.vaultPath !== (await loadSettings(d.dir)).vaultPath) {
+      await mkdir(s.vaultPath, { recursive: true }).catch((e: Error) => { throw new InputError(`Không tạo được thư mục vault "${s.vaultPath}": ${e.message}`); });
     }
     await saveSettings(d.dir, s);
     return c.json(s);

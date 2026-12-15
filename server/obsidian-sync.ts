@@ -494,15 +494,16 @@ export class ObsidianSync implements Exporter {
    */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
-    // Lần đầu dùng: vault có thể là thư mục mới người học vừa chọn, app tạo nó.
-    if (st.vaultPath === null) return { ...st, vaultPath: vault };
     let id: string | null;
     try {
+      // Kể cả lần đầu: thư mục vault phải có sẵn (Cài đặt tạo nó lúc người học đặt đường dẫn). Ổ chưa gắn thì không ghi gì, kẻo
+      // tạo một vault mới ở chỗ khác.
       id = await vaultMarker(vault);
     } catch (e) {
       // Chưa biết là vault nào: không đổi gì, kẻo bỏ mất việc còn dở của vault cũ (note chờ ghi, chờ xóa).
       throw new Error(`Chưa kiểm được thư mục vault "${vault}" (${(e as Error).message}); giữ nguyên trạng thái đồng bộ, sẽ thử lại.`);
     }
+    if (st.vaultPath === null) return { ...st, vaultPath: vault };
     // Trạng thái từ bản cũ chưa có mã (hay mã theo inode): như trước, cùng đường dẫn là cùng vault; lần lưu sau ghi mã.
     const legacy = !st.vaultId || st.vaultId.includes(":");
     if (id ? id === st.vaultId : legacy && resolve(st.vaultPath) === resolve(vault)) return { ...st, vaultPath: vault };

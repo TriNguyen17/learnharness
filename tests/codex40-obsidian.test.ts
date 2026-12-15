@@ -263,3 +263,15 @@ test("R40b NEW-06: a profile note owed through profileLater is written by the ne
   await t.sync.pull();
   expect(await readFile(join(t.vault, "LearnHarness", "Hồ sơ của tôi.md"), "utf8")).toContain("Hồ sơ hoãn");
 });
+
+test("R40b-02: the first export into a configured vault folder that is not there (drive not mounted) writes nothing and creates no folder", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync40b-"));
+  const vault = join(await mkdtemp(join(tmpdir(), "lh-mnt-")), "chua-gan", "Vault");
+  const graph = new GraphStore(dir);
+  await graph.change(() => ({ graph: { version: 1, claims: [A], edges: [], notes: {} }, out: null }));
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map() });
+  await expect(sync.exportProfile(profile, calib)).rejects.toThrow(/Chưa kiểm được thư mục vault/);
+  await expect(sync.exportClaims([A.id])).rejects.toThrow();
+  await expect(readdir(vault)).rejects.toThrow();
+  expect(JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8"))).toMatchObject({ profilePending: true, dirty: [A.id] });
+});

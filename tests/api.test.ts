@@ -908,3 +908,17 @@ test("R40-21: /api/health says it is LearnHarness, whether it serves the app, an
   const t = await setup();
   expect(await (await t.app.request("/api/health")).json()).toEqual({ ok: true, app: "learnharness", ui: false, desktop: false });
 });
+
+test("R40b-02: saving a new vault path in Settings creates the folder; saving other settings later does not", async () => {
+  const { mkdtemp: mk, readdir: rd, rm: rmd } = await import("node:fs/promises");
+  const { tmpdir: td } = await import("node:os");
+  const { join: j } = await import("node:path");
+  const t = await setup();
+  const vault = j(await mk(j(td(), "lh-set-")), "Vault mới");
+  const s = await (await t.json("GET", "/api/settings")).json();
+  expect((await t.json("PUT", "/api/settings", { ...s, vaultPath: vault })).status).toBe(200);
+  expect(await rd(vault)).toEqual([]);
+  await rmd(vault, { recursive: true });
+  expect((await t.json("PUT", "/api/settings", { ...s, vaultPath: vault, reviewLectures: !s.reviewLectures })).status).toBe(200);
+  await expect(rd(vault)).rejects.toThrow();
+});
