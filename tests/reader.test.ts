@@ -129,3 +129,10 @@ test("video frames read from the cache only for the same engine and model", asyn
   await readFrames("v.mp4", [{ tMs: 0, path }], d("opus"));
   expect(seen).toHaveLength(2);
 });
+
+test("R40-17: frame texts must give each image exactly one entry; duplicates or gaps are sent back to the model", async () => {
+  const { frameIndexErrors } = await import("../server/media/frames");
+  expect(frameIndexErrors([{ index: 1 }, { index: 2 }], 2)).toEqual([]);
+  expect(frameIndexErrors([{ index: 1 }, { index: 1 }], 2).join(" ")).toMatch(/hơn một lần[\s\S]*Thiếu mục cho ảnh 2/);
+  expect(frameIndexErrors([{ index: 3 }], 2).length).toBeGreaterThan(0);
+});

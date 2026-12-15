@@ -70,8 +70,12 @@ test("prober.apply done: phase 'plan', probeSummary, probe_done event, next = { 
 });
 
 test("prober.check in check mode: done needs an assessment with 2–15 topics and 1–5 suggestions; other goal types need assessment null", () => {
-  const check = ctx(makeSession({ goalType: "check" }));
+  const answered = { id: "a1", at: "t", type: "answer" as const, answer: { questionId: "q1", choiceIndex: 0, text: null, dontKnow: false, confidence: 60 }, correct: true };
+  const check = ctx(makeSession({ goalType: "check", events: [answered] as never }));
   expect(prober.check(check, done(assessment))).toEqual([]);
+  // R40-12: chưa có câu trả lời nào thì AI chưa được đánh giá, trừ khi người học tự bấm dừng dò.
+  expect(prober.check(ctx(makeSession({ goalType: "check" })), done(assessment)).join(" ")).toContain("chưa trả lời câu nào");
+  expect(prober.check(ctx(makeSession({ goalType: "check" }), { expect: "done" }), done(assessment))).toEqual([]);
   expect(prober.check(check, done(null)).length).toBeGreaterThan(0);
   expect(prober.check(check, done({ ...assessment, topics: assessment.topics.slice(0, 1) })).length).toBeGreaterThan(0);
   expect(prober.check(check, done({ ...assessment, suggestions: [] })).length).toBeGreaterThan(0);

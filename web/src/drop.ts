@@ -5,7 +5,11 @@ import { MAX_MATERIALS_PER_SESSION, fileKind, isAccepted, isMediaFile } from "..
  * Nơi nhận file khi thả vào cửa sổ app; trang đang mở đăng ký bằng useDropTarget. limit: số file nhận tối đa (mặc định
  * như một buổi học); accept: loại file nơi này nhận (mặc định mọi loại app đọc được). Chỉ file được nhận mới tính vào limit.
  */
-export type DropTarget = { label: string; onFiles: (files: File[]) => void; limit?: number; accept?: (name: string) => boolean };
+/** owner: nơi file sẽ vào (buổi, môn…); file chỉ được giao nếu lúc đọc xong vẫn là đúng nơi người học đã thả vào. */
+export type DropTarget = { label: string; owner: string; onFiles: (files: File[]) => void; limit?: number; accept?: (name: string) => boolean };
+
+/** Đích nhận lúc đọc xong file còn là đích lúc thả không (người học có thể đã chuyển trang trong lúc đọc thư mục lớn). */
+export const sameTarget = (a: DropTarget | null, b: DropTarget | null) => (a && b ? a.owner === b.owner : a === b);
 const stack: { current: DropTarget }[] = [];
 
 export function currentTarget(): DropTarget | null {

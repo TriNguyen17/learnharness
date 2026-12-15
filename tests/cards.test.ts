@@ -11,6 +11,7 @@ import { Orchestrator } from "../server/orchestrator";
 import { GraphStore } from "../server/store/graph";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
+import { recentOk } from "../shared/graph";
 
 const T0 = new Date("2026-12-10T00:00:00.000Z");
 const day = 86_400_000;
@@ -59,7 +60,8 @@ test("cards API: create from a claim (subject comes from the claim), edit, revie
   expect(Date.parse(rev.srs.due)).toBeGreaterThan(Date.now());
   await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 1 });
   const g = await new GraphStore(t.dir).load();
-  expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
+  expect(g.claims[0].evidence).toMatchObject({ correct: 1, total: 2 });
+  expect(g.claims[0].evidence.recent!.map(recentOk)).toEqual([true, false]);
   const list = await (await t.json("GET", "/api/cards")).json();
   expect(list).toHaveLength(1);
   expect(list[0].front).toBe("Đạo hàm tại một điểm là gì?");
@@ -97,4 +99,18 @@ test("GET /api/cards/due lists only due cards with interval previews and the cla
   expect(Object.keys(due[0].preview)).toEqual(["1", "2", "3", "4"]);
   await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 });
   expect(await (await t.json("GET", "/api/cards/due")).json()).toEqual([]);
+});
+
+test("R40-32: a review graded on a card's old question is refused after another tab edited the card", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { CardStore, ReviewConflict } = await import("../server/store/cards");
+  const st = new CardStore(await mkdtemp(join(tmpdir(), "lh-card40-")));
+  const c = await st.create({ front: "Đạo hàm của x²?", back: "2x", kind: "basic", claimId: null }, null);
+  await st.update(c.id, { front: "Đạo hàm của x³?", back: "3x²", kind: "basic" });
+  await expect(st.review(c.id, 4, new Date(), 0, { front: c.front, back: c.back })).rejects.toBeInstanceOf(ReviewConflict);
+  expect((await st.all())[0].srs.reps).toBe(0);
+  await st.review(c.id, 4, new Date(), 0, { front: "Đạo hàm của x³?", back: "3x²" });
+  expect((await st.all())[0].srs.reps).toBe(1);
 });

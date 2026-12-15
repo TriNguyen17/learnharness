@@ -31,8 +31,8 @@ test("extractText reads pptx slides in numeric order with slide headings", async
   z.file("ppt/slides/slide2.xml", slide("Hai"));
   const r = await extractText("bai.pptx", await z.generateAsync({ type: "uint8array" }));
   expect(r.kind).toBe("slides");
-  expect(r.text.indexOf("## Slide 2")).toBeLessThan(r.text.indexOf("## Slide 10"));
-  expect(r.text).toContain("Hai phần 2");
+  // Không có presentation.xml: theo số trong tên file (2 trước 10); tiêu đề là vị trí slide trong bài.
+  expect(r.text).toBe("## Slide 1\nHai phần 2\n\n## Slide 2\nMười phần 2");
 });
 
 test("extractText keeps slide text in <a:t> tags that carry attributes, and skips look-alike tags", async () => {

@@ -8,7 +8,7 @@ import { MAX_MATERIAL_CHARS, MaterialError } from "../materials";
 import type { MaterialInput } from "../orchestrator";
 import type { ReaderDeps } from "../reader";
 import { extractAudio, frameAt, probe, sampleFrames } from "./ffmpeg";
-import { loadSamples, pickFrames, readFrames } from "./frames";
+import { pickFrameFiles, readFrames } from "./frames";
 import { buildTranscript, type ScreenText, type Segment } from "./transcript";
 
 /** Các bước của một job, theo thứ tự chạy. */
@@ -56,7 +56,7 @@ export async function readMedia(path: string, name: string, d: MediaDeps, report
     if (info.hasVideo) {
       report("frames", 0, "Đang tìm slide trong video");
       const samples = await sampleFrames(path, join(work, "mau"), { durationMs: info.durationMs, signal, onProgress: (p) => report("frames", p, `Đang tìm slide ${pct(p)}`) });
-      const times = pickFrames(await loadSamples(samples));
+      const times = await pickFrameFiles(samples);
       const frames = [];
       for (const [i, tMs] of times.entries()) {
         const out = join(work, `khung-${i}.jpg`);

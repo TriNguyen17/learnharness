@@ -497,18 +497,20 @@ test("check flow: probe ask → answers → done with assessment → phase repor
   expect(s.phase).toBe("plan");
   expect(t.engine.calls.findLast((c) => c.role !== "reviewer")?.prompt).toContain("# Kết quả kiểm tra");
 
-  t.queues.prober.push(probeDone(assessment));
+  t.queues.prober.push(probeAsk(1), probeDone(assessment));
   const s1 = await t.orch.createLearnSession({ goal: "Kiểm tra 2", context: "", goalType: "check" });
   await t.orch.idle(s1.id);
+  await step(t, s1.id, { type: "answers", answers: answersFor((await t.sessions.load(s1.id))!) });
   const ended = await step(t, s1.id, { type: "end_session" });
   expect(ended.phase).toBe("done");
 });
 
 test("a check session ended right after its report has no lesson to put in the graph: extract is refused, no model call", async () => {
   const t = await setup();
-  t.queues.prober.push(probeDone(assessment));
+  t.queues.prober.push(probeAsk(1), probeDone(assessment));
   const s0 = await t.orch.createLearnSession({ goal: "Kiểm tra", context: "", goalType: "check" });
   await t.orch.idle(s0.id);
+  await step(t, s0.id, { type: "answers", answers: answersFor((await t.sessions.load(s0.id))!) });
   const ended = await step(t, s0.id, { type: "end_session" });
   expect(ended.phase).toBe("done");
   const calls = t.engine.calls.length;
@@ -556,7 +558,7 @@ test("createLearnSession with materials stores text, adds material_added events 
   let release!: () => void;
   let entered!: () => void;
   const inEngine = new Promise<void>((r) => { entered = r; });
-  t.queues.prober.push((req: EngineRequest) => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
+  t.queues.prober.push(() => new Promise((r) => { release = () => r(probeAsk()); entered(); }));
   const s0 = await t.orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "check", materials: [{ name: "chuong3.md", kind: "text", text: "Quy tắc chuỗi cho hàm hợp.", truncated: false }] });
   expect(s0.materials.map((m) => m.name)).toEqual(["chuong3.md"]);
   expect(s0.events.filter((e) => e.type === "material_added").length).toBe(1);
@@ -1068,4 +1070,53 @@ test("a mid-session graph write whose subject cleanup fails still exports the no
   const g = await new GraphStore(t.dir).load();
   const A = g.claims.find((c) => c.text === "Mệnh đề A")!;
   expect(t.exported.claims).toContain(A.id);
+});
+
+test("R40-04: removing a material whose session save fails keeps the material's text", async () => {
+  const { saveMaterialText, loadMaterialTexts } = await import("../server/store/materials");
+  const t = await setup();
+  const meta = { id: "m1", name: "study.md", kind: "text" as const, chars: 5, truncated: false, addedAt: "2026-12-10T10:00:00.000Z" };
+  const s = makeSessionForTest({ id: "s1", materials: [meta] });
+  await t.sessions.save(s);
+  await saveMaterialText(t.dir, s.id, meta.id, "study");
+  const realSave = t.sessions.save.bind(t.sessions);
+  t.sessions.save = async () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); };
+  await expect(t.orch.removeMaterial(s.id, meta.id)).rejects.toThrow("EIO");
+  t.sessions.save = realSave;
+  expect((await loadMaterialTexts(t.dir, s.id, [meta]))[0].text).toBe("study");
+  await t.orch.removeMaterial(s.id, meta.id);
+  expect((await t.sessions.load(s.id))!.materials).toEqual([]);
+  expect((await loadMaterialTexts(t.dir, s.id, [meta]))[0].text).toBe("");
+});
+
+test("R40-05: a turn whose first session read fails does not leave the session stuck running; Stop and Retry work", async () => {
+  const t = await setup();
+  t.queues.prober.push(probeAsk());
+  const s = await t.orch.createLearnSession({ goal: "Học A", context: "", goalType: "deep" });
+  await t.orch.idle(s.id);
+  const realLoad = t.sessions.load.bind(t.sessions);
+  // Lượt kế: lần đọc buổi ngay đầu lượt lỗi (chỉ một lần).
+  let fails = 0;
+  t.sessions.load = async (id: string) => {
+    const cur = await realLoad(id);
+    if (cur?.turn.status === "running" && fails++ === 0) throw Object.assign(new Error("EIO"), { code: "EIO" });
+    return cur;
+  };
+  t.queues.prober.push(probeAsk());
+  await t.orch.submit(s.id, { type: "answers", answers: answersFor((await realLoad(s.id))!) });
+  await t.orch.idle(s.id);
+  const after = (await realLoad(s.id))!;
+  expect(after.turn.status).toBe("error");
+  // Thử lại chạy lại được.
+  await t.orch.submit(s.id, { type: "retry" } as never);
+  await t.orch.idle(s.id);
+  expect((await realLoad(s.id))!.turn.status).toBe("idle");
+});
+
+test("R40-05: Stop on a session saved as running with no live turn brings it back to an error the learner can retry", async () => {
+  const t = await setup();
+  const s = makeSessionForTest({ id: "stuck", turn: { status: "running", role: "teacher", expect: "explain_or_advance", error: null, startedAt: "t" } } as never);
+  await t.sessions.save(s);
+  await t.orch.abort(s.id);
+  expect((await t.sessions.load(s.id))!.turn.status).toBe("error");
 });

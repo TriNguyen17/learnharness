@@ -1,6 +1,6 @@
 import { Bot, CheckCircle2, Database, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
 import type { Status } from "../../../server/status";
@@ -131,6 +131,8 @@ function Section({ id, meta, children }: { id: keyof typeof SECTIONS; meta?: Rea
 
 export function Settings() {
   const [s, setS] = useState<SettingsT | null>(null);
+  // Bản cài đặt đang hiện, để lúc lưu xong biết người học đã đổi thêm gì trong lúc chờ chưa.
+  const latest = useRef<SettingsT | null>(null);
   const [methods, setMethods] = useState<MethodCard[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [saving, setSaving] = useState(false);
@@ -149,6 +151,7 @@ export function Settings() {
 
   if (!s) return <div><PageHeader title="Cài đặt" /><div className="mx-auto max-w-[1240px] px-10 py-8"><ErrorNote message={error} /></div></div>;
 
+  latest.current = s;
   const update = (next: SettingsT) => { setS(next); setSaved(false); setDirty(true); };
   const toggle = (id: MethodId) =>
     update({ ...s, enabledMethods: s.enabledMethods.includes(id) ? s.enabledMethods.filter((m) => m !== id) : [...s.enabledMethods, id] });
@@ -156,10 +159,13 @@ export function Settings() {
   const save = async () => {
     setSaving(true);
     setError(null);
+    const before = s;
     try {
       const next = await api.saveSettings({ ...s, vaultPath: s.vaultPath?.trim() || null, focus: { ...s.focus, workMinutes: clampWork(s.focus.workMinutes), breakMinutes: clampBreak(s.focus.breakMinutes) } });
-      setS(next);
       setSavedVault(next.vaultPath);
+      // Người học đổi thêm trong lúc đang lưu: giữ các thay đổi đó (vẫn chưa lưu), không thay bằng bản server trả về.
+      if (latest.current !== before) return;
+      setS(next);
       setSaved(true);
       setDirty(false);
     } catch (e) {

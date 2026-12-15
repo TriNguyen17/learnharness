@@ -11,6 +11,7 @@ import { dataDir } from "./store/files";
 import { lockDataDir } from "./store/lock";
 import { loadProfile, saveProfile, updateProfile } from "./store/profile";
 import { SessionStore } from "./store/sessions";
+import { computeCalibration } from "../shared/grading";
 import { CardStore } from "./store/cards";
 import { GraphStore } from "./store/graph";
 import { KeyStore } from "./store/keys";
@@ -68,6 +69,10 @@ const sync = new ObsidianSync({
   vaultPath: async () => (await loadSettings(dir)).vaultPath,
   sessions: async () => new Map((await sessions.all()).map((s) => [s.id, { title: s.title, createdAt: s.createdAt }])),
   session: (id) => sessions.load(id),
+  profile: async () => {
+    const p = await loadProfile(dir);
+    return p ? { p, c: computeCalibration(await sessions.all()) } : null;
+  },
 });
 const engineFor = createEngineResolver(process.env, keys);
 const orch = new Orchestrator({

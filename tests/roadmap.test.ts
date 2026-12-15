@@ -87,3 +87,47 @@ test("revising a roadmap keeps a session started on an item while the AI was pla
   expect(sessionId).not.toBe("");
   expect(r.roadmap.items.find((x: { id: string }) => x.id === "r1").sessionId).toBe(sessionId);
 });
+
+test("R40-10: two tabs starting the same roadmap item at once get one session", async () => {
+  const t = await setup(() => ({ message: "Lộ trình", items }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua" });
+  const [a, b] = await Promise.all([1, 2].map(async () => (await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`)).json()));
+  expect(a.id).toBe(b.id);
+  expect((await t.sessions.all()).length).toBe(1);
+});
+
+test("R40-33: a new roadmap that reuses an id for a different item does not inherit the old item's progress", async () => {
+  let next = items;
+  const t = await setup(() => ({ message: "m", items: next }));
+  const sub = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua" });
+  const s1 = (await (await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`)).json()).id;
+  next = [
+    { id: "r1", title: "Tích phân", goal: "Hiểu tích phân là diện tích", why: "lõi", dependsOn: [] },
+    { id: "r2", title: "Tích phân từng phần", goal: "Dùng tích phân từng phần", why: "tiếp", dependsOn: ["r1"] },
+  ];
+  const r = await (await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua", feedback: "đổi hẳn" })).json();
+  expect(r.roadmap.items.map((x: { sessionId: string | null }) => x.sessionId)).toEqual([null, null]);
+  // Lập lại mà còn đúng mục cũ (cùng tên) thì giữ.
+  next = items;
+  await t.json("POST", `/api/subjects/${sub.id}/roadmap`, { goal: "Thi qua", feedback: "như cũ" });
+  const again = await (await t.json("POST", `/api/subjects/${sub.id}/roadmap/r1/start`)).json();
+  expect(again.id).not.toBe(s1);
+});
+
+test("R40-34: a roadmap session moved to another subject no longer counts for the old roadmap nor reads a position from the new one", async () => {
+  const t = await setup(() => ({ message: "m", items }));
+  const a = await (await t.json("POST", "/api/subjects", { name: "Giải tích 1", field: "Toán" })).json();
+  const b = await (await t.json("POST", "/api/subjects", { name: "Giải tích 2", field: "Toán" })).json();
+  await t.json("POST", `/api/subjects/${a.id}/roadmap`, { goal: "Thi qua 1" });
+  await t.json("POST", `/api/subjects/${b.id}/roadmap`, { goal: "Thi qua 2" });
+  const s = (await (await t.json("POST", `/api/subjects/${a.id}/roadmap/r1/start`)).json());
+  await t.orch.idle(s.id);
+  expect((await t.json("PUT", `/api/sessions/${s.id}/subject`, { subjectId: b.id })).status).toBe(200);
+  const subs = (await t.orch.subjects.load()).subjects;
+  expect(subs.find((x) => x.id === a.id)!.roadmap!.items.find((x) => x.id === "r1")!.sessionId).toBeNull();
+  const { ContextBuilder } = await import("../server/context-builder");
+  const cb = new ContextBuilder({ dir: "", graph: t.orch.graph, subjects: t.orch.subjects } as never);
+  expect(await cb.roadmapFor((await t.sessions.load(s.id))!, [])).toBeNull();
+});

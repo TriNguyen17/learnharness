@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReviewItem } from "../../shared/review";
 import type { SessionSummary } from "../../shared/summary";
 import type { Subject } from "../../server/store/subjects";
@@ -15,10 +15,13 @@ export function useLibrary(key?: unknown) {
   const [lib, setLib] = useState<Library>(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Mỗi lần tải một mã: lần tải cũ về sau lần mới thì bỏ, không ghi đè dữ liệu mới hơn.
+  const gen = useRef(0);
   const reload = useCallback(() => {
+    const g = ++gen.current;
     Promise.all([api.sessions(), api.subjects(), api.reviews()])
-      .then(([sessions, subjects, reviews]) => { setLib({ sessions, subjects, reviews }); setLoaded(true); })
-      .catch((e) => setError((e as Error).message));
+      .then(([sessions, subjects, reviews]) => { if (g !== gen.current) return; setLib({ sessions, subjects, reviews }); setLoaded(true); setError(null); })
+      .catch((e) => { if (g === gen.current) setError((e as Error).message); });
   }, []);
   useEffect(reload, [reload, key]);
   useEffect(() => {

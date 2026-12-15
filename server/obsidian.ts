@@ -1,9 +1,7 @@
 // Xuất buổi học và hồ sơ ra note Markdown trong vault Obsidian.
-import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { link as hardLink, readFile, unlink } from "node:fs/promises";
 import { planToMermaid, type NodeStatus } from "../shared/plan";
 import type { Calibration, LearnerProfile, Question, Session } from "../shared/schemas";
-import type { Exporter } from "./orchestrator";
 import { LEVEL_LABEL, conclusionsOf, inferencesOf, level, type Claim, type GraphData } from "../shared/graph";
 import { writeTextAtomic } from "./store/files";
 
@@ -45,10 +43,12 @@ export const notesStart = (text: string): number => text.search(NOTES_LINE);
  * câu trả lời…) có dòng y hệt tiêu đề đó thì hạ một cấp, để mốc chỉ có một: không thì lần ghi sau lấy nhầm mốc trong
  * bài giảng, coi phần sau nó là ghi chú của người học, và note phình ra mỗi lần ghi lại.
  */
-function withNotes(body: string, existing: string | null): string {
+function withNotes(body: string, existing: string | null, saved?: string | null): string {
   const own = body.replace(new RegExp(NOTES_LINE.source, "gm"), "### Ghi chú của tôi");
   const i = existing === null ? -1 : notesStart(existing);
-  return i >= 0 ? `${own}\n${existing!.slice(i)}` : `${own}\n${NOTES}\n`;
+  if (i >= 0) return `${own}\n${existing!.slice(i)}`;
+  // Note chưa có (tạo lại sau khi bị xóa, khôi phục): điền lại ghi chú app đã đọc được, kẻo lần đọc sau coi là người học xóa nó.
+  return `${own}\n${NOTES}\n${existing === null && saved ? `${saved}\n` : ""}`;
 }
 
 function answerLine(q: Question, s: Session): string {
@@ -67,7 +67,7 @@ function answerLine(q: Question, s: Session): string {
   return out.join("\n");
 }
 
-export function renderSessionNote(s: Session, existing: string | null): string {
+export function renderSessionNote(s: Session, existing: string | null, savedNote?: string | null): string {
   const parts: string[] = [
     frontmatter({
       lh_id: s.id, kind: s.kind, goal_type: s.goalType, phase: s.phase, created: s.createdAt, updated: s.updatedAt,
@@ -125,7 +125,7 @@ export function renderSessionNote(s: Session, existing: string | null): string {
       fin.nextSteps.length ? `**Bước tiếp:**\n${fin.nextSteps.map((g) => `- ${g}`).join("\n")}` : "",
     ].filter(Boolean).join("\n\n"));
   }
-  return withNotes(parts.join("\n\n") + "\n", existing);
+  return withNotes(parts.join("\n\n") + "\n", existing, savedNote);
 }
 
 export function renderProfileNote(p: LearnerProfile, c: Calibration, existing: string | null): string {
@@ -153,7 +153,7 @@ export function claimFileName(c: Pick<Claim, "id" | "text">): string {
   const clean = c.text.replace(/\$[^$]*\$/g, (m) => m.slice(1, -1)).replace(/[\\/:*?"<>|#^[\]$]/g, "-").replace(/\s+/g, " ").trim().slice(0, 60).trim() || "Mệnh đề";
   return `${clean} (${c.id.slice(0, 6)}).md`;
 }
-const link = (file: string) => `[[${file.replace(/\.md$/, "")}]]`;
+const link = (file: string) => `[[${file.replace(/\.md$/i, "")}]]`;
 
 /** Note của một mệnh đề: tiền đề, kết luận và buổi học gốc đều là [[wikilink]], để graph view của Obsidian là mind graph. */
 /**
@@ -191,7 +191,7 @@ export function renderClaimNote(
     srcs.length ? `## Học ở buổi\n${srcs.map((x) => `- ${x}`).join("\n")}\n` : "",
     c.evidence.total ? `Câu kiểm tra: đúng ${c.evidence.correct}/${c.evidence.total}.\n` : "",
   ].filter((x) => x !== "").join("\n");
-  return withNotes(body, existing);
+  return withNotes(body, existing, c.userNote);
 }
 
 /**
@@ -252,10 +252,26 @@ export async function writeManaged(path: string, render: (existing: string | nul
     throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa sau lần quét; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
   }
   const text = render(existing);
+  // Người học lưu note trong lúc app ghi: ngay trước khi thay, đọc lại; đã khác bản vừa đọc thì không thay. Còn một khe rất
+  // nhỏ giữa lần đọc lại và lúc thay: giữ bản cũ bằng một hard link, thay xong mà bản đó khác bản app đã đọc thì để nó lại
+  // thành note "(xung đột)" cho người học gộp tay, không mất chỉnh sửa.
+  const conflict = path.replace(/(\.md)?$/i, " (xung đột)$1");
+  let kept = false;
+  const recheck = async () => {
+    if (existing === null) return;
+    const now = await readOrNull(path);
+    if (now !== existing) throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa trong lúc app ghi; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
+    kept = await hardLink(path, conflict).then(() => true, () => false);
+  };
   // Tên còn trống lúc đọc: tạo mới mà không thay một file người học vừa tạo ở đúng tên đó.
-  await writeTextAtomic(path, text, undefined, existing === null).catch((e: NodeJS.ErrnoException) => {
+  await writeTextAtomic(path, text, undefined, existing === null, recheck).catch(async (e: NodeJS.ErrnoException) => {
+    if (kept) await unlink(conflict).catch(() => {});
     if (e.code === "EEXIST") throw new Error(`Chưa ghi ${path}: vừa có file ở tên này; giữ nguyên file đó, sẽ thử lại ở lần đồng bộ sau.`);
     throw e;
   });
+  if (kept) {
+    if ((await readOrNull(conflict).catch(() => null)) === existing) await unlink(conflict).catch(() => {});
+    else console.warn(`Obsidian: ${path} được sửa đúng lúc app ghi; bản của người học giữ ở "${conflict}".`);
+  }
   return text;
 }

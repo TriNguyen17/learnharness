@@ -11,7 +11,8 @@ const lib = createRequire(import.meta.url)("../desktop/lib.cjs") as {
   isAppUrl(url: string, base: string): boolean;
   stopServer(base: string, f: (url: string, init?: unknown) => Promise<{ ok: boolean }>, opts?: { waitMs?: number; everyMs?: number }): Promise<boolean>;
   lockRendererNetwork(app: unknown, port: number): void;
-  ensureServer(d: { probe(): Promise<"up" | "starting" | "down">; start(): { exited(): boolean }; sleep(ms: number): Promise<void>; tries?: number }): Promise<boolean>;
+  ensureServer(d: { probe(): Promise<"up" | "starting" | "down" | "foreign">; start(): { exited(): boolean }; sleep(ms: number): Promise<void>; tries?: number }): Promise<boolean>;
+  healthState(status: number, json: unknown): "up" | "starting" | "down" | "foreign";
   voiceSessions(d: { create(): Promise<string>; cancel(id: string): Promise<void> }): {
     listen(wait: (id: string) => Promise<string | null>): Promise<string | null>;
     cancel(): Promise<void>;
@@ -174,4 +175,19 @@ test("ensureServer waits for a server that is still starting (503) instead of st
   expect(await lib.ensureServer({ probe: async () => seq.shift() ?? "up", start: down, sleep: async () => {} })).toBe(true);
   expect(down).toHaveBeenCalledTimes(1);
   expect(await lib.ensureServer({ probe: async () => "down", start: () => ({ exited: () => true }), sleep: async () => {} })).toBe(false);
+});
+
+test("R40-21: the desktop app only uses a LearnHarness server that serves the app, and never starts a second one over another server", async () => {
+  expect(lib.healthState(200, { ok: true, app: "learnharness", ui: true, desktop: true })).toBe("up");
+  // Server dev (không phục vụ giao diện): trang / trả 404.
+  expect(lib.healthState(200, { ok: true, app: "learnharness", ui: false })).toBe("foreign");
+  expect(lib.healthState(200, { hello: "khác" })).toBe("foreign");
+  expect(lib.healthState(200, null)).toBe("foreign");
+  // Server LearnHarness bản cũ.
+  expect(lib.healthState(200, { ok: true })).toBe("up");
+  expect(lib.healthState(503, null)).toBe("starting");
+  expect(lib.healthState(500, null)).toBe("down");
+  const start = vi.fn(() => ({ exited: () => false }));
+  expect(await lib.ensureServer({ probe: async () => "foreign", start, sleep: async () => {} })).toBe(false);
+  expect(start).not.toHaveBeenCalled();
 });

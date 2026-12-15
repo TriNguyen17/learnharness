@@ -186,3 +186,15 @@ test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR say
   expect(dataDir({ LH_ENGINE: "fake", LH_DATA_DIR: "/tmp/lh-x" })).toBe("/tmp/lh-x");
   expect(dataDir({ LH_DATA_DIR: "/tmp/lh-y" })).toBe("/tmp/lh-y");
 });
+
+test("R40-35: a sessions folder that cannot be read is an error, not an empty list", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SessionStore } = await import("../server/store/sessions");
+  const dir = await mkdtemp(join(tmpdir(), "lh-sess40-"));
+  expect(await new SessionStore(dir).all()).toEqual([]);
+  // Một file ở chỗ thư mục sessions: readdir lỗi ENOTDIR.
+  await writeFile(join(dir, "sessions"), "x");
+  await expect(new SessionStore(dir).all()).rejects.toThrow();
+});

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { LEVEL_LABEL, depths, inferencesOf, level, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData } from "../shared/graph";
+import { LEVEL_LABEL, depths, inferencesOf, level, mastery, premisesOf, relatedClaims, removeClaims, wouldCycle, type Claim, type GraphData, recentOk } from "../shared/graph";
 import { mergeExtraction, type Extraction } from "../server/graph";
 import { extractor } from "../server/agents/extractor";
 import { renderClaimNote, claimFileName } from "../server/obsidian";
@@ -53,7 +53,9 @@ test("mergeExtraction: same-as links and duplicate text merge into existing clai
   expect(touched.sort()).toEqual(["new1", "old1", "old2"]);
   const old1 = graph.claims.find((c) => c.id === "old1")!;
   expect(old1.sources).toEqual([{ sessionId: "s1", nodeId: "a", eventId: "e1", note: null }]);
-  expect(old1.evidence).toEqual({ correct: 3, total: 4, recent: [true] });
+  expect(old1.evidence).toMatchObject({ correct: 3, total: 4 });
+  expect(Object.keys(old1.evidence).sort()).toEqual(["correct", "recent", "total"]);
+  expect(old1.evidence.recent!.map(recentOk)).toEqual([true]);
   expect(graph.claims.find((c) => c.id === "old2")!.sources[0].nodeId).toBe("b");
   expect(graph.claims.find((c) => c.id === "new1")).toMatchObject({ text: "Quy tắc lũy thừa", kind: "procedure", subjectId: "m" });
   expect(graph.edges).toEqual([{ from: "old1", to: "new1" }, { from: "old2", to: "new1" }]);
@@ -66,12 +68,13 @@ test("a later session that checks an existing claim counts as one recent check, 
   const x: Extraction = { sessionId: "r1", claims: [{ key: "k", text: "Định nghĩa đạo hàm", kind: "concept", nodeId: "a", eventId: null, evidence: { correct: 2, total: 2 } }], same: [], inferences: [] };
   const { graph } = mergeExtraction(g, x, "m", "2026-12-10T00:00:00.000Z", () => "new");
   const c = graph.claims[0];
-  expect(c.evidence).toEqual({ correct: 4, total: 5, recent: [false, true, true, true] });
+  expect(c.evidence).toMatchObject({ correct: 4, total: 5 });
+  expect(c.evidence.recent!.map(recentOk)).toEqual([false, true, true, true]);
   expect(mastery(c)).toBe("solid");
   expect(recent).toEqual([false, true, true]);
   // Bước không có câu kiểm tra nào thì không thêm lần kiểm tra.
   const none = mergeExtraction(graph, { ...x, claims: [{ ...x.claims[0], evidence: { correct: 0, total: 0 } }] }, "m", "2026-12-11T00:00:00.000Z", () => "new");
-  expect(none.graph.claims[0].evidence.recent).toEqual([false, true, true, true]);
+  expect(none.graph.claims[0].evidence.recent!.map(recentOk)).toEqual([false, true, true, true]);
 });
 
 function learned(): Session {

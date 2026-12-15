@@ -118,3 +118,16 @@ test("selectExcerpts does not rebuild the result for each candidate chunk: its w
   };
   expect(reads(400)).toBe(reads(20));
 });
+
+test("R40-04: a material text that fails to read (not missing) is an error, not an empty material", async () => {
+  const { mkdtemp, mkdir } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { loadMaterialTexts } = await import("../server/store/materials");
+  const dir = await mkdtemp(join(tmpdir(), "lh-mat40-"));
+  // Một thư mục ở chỗ file chữ: đọc lỗi EISDIR.
+  await mkdir(join(dir, "materials", "s1", "m1.txt"), { recursive: true });
+  const meta = { id: "m1", name: "a", kind: "text" as const, chars: 1, truncated: false, addedAt: "t" };
+  await expect(loadMaterialTexts(dir, "s1", [meta])).rejects.toThrow();
+  expect((await loadMaterialTexts(dir, "s2", [meta]))[0].text).toBe("");
+});

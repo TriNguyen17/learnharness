@@ -57,6 +57,11 @@ export function demoResponder(req: EngineRequest): unknown {
       };
     }
     case "illustrator":
+      // Người học chọn "Demo tương tác": trả HTML có thanh kéo, như illustrator thật.
+      if (req.prompt.includes("(`interactive`)")) {
+        return { kind: "interactive", title: "(Demo) Kéo h để cát tuyến tiến về tiếp tuyến", caption: "Kéo thanh trượt: $h$ càng nhỏ, hệ số góc cát tuyến càng gần $2x$.",
+          content: '<label style="font:13px system-ui;color:#bfc4cd">h = <span id="v">1</span> <input id="h" type="range" min="0.01" max="2" step="0.01" value="1"></label><p id="k" style="font:13px system-ui;color:#d2a85b">Hệ số góc tại x = 1: 3</p><script>const h=document.getElementById("h");h.oninput=()=>{const x=+h.value;document.getElementById("v").textContent=x;document.getElementById("k").textContent="Hệ số góc tại x = 1: "+(2+x).toFixed(2);};</script>' };
+      }
       return { kind: "svg", title: "(Demo) Cát tuyến tiến về tiếp tuyến", caption: "Khi $h$ nhỏ dần, đường vàng (cát tuyến) xoay về đường xanh (tiếp tuyến).",
         content: '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><path d="M20 180 Q 160 -40 300 180" fill="none" stroke="#bfc4cd" stroke-width="2"/><line x1="60" y1="160" x2="260" y2="20" stroke="#d2a85b" stroke-width="2"/><line x1="40" y1="140" x2="280" y2="40" stroke="#8b9be8" stroke-width="2" stroke-dasharray="5 4"/><text x="200" y="190" fill="#7a8291" font-size="12">x</text></svg>' };
     case "curriculum":

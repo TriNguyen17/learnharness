@@ -118,9 +118,24 @@ function voiceSessions({ create, cancel }) {
  * một server (server thêm đó bị khóa dữ liệu từ chối và thoát, làm launcher tưởng là không lên được). Server vừa bật thoát
  * sớm (Node hỏng, distro mất, khóa dữ liệu) mà vẫn không ai trả lời thì báo lỗi ngay, không chờ hết giờ.
  */
+/**
+ * Trạng thái server theo /api/health: "up" chỉ khi đúng LearnHarness có giao diện; trả lời 200 mà không phải vậy (server dev
+ * không phục vụ giao diện, chương trình khác chiếm cổng) là "foreign"; 503 là đang khởi động; còn lại "down".
+ */
+function healthState(status, json) {
+  if (status === 200) {
+    if (json && json.app === "learnharness") return json.ui ? "up" : "foreign";
+    // Server LearnHarness bản cũ (chỉ trả { ok: true }) vẫn là server của app.
+    return json && json.ok === true && !("app" in json) ? "up" : "foreign";
+  }
+  return status === 503 ? "starting" : "down";
+}
+
 async function ensureServer({ probe, start, sleep, tries = 90 }) {
   let state = await probe();
   if (state === "up") return true;
+  // Cổng đã có server khác: không bật thêm (sẽ không mở được cổng), báo lỗi ngay.
+  if (state === "foreign") return false;
   const child = state === "down" ? start() : null;
   for (let i = 0; i < tries; i++) {
     await sleep(500);
@@ -131,4 +146,4 @@ async function ensureServer({ probe, start, sleep, tries = 90 }) {
   return false;
 }
 
-module.exports = { ensureServer, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };
+module.exports = { ensureServer, healthState, serveArgs, chromePath, chromeArgs, isExternal, isAppUrl, stopServer, lockRendererNetwork, voiceSessions };

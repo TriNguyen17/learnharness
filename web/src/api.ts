@@ -92,7 +92,7 @@ export const api = {
   saveKey: (engine: "gemini", key: string | null) => call<KeySummary>("PUT", "/keys", { engine, key }),
   methods: () => call<MethodCard[]>("GET", "/methods"),
   profile: () => call<{ profile: LearnerProfile | null; calibration: Calibration; current?: MetricSample; elapsed?: number }>("GET", "/profile"),
-  saveProfile: (p: { summary: string; traits: Trait[]; teachingAdjustments: string[] }) => call<LearnerProfile>("PUT", "/profile", p),
+  saveProfile: (p: { summary: string; traits: Trait[]; teachingAdjustments: string[]; base?: string | null }) => call<LearnerProfile>("PUT", "/profile", p),
   startInterview: () => call<Session>("POST", "/profile/interview"),
   sessions: () => call<SessionSummary[]>("GET", "/sessions"),
   session: (id: string) => call<Session>("GET", `/sessions/${id}`),
@@ -153,7 +153,7 @@ export const api = {
   updateCard: (id: string, c: CardDraft) => call<Card>("PUT", `/cards/${id}`, c),
   deleteCard: (id: string) => call<{ ok: boolean }>("DELETE", `/cards/${id}`),
   /** reps: số lần ôn của thẻ lúc người học xem; thẻ đã được chấm từ đó thì server trả 409, không chấm lại. */
-  reviewCard: (id: string, rating: 1 | 2 | 3 | 4, reps: number) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating, reps }),
+  reviewCard: (id: string, rating: 1 | 2 | 3 | 4, reps: number, shown?: { front: string; back: string }) => call<Card & { preview: DueCard["preview"] }>("POST", `/cards/${id}/review`, { rating, reps, ...shown }),
   cardFeedback: (c: CardDraft) => call<{ ok: boolean; issues: string[]; front: string; back: string }>("POST", "/cards/feedback", c),
   planRoadmap: (id: string, goal: string, feedback: string | null) => call<Subject>("POST", `/subjects/${id}/roadmap`, { goal, feedback }),
   startRoadmapItem: (id: string, item: string) => call<Session>("POST", `/subjects/${id}/roadmap/${item}/start`),
@@ -161,15 +161,15 @@ export const api = {
     call<Session>("POST", `/sessions/${id}/illustrate`, { eventId, ...(request ? { request } : {}) }),
   research: (id: string) => call<Session>("POST", `/sessions/${id}/research`),
   researchSubject: (id: string) => call<Subject>("POST", `/subjects/${id}/research`),
-  vaultNotes: () => call<{ vault: string | null; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", "/notes/vault"),
-  importNotes: (i: { paths?: string[]; files?: File[]; subjectId: string | null }) => {
+  vaultNotes: (q = "") => call<{ vault: string | null; total: number; notes: { path: string; mtime: string; size: number; status: "new" | "changed" | "imported" }[] }>("GET", `/notes/vault${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  importNotes: (i: { paths?: string[]; files?: File[]; subjectId: string | null; vault?: string }) => {
     if (i.files?.length) {
       const f = new FormData();
       for (const file of i.files) f.append("files", file);
       if (i.subjectId) f.append("subjectId", i.subjectId);
       return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", f);
     }
-    return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", { paths: i.paths ?? [], subjectId: i.subjectId });
+    return call<{ added: number; touched: number; notes: number }>("POST", "/notes/import", { paths: i.paths ?? [], subjectId: i.subjectId, ...(i.vault ? { vault: i.vault } : {}) });
   },
   logFocus: (i: { sessionId: string | null; minutes: number; intention: string }) => call<unknown>("POST", "/focus", i),
   focus: () => call<{ at: string; minutes: number; sessionId: string | null; intention: string }[]>("GET", "/focus"),

@@ -16,6 +16,7 @@ import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import { computeCalibration } from "../shared/grading";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
+import { recentOk } from "../shared/graph";
 
 async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }), now?: () => string) {
   const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
@@ -785,7 +786,8 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   // Tab A chấm Dễ; tab B (cùng trạng thái) chấm Quên và bị từ chối: đồ thị giữ kết quả của A.
   expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 })).status).toBe(200);
   expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0 })).status).toBe(409);
-  expect(await evidence()).toMatchObject({ correct: 1, total: 1, recent: [true] });
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
+  expect((await evidence()).recent!.map(recentOk)).toEqual([true]);
   // Lần chấm sau: ghi đồ thị lỗi; người học tải lại trang (không gửi lại). Lần khởi động sau ghi nốt, đúng một lần.
   const real = t.orch.recordEvidence.bind(t.orch);
   t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
@@ -794,7 +796,8 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   expect((await evidence()).total).toBe(1);
   createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   await new Promise((r) => setTimeout(r, 200));
-  expect(await evidence()).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
+  expect(await evidence()).toMatchObject({ correct: 1, total: 2 });
+  expect((await evidence()).recent!.map(recentOk)).toEqual([true, false]);
 });
 
 test("a card is not created for a claim that was deleted meanwhile, nor left in a subject deleted while it was being created", async () => {
@@ -842,4 +845,54 @@ test("a subject delete left half done is finished when the server starts", async
 test("GET /api/today → an empty plan when nothing is due", async () => {
   const t = await setup();
   expect(await (await t.app.request("/api/today")).json()).toEqual({ minutes: 0, items: [] });
+});
+
+test("R40-11: a claim deleted while its card is being created leaves no card pointing at it", async () => {
+  const t = await setup();
+  const claim = { id: "c-x", text: "Đạo hàm của hằng số bằng 0", kind: "fact" as const, subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: "t", updatedAt: "t" };
+  await t.orch.graph.change((g) => ({ graph: { ...g, claims: [claim] }, out: null }));
+  const realCreate = t.cards.create.bind(t.cards);
+  t.cards.create = (async (...a: Parameters<typeof realCreate>) => {
+    const card = await realCreate(...a);
+    // Đồng bộ Obsidian xác nhận xóa mệnh đề đúng lúc này.
+    await t.orch.graph.change((g) => ({ graph: { ...g, claims: [] }, out: null }));
+    return card;
+  }) as typeof realCreate;
+  const r = await t.json("POST", "/api/cards", { front: "f", back: "b", kind: "basic", claimId: "c-x" });
+  expect(r.status).toBe(409);
+  expect(await t.cards.all()).toEqual([]);
+});
+
+test("R40-30: a profile edit made from a stale copy is refused instead of overwriting another tab's save", async () => {
+  const t = await setup();
+  const first = await (await t.json("PUT", "/api/profile", { summary: "bản đầu", traits: [], teachingAdjustments: [] })).json();
+  const a = await t.json("PUT", "/api/profile", { summary: "tab A", traits: [], teachingAdjustments: ["A"], base: first.updatedAt });
+  expect(a.status).toBe(200);
+  const b = await t.json("PUT", "/api/profile", { summary: "tab B", traits: [], teachingAdjustments: ["B"], base: first.updatedAt });
+  expect(b.status).toBe(409);
+  expect((await (await t.json("GET", "/api/profile")).json()).profile.summary).toBe("tab A");
+});
+
+test("R40-20: when the stream's session read fails, the event stream still unsubscribes its listeners", async () => {
+  const t = await setup();
+  const s = (await (await t.json("POST", "/api/sessions", goal)).json()) as Session;
+  await t.orch.idle(s.id);
+  let live = 0;
+  const subscribe = t.hub.subscribe.bind(t.hub);
+  t.hub.subscribe = (id, fn) => { live++; const off = subscribe(id, fn); return () => { live--; off(); }; };
+  const realLoad = t.sessions.load.bind(t.sessions);
+  let reads = 0;
+  // Lần đọc đầu (kiểm buổi có tồn tại) được, lần đọc thứ hai trong luồng lỗi.
+  t.sessions.load = async (id: string) => { if (++reads === 2) throw new Error("EIO"); return realLoad(id); };
+  const ac = new AbortController();
+  const r = await t.app.request(`/api/sessions/${s.id}/events`, { signal: ac.signal });
+  await r.body?.cancel().catch(() => {});
+  ac.abort();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(live).toBe(0);
+});
+
+test("R40-21: /api/health says it is LearnHarness, whether it serves the app, and whether the desktop launcher started it", async () => {
+  const t = await setup();
+  expect(await (await t.app.request("/api/health")).json()).toEqual({ ok: true, app: "learnharness", ui: false, desktop: false });
 });

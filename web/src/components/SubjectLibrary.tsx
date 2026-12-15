@@ -31,7 +31,7 @@ export function SubjectLibrary({ subject }: { subject: Subject }) {
     setError(files.length > room ? `Kho tài liệu của môn tối đa ${MAX_SUBJECT_MATERIALS} file; bỏ qua ${files.length - room} file.` : null);
     up.add(files.slice(0, room));
   };
-  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, onFiles: up.add, limit: room });
+  useDropTarget({ label: `Thả để thêm vào kho tài liệu của môn ${subject.name}`, owner: `subject:${subject.id}`, onFiles: up.add, limit: room });
   const total = subject.materials.reduce((n, m) => n + m.chars, 0);
   return (
     <Card>

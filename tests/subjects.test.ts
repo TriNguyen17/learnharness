@@ -51,3 +51,14 @@ test("suggestSubject matches goal words against subject names and their session 
   expect(suggestSubject("Viết script python đọc file", subjects, list)).toBe("p");
   expect(suggestSubject("Lịch sử La Mã", subjects, list)).toBeNull();
 });
+
+test("R40-09: a review session the learner set to 'no subject' no longer takes its source session's subject", async () => {
+  const st = new SubjectStore(await mkdtemp(join(tmpdir(), "lh-sub-")));
+  const a = await st.create({ name: "Giải tích", field: "Toán" });
+  await st.assign("s1", a.id);
+  expect((await st.resolver())({ id: "r1", reviewOf: "s1" })).toBe(a.id);
+  await st.assign("r1", null);
+  expect((await st.resolver())({ id: "r1", reviewOf: "s1" })).toBeNull();
+  await st.assign("r1", a.id);
+  expect((await st.resolver())({ id: "r1", reviewOf: "s1" })).toBe(a.id);
+});

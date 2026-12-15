@@ -1,6 +1,6 @@
 import { FileUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { collectFiles, currentTarget, setPending } from "../drop";
+import { collectFiles, currentTarget, sameTarget, setPending } from "../drop";
 import { go } from "../router";
 
 const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
@@ -26,8 +26,9 @@ export function DropOverlay() {
       depth.current = 0;
       setLabel(null);
       let got: Awaited<ReturnType<typeof collectFiles>>;
+      // Đích lúc thả: đọc thư mục lớn mất vài giây, người học có thể đã sang trang khác (môn khác) trong lúc đó.
+      const target = currentTarget();
       try {
-        const target = currentTarget();
         got = await collectFiles(e.dataTransfer!, target?.limit, target?.accept);
       } catch (err) {
         setNote(`Không đọc được các file vừa thả: ${(err as Error).message}`);
@@ -38,6 +39,10 @@ export function DropOverlay() {
       else setNote(null);
       if (!files.length) return;
       const t = currentTarget();
+      if (!sameTarget(target, t)) {
+        setNote("Trang đã đổi trong lúc đọc các file vừa thả, nên chưa thêm file nào. Hãy thả lại vào đúng chỗ.");
+        return;
+      }
       if (t) t.onFiles(files);
       // Đặt file chờ trước rồi mới chuyển trang: Trang chủ lấy file chờ ngay khi hiện, không phụ thuộc thời gian.
       else { setPending(files); go("/"); }

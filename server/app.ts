@@ -94,7 +94,8 @@ const fileNameOf = (h: string | undefined) => {
   return n.replace(/^.*[\\/]/, "").replace(/[\u0000-\u001f]/g, "").slice(0, 200) || "video";
 };
 const SubjectAssign = z.strictObject({ subjectId: z.string().min(1).nullable() });
-const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()) });
+/** base: updatedAt của hồ sơ người học đang sửa; hồ sơ đã đổi từ đó (tab khác, AI) thì từ chối thay vì ghi đè. */
+const ProfileEdit = z.strictObject({ summary: z.string(), traits: z.array(Trait), teachingAdjustments: z.array(z.string()), base: z.string().nullable().optional() });
 
 class TooLarge extends Error {}
 
@@ -163,7 +164,9 @@ export function createApp(d: AppDeps): Hono {
   const isJson = (c: Context) => (c.req.header("content-type") ?? "").startsWith("application/json");
   const tooBig = (c: Context, limit: number) => Number(c.req.header("content-length") ?? 0) > limit;
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  // app/ui: để app desktop nhận ra đúng server LearnHarness có giao diện (không phải server dev hay chương trình khác trên
+  // cổng đó); desktop: server do launcher của app desktop bật (scripts/serve.sh), app đóng thì được tắt nó.
+  app.get("/api/health", (c) => c.json({ ok: true, app: "learnharness", ui: !!d.staticDir, desktop: process.env.LH_DESKTOP === "1" }));
   app.post("/api/shutdown", (c) => {
     const addr = (d.remoteAddress ?? socketAddress)(c);
     if (!addr || !LOOPBACK.has(addr)) return c.json({ error: "Chỉ tắt được từ chính máy này." }, 403);
@@ -222,8 +225,13 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ profile, calibration: computeCalibration(sessions), current: progress?.current, elapsed: progress?.elapsed });
   });
   app.put("/api/profile", async (c) => {
-    const edit = await body(c, ProfileEdit);
-    const p = await updateProfile(d.dir, (old) => LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt: new Date().toISOString() }));
+    const { base, ...edit } = await body(c, ProfileEdit);
+    const p = await updateProfile(d.dir, (old) => {
+      if (base !== undefined && (old?.updatedAt ?? null) !== base) throw new ConflictError("Hồ sơ vừa được sửa ở nơi khác. Tải lại trang rồi sửa lại nhé.");
+      // Mốc phiên bản luôn tăng, kể cả hai lần lưu trong cùng một mili giây.
+      const updatedAt = new Date(Math.max(Date.now(), (Date.parse(old?.updatedAt ?? "") || 0) + 1)).toISOString();
+      return LearnerProfile.parse({ version: 1, interviewSessionId: old?.interviewSessionId ?? null, experiments: old?.experiments ?? [], adaptedAt: old?.adaptedAt ?? null, ...edit, updatedAt });
+    });
     await d.orch.exportProfile(p);
     return c.json(p);
   });
@@ -394,6 +402,11 @@ export function createApp(d: AppDeps): Hono {
     // Mệnh đề đã bị xóa (tab khác vừa xác nhận xóa): báo để người học quyết, không tạo thẻ trỏ tới mệnh đề không còn.
     if (i.claimId && !claim) throw new InputError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
     const card = await cards.create(i, subjectId);
+    // Mệnh đề bị xóa trong lúc đang tạo thẻ (sau lần kiểm ở trên, đồng bộ Obsidian gỡ thẻ trước khi thẻ này có): bỏ thẻ vừa tạo.
+    if (i.claimId && !(await graphStore.load()).claims.some((x) => x.id === i.claimId)) {
+      await cards.remove(card.id);
+      throw new ConflictError("Mệnh đề của thẻ này vừa bị xóa. Tải lại trang, hoặc tạo thẻ không gắn mệnh đề.");
+    }
     // Môn bị xóa trong lúc đang tạo thẻ (sau lần kiểm môn ở trên): bỏ môn khỏi thẻ, như lần xóa môn đã làm với thẻ khác.
     if (subjectId && !(await subjects.exists(subjectId))) {
       await cards.clearSubject(subjectId);
@@ -439,10 +452,10 @@ export function createApp(d: AppDeps): Hono {
   void settleAll();
   app.post("/api/cards/:id/review", async (c) => {
     // reps bắt buộc: số lần ôn của thẻ lúc người học xem nó, để một lần chấm gửi hai lần (bấm lại, hai tab) chỉ tính một lần.
-    const { rating, reps } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0) }));
+    const { rating, reps, front, back } = await body(c, z.strictObject({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), reps: z.number().int().min(0), front: z.string().optional(), back: z.string().optional() }));
     let card;
     try {
-      card = await cards.review(c.req.param("id"), rating, new Date(), reps);
+      card = await cards.review(c.req.param("id"), rating, new Date(), reps, front !== undefined && back !== undefined ? { front, back } : undefined);
     } catch (e) {
       if (!(e instanceof ReviewConflict)) throw e;
       // Thẻ đã được chấm từ trạng thái này (tab khác, hay lần bấm trước lưu thẻ xong rồi báo lỗi vì ghi đồ thị hỏng): ghi nốt
@@ -490,8 +503,8 @@ export function createApp(d: AppDeps): Hono {
   app.post("/api/subjects/:id/research", async (c) => c.json(await d.orch.researchSubject(c.req.param("id"), c.req.raw.signal)));
   app.get("/api/notes/vault", async (c) => {
     const vault = (await loadSettings(d.dir)).vaultPath;
-    if (!vault) return c.json({ vault: null, notes: [] });
-    return c.json({ vault, notes: await listVaultNotes(vault, (await graphStore.load()).notes ?? {}) });
+    if (!vault) return c.json({ vault: null, notes: [], total: 0 });
+    return c.json({ vault, ...(await listVaultNotes(vault, (await graphStore.load()).notes ?? {}, 500, (c.req.query("q") ?? "").slice(0, 200))) });
   });
   app.post("/api/notes/import", async (c) => {
     if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
@@ -501,7 +514,7 @@ export function createApp(d: AppDeps): Hono {
       if (!files.length) throw new InputError("Chỉ nhận ghi chú .md hoặc .txt.");
       return c.json(await d.orch.importNotes({ files: await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), subjectId: typeof form.subjectId === "string" ? form.subjectId || null : null }, c.req.raw.signal));
     }
-    const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional() }));
+    const i = await body(c, z.strictObject({ paths: z.array(z.string()).max(100), subjectId: z.string().nullable().optional(), vault: z.string().optional() }));
     return c.json(await d.orch.importNotes(i, c.req.raw.signal));
   });
   app.get("/api/focus", async (c) => c.json(await focus.all()));
@@ -641,15 +654,20 @@ export function createApp(d: AppDeps): Hono {
       // Bản nháp tới trước session đầu tiên thì client tự bỏ qua (chưa biết lượt nào đang chạy).
       const offDraft = d.hub.subscribeDraft(id, (dr) => write("draft", dr));
       const offDrawing = d.hub.subscribeDrawing(id, (ids) => write("drawing", ids));
-      const first = await store.load(id);
-      if (first) sendSession(first);
-      write("drawing", d.hub.drawingOf(id));
-      const ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
-      await closed;
-      clearInterval(ping);
-      off();
-      offDraft();
-      offDrawing();
+      let ping: ReturnType<typeof setInterval> | undefined;
+      // Đọc session lỗi (luồng đóng vì lỗi) thì vẫn gỡ mọi listener và timer.
+      try {
+        const first = await store.load(id);
+        if (first) sendSession(first);
+        write("drawing", d.hub.drawingOf(id));
+        ping = setInterval(() => void stream.write(": ping\n\n").catch(() => {}), 15_000);
+        await closed;
+      } finally {
+        clearInterval(ping);
+        off();
+        offDraft();
+        offDrawing();
+      }
     });
   });
 

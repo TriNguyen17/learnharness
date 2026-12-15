@@ -2,11 +2,12 @@
 import { MAX_MEDIA_MB } from "../../shared/filetypes";
 import { api } from "./api";
 
-/** Chờ `ms`, dừng sớm khi bị hủy. */
-const sleep = (ms: number, signal?: AbortSignal) =>
+/** Chờ `ms`, dừng sớm khi bị hủy; hết giờ thì gỡ listener (hỏi tiến độ hàng trăm lần không tích listener). */
+export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
+    const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); resolve(); };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
   });
 
 /**
@@ -21,6 +22,8 @@ export async function transcribeMedia(file: File, report: (label: string) => voi
     for (;;) {
       if (signal?.aborted) throw new Error("Đã hủy.");
       const st = await api.mediaStatus(job.id);
+      // Hủy đúng lúc máy chủ báo xong: vẫn là hủy, không trả job như thể người học muốn thêm.
+      if (signal?.aborted) throw new Error("Đã hủy.");
       if (st.stage === "done") return st.id;
       if (st.stage === "error" || st.stage === "canceled") throw new Error(st.error ?? st.label);
       report(st.label);

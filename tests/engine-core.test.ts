@@ -12,7 +12,6 @@ const base = (over: Partial<EngineRequest> = {}): Omit<EngineRequest, "schema"> 
   signal: new AbortController().signal, meta: { sessionId: "s1", goalType: "deep", currentNodeId: null, nextNodeId: null }, ...over,
 });
 const Out = z.strictObject({ n: z.number() });
-const usage = { input: 10, output: 5, cacheRead: 1, cacheWrite: 2 };
 
 function walk(v: unknown, visit: (o: Record<string, unknown>) => void) {
   if (Array.isArray(v)) v.forEach((x) => walk(x, visit));

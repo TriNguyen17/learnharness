@@ -35,13 +35,21 @@ export async function buildRoadmap(
     for (const x of o.items) if (!x.goal.trim()) errs.push(`Buổi ${x.id} thiếu mục tiêu.`);
     return errs;
   });
-  // Giữ buổi đã bắt đầu học nếu lộ trình mới còn mục cùng id.
-  const started = new Map(i.previous?.items.map((x) => [x.id, x.sessionId]) ?? []);
+  // Giữ buổi đã bắt đầu học nếu lộ trình mới còn đúng mục đó.
   const at = new Date().toISOString();
   return {
-    roadmap: { goal: i.goal, message: res.output.message, items: res.output.items.map((x) => ({ ...x, sessionId: started.get(x.id) ?? null })), updatedAt: at },
+    roadmap: { goal: i.goal, message: res.output.message, items: res.output.items.map((x) => ({ ...x, sessionId: startedOn(i.previous?.items, x) })), updatedAt: at },
     usage: { at, role: "curriculum", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage },
   };
+}
+
+/**
+ * Buổi đã bắt đầu của mục x theo lộ trình cũ: chỉ khi lộ trình cũ có mục cùng id và cùng nội dung (tên hoặc mục tiêu). AI lập
+ * lại lộ trình hay dùng lại id r1, r2… cho mục khác: không có điều kiện này thì mục mới thừa hưởng tiến độ của mục cũ.
+ */
+export function startedOn(previous: { id: string; title: string; goal: string; sessionId: string | null }[] | undefined, x: { id: string; title: string; goal: string }): string | null {
+  const old = previous?.find((y) => y.id === x.id);
+  return old && (old.title.trim() === x.title.trim() || old.goal.trim() === x.goal.trim()) ? old.sessionId : null;
 }
 
 /** Mục cho planner: buổi này nằm ở đâu trong lộ trình, để không dạy tràn sang buổi khác. */

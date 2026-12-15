@@ -120,19 +120,23 @@ const WEEKS = 34;
 function Activity({ sessions }: { sessions: SessionSummary[] }) {
   const [focusLog, setFocusLog] = useState<{ at: string; minutes: number }[]>([]);
   useEffect(() => { api.focus().then(setFocusLog).catch(() => {}); }, []);
-  const count = new Map<string, number>();
-  for (const s of sessions) for (const a of s.activity) { const k = dayKey(new Date(a)); count.set(k, (count.get(k) ?? 0) + 1); }
-  // Mỗi 5 phút tập trung tính như một lần trả lời.
-  for (const f of focusLog) { const k = dayKey(new Date(f.at)); count.set(k, (count.get(k) ?? 0) + Math.ceil(f.minutes / 5)); }
+  // Số câu trả lời và số phút tập trung theo ngày, giữ riêng để hiện đúng; độ đậm của ô tính chung (5 phút ≈ một câu).
+  const answers = new Map<string, number>();
+  const minutes = new Map<string, number>();
+  for (const s of sessions) for (const a of s.activity) { const k = dayKey(new Date(a)); answers.set(k, (answers.get(k) ?? 0) + 1); }
+  for (const f of focusLog) { const k = dayKey(new Date(f.at)); minutes.set(k, (minutes.get(k) ?? 0) + f.minutes); }
+  const score = (k: string) => (answers.get(k) ?? 0) + Math.ceil((minutes.get(k) ?? 0) / 5);
   const week = focusLog.filter((f) => Date.now() - Date.parse(f.at) < 7 * DAY).reduce((n, f) => n + f.minutes, 0);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const offset = (today.getDay() + 6) % 7; // thứ Hai là hàng đầu
   const start = new Date(today.getTime() - (WEEKS * 7 - 7 + offset) * DAY);
-  const max = Math.max(1, ...count.values());
+  // Chỉ các ngày trong khoảng đang hiện (8 tháng), cho cả độ đậm lẫn số ngày có học.
+  const shown = Array.from({ length: WEEKS * 7 }, (_, i) => new Date(start.getTime() + i * DAY)).filter((d) => d <= today).map(dayKey);
+  const max = Math.max(1, ...shown.map(score));
   const level = (n: number) => (n === 0 ? 0 : Math.ceil((n / max) * 4));
   const fills = ["bg-raised", "bg-star/25", "bg-star/45", "bg-star/70", "bg-star"];
-  const active = [...count.keys()].length;
+  const active = shown.filter((k) => score(k) > 0).length;
   return (
     <Card>
       <CardHeader icon={<ActivityIcon />} meta={<><span className="tabular text-text">{active}</span> ngày có học{week > 0 && <>, <span className="tabular text-text">{week}</span> phút tập trung 7 ngày qua</>}</>}><CardTitle>Nhịp học 8 tháng qua</CardTitle></CardHeader>
@@ -145,8 +149,9 @@ function Activity({ sessions }: { sessions: SessionSummary[] }) {
             {Array.from({ length: WEEKS * 7 }, (_, i) => {
               const d = new Date(start.getTime() + i * DAY);
               if (d > today) return <span key={i} />;
-              const n = count.get(dayKey(d)) ?? 0;
-              return <span key={i} title={`${d.toLocaleDateString("vi-VN")}: ${n} câu trả lời`} className={cn("rounded-[2px]", fills[level(n)])} />;
+              const k = dayKey(d);
+              const a = answers.get(k) ?? 0, m = minutes.get(k) ?? 0;
+              return <span key={i} title={`${d.toLocaleDateString("vi-VN")}: ${a} câu trả lời${m ? ` · ${m} phút tập trung` : ""}`} className={cn("rounded-[2px]", fills[level(score(k))])} />;
             })}
           </div>
         </div>

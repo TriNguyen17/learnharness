@@ -7,7 +7,7 @@ import { relTime } from "../labels";
 import { cn } from "../lib/cn";
 import { ErrorNote } from "./ErrorNote";
 import { Button } from "./ui/button";
-import { Label, Select } from "./ui/field";
+import { Input, Label, Select } from "./ui/field";
 
 const MAX = MAX_IMPORT_NOTES;
 const STATUS = { new: "mới", changed: "đã sửa từ lần nhập trước", imported: "đã nhập" } as const;
@@ -21,6 +21,13 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  // Mỗi lần tìm một mã: kết quả của lần tìm cũ về muộn thì bỏ.
+  const searchRef = useRef(0);
+  const search = (text: string) => {
+    const my = ++searchRef.current;
+    api.vaultNotes(text).then((l) => { if (my === searchRef.current) setList(l); }).catch((e) => setError((e as Error).message));
+  };
 
   useEffect(() => {
     const d = ref.current;
@@ -29,6 +36,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
       setResult(null);
       setError(null);
       setPicked(new Set());
+      setQ("");
       if (!files.length) api.vaultNotes().then((l) => { setList(l); setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path))); }).catch((e) => setError((e as Error).message));
       d.showModal();
     } else if (!open && d.open) d.close();
@@ -43,7 +51,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
     setBusy(true);
     setError(null);
     try {
-      const r = await api.importNotes(files.length ? { files: files.slice(0, MAX), subjectId: subjectId || null } : { paths: [...picked], subjectId: subjectId || null });
+      const r = await api.importNotes(files.length ? { files: files.slice(0, MAX), subjectId: subjectId || null } : { paths: [...picked], subjectId: subjectId || null, vault: list?.vault ?? undefined });
       setResult(`Đã đọc ${r.notes} ghi chú: thêm ${r.added} mệnh đề mới, cập nhật ${r.touched - r.added} mệnh đề đã có.`);
       onDone();
     } catch (e) {
@@ -68,6 +76,10 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
           : (
             <div>
               <p className="mb-1.5 text-xs text-faint">Vault: {list.vault} · đã chọn <span className="tabular">{picked.size}/{MAX}</span></p>
+              <form className="mb-1.5" onSubmit={(e) => { e.preventDefault(); search(q); }}>
+                <Input type="search" className="h-8 text-[13px]" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm ghi chú theo tên hoặc thư mục (Enter)" aria-label="Tìm ghi chú trong vault" />
+              </form>
+              {list.total > list.notes.length && <p className="mb-1.5 text-xs text-faint">Đang hiện {list.notes.length} ghi chú mới sửa nhất trong <span className="tabular">{list.total}</span>; tìm theo tên để thấy ghi chú cũ hơn.</p>}
               <ul className="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-line">
                 {list.notes.map((n) => (
                   <li key={n.path}>
@@ -79,7 +91,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
                     </label>
                   </li>
                 ))}
-                {!list.notes.length && <li className="px-3 py-4 text-center text-[13px] text-muted">Vault chưa có ghi chú nào (ngoài thư mục LearnHarness).</li>}
+                {!list.notes.length && <li className="px-3 py-4 text-center text-[13px] text-muted">{q ? "Không có ghi chú nào khớp." : "Vault chưa có ghi chú nào (ngoài thư mục LearnHarness)."}</li>}
               </ul>
             </div>
           )}

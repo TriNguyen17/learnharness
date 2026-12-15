@@ -28,9 +28,9 @@ export type Claim = {
   /** Câu kiểm tra của các bước sinh ra mệnh đề: số câu đúng / tổng. */
   /**
    * correct/total: mọi lần kiểm tra (câu kiểm tra trong buổi, luyện tập, ôn thẻ).
-   * recent: kết quả các lần kiểm tra sau buổi học (luyện tập, ôn thẻ), mới nhất ở cuối, tối đa RECENT_KEEP.
+   * recent: kết quả các lần kiểm tra sau buổi học (luyện tập, ôn thẻ, buổi ôn), theo lúc làm, mới nhất ở cuối, tối đa RECENT_KEEP.
    */
-  evidence: { correct: number; total: number; recent?: boolean[]; log?: EvidenceEntry[] };
+  evidence: { correct: number; total: number; recent?: RecentResult[]; log?: EvidenceEntry[] };
   createdAt: string;
   updatedAt: string;
   /** Phần "Ghi chú của tôi" người học viết trong note Obsidian của mệnh đề. */
@@ -168,6 +168,31 @@ export type Mastery = "solid" | "shaky" | "untested";
 export const hasLesson = (s: { events: { type: string }[] }): boolean => s.events.some((e) => e.type === "explanation" || e.type === "finish");
 
 export const RECENT_KEEP = 10;
+/**
+ * Một kết quả trong recent: ok, lúc làm (at) và mã lần ghi (op, để chấm lại sửa đúng kết quả đó). Đồ thị cũ chỉ có true/false:
+ * coi là cũ hơn mọi kết quả có giờ.
+ */
+export type RecentResult = boolean | { ok: boolean; at: string; op?: string };
+export const recentOk = (r: RecentResult): boolean => (typeof r === "boolean" ? r : r.ok);
+const atOf = (r: RecentResult) => (typeof r === "boolean" ? -Infinity : Date.parse(r.at) || -Infinity);
+/** Thêm một kết quả vào recent theo lúc làm (kết quả ghi muộn đứng trước các lần làm sau nó); giữ RECENT_KEEP mới nhất. */
+export function addRecent(recent: RecentResult[] | undefined, r: { ok: boolean; at: string; op?: string }): RecentResult[] {
+  const xs = recent ?? [];
+  let i = xs.length;
+  while (i > 0 && atOf(xs[i - 1]) > atOf(r)) i--;
+  return [...xs.slice(0, i), r, ...xs.slice(i)].slice(-RECENT_KEEP);
+}
+/**
+ * Chấm lại lần ghi op thành ok: sửa đúng kết quả của op đó. Kết quả từ đồ thị cũ (không mã) thì đoán là kết quả gần nhất
+ * ngược lại; kết quả của op đã trôi khỏi recent thì không đổi gì.
+ */
+export function regradeRecent(recent: RecentResult[] | undefined, op: string | undefined, ok: boolean): RecentResult[] {
+  const xs = [...(recent ?? [])];
+  let i = op ? xs.findLastIndex((r) => typeof r !== "boolean" && r.op === op) : -1;
+  if (i < 0) i = xs.findLastIndex((r) => (typeof r === "boolean" || !r.op) && recentOk(r) === !ok);
+  if (i >= 0) xs[i] = typeof xs[i] === "boolean" ? ok : { ...(xs[i] as Exclude<RecentResult, boolean>), ok };
+  return xs;
+}
 /** Tỉ lệ đúng tối thiểu để coi là vững. */
 export const SOLID_RATIO = 0.7;
 /** Có từ 3 lần kiểm tra gần đây thì xét 5 lần gần nhất: sai từ lâu không kéo mãi, đúng từ lâu không che lần quên mới. */
@@ -176,7 +201,7 @@ export function mastery(c: Pick<Claim, "evidence">): Mastery {
   const recent = c.evidence.recent ?? [];
   if (recent.length >= RECENT_MIN) {
     const w = recent.slice(-RECENT_WINDOW);
-    return w.filter(Boolean).length / w.length >= SOLID_RATIO ? "solid" : "shaky";
+    return w.filter(recentOk).length / w.length >= SOLID_RATIO ? "solid" : "shaky";
   }
   if (!c.evidence.total) return "untested";
   return c.evidence.correct / c.evidence.total >= SOLID_RATIO ? "solid" : "shaky";

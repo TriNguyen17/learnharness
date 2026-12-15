@@ -55,8 +55,10 @@ export class SessionStore {
     let names: string[];
     try {
       names = await readdir(this.root);
-    } catch {
-      return [];
+    } catch (e) {
+      // Chỉ "chưa có thư mục" mới là chưa có buổi nào; lỗi đọc khác mà coi là rỗng thì tạo trùng buổi ôn, bỏ sót buổi đang chạy.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
     }
     const files = names.filter((n) => n.endsWith(".json"));
     const loaded = await Promise.all(files.map(async (n) => {

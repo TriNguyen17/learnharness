@@ -44,6 +44,8 @@ const StateFile = z.strictObject({
   deleting: z.array(z.string()).default([]),
   /** Buổi học có note chưa ghi được (lượt quét note buổi chưa trọn, nhiều bản cùng id, ghi lỗi): lượt quét sau ghi lại. */
   sessionExports: z.array(z.string()).default([]),
+  /** Note hồ sơ chưa ghi được (vault chưa kiểm được, ghi lỗi): lượt quét sau ghi lại từ hồ sơ mới nhất. */
+  profilePending: z.boolean().default(false),
   lastSync: z.string().nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
@@ -140,12 +142,12 @@ function claimResolver(g: GraphData, files: Record<string, string> = {}): (targe
   for (const c of g.claims) {
     const p = c.id.slice(0, 6);
     byPrefix.set(p, [...(byPrefix.get(p) ?? []), c.id]);
-    byName.set(claimFileName(c).replace(/\.md$/, ""), c.id);
+    byName.set(claimFileName(c).replace(/\.md$/i, ""), c.id);
   }
   // Tên file thật (giữ cố định, hoặc người học đã đổi tên trong Obsidian) thắng tên tính từ câu.
-  for (const [id, file] of Object.entries(files)) byName.set(file.replace(/\.md$/, ""), id);
+  for (const [id, file] of Object.entries(files)) byName.set(file.replace(/\.md$/i, ""), id);
   return (target) => {
-    const base = target.split("/").pop()!.replace(/\.md$/, "").trim();
+    const base = target.split("/").pop()!.replace(/\.md$/i, "").trim();
     const m = base.match(/\(([A-Za-z0-9_-]{6})\)$/);
     const ids = m ? byPrefix.get(m[1]) : undefined;
     if (ids?.length === 1) return ids[0];
@@ -400,7 +402,7 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   const same: string[] = [];
   const changed: { file: string; mtime: number; raw: string }[] = [];
   const unreadable: { file: string; id: string | undefined; error: string }[] = [];
-  const files = listing.filter((f) => f.endsWith(".md"));
+  const files = listing.filter((f) => /\.md$/i.test(f));
   for (let i = 0; i < files.length; i += 16) {
     await Promise.all(files.slice(i, i + 16).map(async (file) => {
       const path = join(dir, file);
@@ -422,6 +424,19 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
     }));
   }
   return { same, changed, unreadable };
+}
+
+/**
+ * Note hồ sơ chỉ ghi đè lên chính note hồ sơ (kind: profile, không có lh_id): note mệnh đề hay buổi học bị dời vào đúng tên
+ * đó thì giữ nguyên, báo lỗi.
+ */
+async function writeProfile(vault: string, p: LearnerProfile, c: Calibration): Promise<void> {
+  const path = join(vault, DIR, PROFILE_FILE);
+  await writeManaged(path, (ex) => renderProfileNote(p, c, ex), undefined, (ex) => {
+    const { fm } = splitFrontmatter(ex);
+    if (noteOwner(ex) || !/^kind:\s*"?profile"?\s*$/m.test(fm ?? "")) throw new Error(`Không ghi đè ${path}: đó không phải note hồ sơ (có thể là note khác bị dời vào đây).`);
+    return true;
+  });
 }
 
 /** File trong thư mục note của app ghi mã riêng của vault: nhận ra cùng vault dù đường dẫn viết khác, ổ không cho inode. */
@@ -460,6 +475,8 @@ export class ObsidianSync implements Exporter {
     sessions: () => Promise<SessionMeta>;
     /** Một buổi học đầy đủ, để ghi lại note buổi đã bị hoãn; thiếu thì không ghi lại được. */
     session?: (id: string) => Promise<Session | null>;
+    /** Hồ sơ mới nhất kèm độ tự tin, để ghi lại note hồ sơ đã bị hoãn; null: chưa có hồ sơ. */
+    profile?: () => Promise<{ p: LearnerProfile; c: Calibration } | null>;
     now?: () => string;
   }) {}
 
@@ -477,6 +494,7 @@ export class ObsidianSync implements Exporter {
    */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
+    // Lần đầu dùng: vault có thể là thư mục mới người học vừa chọn, app tạo nó.
     if (st.vaultPath === null) return { ...st, vaultPath: vault };
     let id: string | null;
     try {
@@ -490,7 +508,7 @@ export class ObsidianSync implements Exporter {
     if (id ? id === st.vaultId : legacy && resolve(st.vaultPath) === resolve(vault)) return { ...st, vaultPath: vault };
     // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc còn dở không gắn với vault nào: dọn đồ thị và thẻ,
     // note của app còn phải ghi (ghi vào vault đang dùng).
-    return { ...emptyState(), vaultPath: vault, deleting: st.deleting, dirty: st.dirty, sessionExports: st.sessionExports };
+    return { ...emptyState(), vaultPath: vault, deleting: st.deleting, dirty: st.dirty, sessionExports: st.sessionExports, profilePending: st.profilePending };
   }
 
   private async save(st: State): Promise<void> {
@@ -510,8 +528,9 @@ export class ObsidianSync implements Exporter {
   }
 
   /** Vault chưa kiểm được: vẫn ghi nhận việc phải ghi vào trạng thái đã lưu, để lượt sau (khi kiểm được) làm nốt. */
-  private async remember(add: { sessions?: string[]; claims?: string[] }): Promise<void> {
+  private async remember(add: { sessions?: string[]; claims?: string[]; profile?: boolean }): Promise<void> {
     const st = await this.load();
+    if (add.profile) st.profilePending = true;
     st.sessionExports = [...new Set([...st.sessionExports, ...(add.sessions ?? [])])];
     st.dirty = [...new Set([...st.dirty, ...(add.claims ?? [])])];
     await writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
@@ -524,13 +543,35 @@ export class ObsidianSync implements Exporter {
     return r;
   }
 
+  /**
+   * Ghi note hồ sơ. Kiểm vault trước như mọi lần ghi khác: ổ chưa gắn thì không tạo lại thư mục vault ở chỗ khác, chỉ ghi
+   * nhận để lượt quét sau ghi lại.
+   */
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
       if (!vault) return;
-      await mkdir(join(vault, DIR), { recursive: true });
-      await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
+      const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ profile: true }); throw e; });
+      st.profilePending = true;
+      try {
+        await writeProfile(vault, p, c);
+        st.profilePending = false;
+      } finally {
+        await this.save(st);
+      }
     });
+  }
+
+  /** Lượt quét: ghi lại note hồ sơ còn nợ từ hồ sơ mới nhất. */
+  private async retryProfile(vault: string, st: State, errors: string[]): Promise<void> {
+    if (!st.profilePending || !this.d.profile) return;
+    try {
+      const got = await this.d.profile();
+      if (got) await writeProfile(vault, got.p, got.c);
+      st.profilePending = false;
+    } catch (e) {
+      errors.push(`Chưa ghi được note hồ sơ: ${(e as Error).message}. Sẽ thử lại.`);
+    }
   }
 
   /** Chờ mọi thao tác đang xếp hàng với vault xong (lúc tắt server). */
@@ -581,7 +622,7 @@ export class ObsidianSync implements Exporter {
     }
     if (wait) return;
     const file = noteFileName(s.title, s.createdAt, s.id);
-    const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex), s.id);
+    const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex, st.sessionNotes[s.id]), s.id);
     const note = userNotesOf(w.text);
     if (note) st.sessionNotes[s.id] = note;
     else delete st.sessionNotes[s.id];
@@ -599,10 +640,20 @@ export class ObsidianSync implements Exporter {
       if (!vault || !ids.length) return;
       const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ claims: ids }); throw e; });
       const errors: string[] = [];
-      const pulled = await this.pullClaims(vault, st, errors);
-      await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
-      if (errors.length) st.errors = errors;
-      await this.save(st);
+      // Ghi nợ trước mọi thao tác với vault (kể cả hàng xóm, cần ghi lại link): lỗi ở bước nào thì lượt sau vẫn ghi nốt.
+      const g = await this.d.graph.load();
+      const near = g.edges.filter((e) => ids.includes(e.from) || ids.includes(e.to)).flatMap((e) => [e.from, e.to]);
+      st.dirty = [...new Set([...st.dirty, ...[...ids, ...near].filter((id) => !st.pendingDeletes.includes(id))])];
+      try {
+        const pulled = await this.pullClaims(vault, st, errors);
+        await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
+      } catch (e) {
+        errors.push(`Chưa ghi được note mệnh đề: ${(e as Error).message}. Sẽ thử lại.`);
+        throw e;
+      } finally {
+        if (errors.length) st.errors = errors;
+        await this.save(st);
+      }
     });
   }
 
@@ -616,6 +667,7 @@ export class ObsidianSync implements Exporter {
       try {
         const pulled = await this.pullClaims(vault, st, errors);
         await this.writeRound(vault, st, once(this.d.sessions), errors, pulled);
+        await this.retryProfile(vault, st, errors);
         const scan = await this.pullSessions(vault, st, errors);
         // Note buổi học đã bị hoãn ghi: ghi lại khi lượt quét này đã chắc note nào là của buổi đó.
         for (const id of [...st.sessionExports]) {
@@ -772,11 +824,40 @@ export class ObsidianSync implements Exporter {
     const firstSeen: ParsedClaimNote[] = [];
     // Mốc "đã đọc" của từng note chỉ được ghi vào st sau khi đồ thị đã nhận chỉnh sửa; ghi đồ thị lỗi thì lần sau đọc lại.
     const updates: Record<string, State["claims"][string]> = {};
-    for (const { file, mtime, raw } of changed) {
-      const parsed = parseClaimNote(raw);
+    // Gom theo lh_id: nhiều note cùng một mệnh đề (người học nhân bản note, file xung đột của dịch vụ đồng bộ) thì chỉ theo
+    // note app biết; không có note app biết mà có nhiều bản thì không đoán, giữ nguyên đồ thị và báo. Không thì mỗi lượt áp
+    // một bản, đồ thị đổi qua đổi lại.
+    const byId = new Map<string, { file: string; mtime: number; raw: string; parsed: ParsedClaimNote }[]>();
+    for (const n of changed) {
+      const parsed = parseClaimNote(n.raw);
+      if (parsed.id) byId.set(parsed.id, [...(byId.get(parsed.id) ?? []), { ...n, parsed }]);
+    }
+    const picked: { file: string; mtime: number; raw: string; parsed: ParsedClaimNote }[] = [];
+    for (const [id, notes] of byId) {
+      const prev = st.claims[id];
+      const own = prev && notes.find((n) => n.file === prev.file);
+      const extra = notes.filter((n) => n !== own);
+      const ownUnchanged = same.includes(id);
+      if (own || (!ownUnchanged && notes.length === 1)) picked.push(own ?? notes[0]);
+      else if (!ownUnchanged) {
+        seen.add(id);
+        skip.add(id);
+      }
+      const known = ownUnchanged || own;
+      const dupes = known ? extra : notes.length > 1 ? notes : [];
+      if (dupes.length) {
+        const what = dupes.map((n) => `"${n.file}"`).join(", ");
+        errors.push(known
+          ? `Có note trùng mệnh đề với "${prev!.file}" (${what}): chỉ theo "${prev!.file}", bỏ qua bản trùng. Hãy gộp tay và xóa bản thừa.`
+          : `Có ${dupes.length} note cùng một mệnh đề (${what}): không biết bản nào là note thật, giữ nguyên đồ thị. Hãy giữ một bản, xóa các bản thừa.`);
+      }
+    }
+    const renamed: string[] = [];
+    for (const { file, mtime, raw, parsed } of picked) {
       if (!parsed.id) continue;
       seen.add(parsed.id);
       const prev = st.claims[parsed.id];
+      if (prev && prev.file !== file) renamed.push(parsed.id);
       const h = hash(raw);
       if (!prev) firstSeen.push(parsed);
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post, steps: prev.steps } });
@@ -808,6 +889,9 @@ export class ObsidianSync implements Exporter {
 
     Object.assign(st.claims, updates);
     const g = await this.d.graph.load();
+    // Note đổi tên: note của các mệnh đề nối với nó còn link tên cũ (link gãy, lần đọc sau tưởng người học bỏ link); ghi lại chúng.
+    const near = g.edges.filter((e) => renamed.includes(e.from) || renamed.includes(e.to)).flatMap((e) => [e.from, e.to]).filter((x) => !renamed.includes(x) && st.claims[x]);
+    st.dirty = [...new Set([...st.dirty, ...near])];
     // Note vừa nhập: mốc hash là của nội dung note này, nên cấu trúc bước đi kèm cũng phải là cấu trúc có trong chính note đó
     // (không phải của lần ghi note trước, cũng không phải cả đồ thị). Ghi lại note lỗi thì lần sau so với đúng bản người học
     // đang thấy: hoàn tác vẫn nhận ra, và bước app thêm mà note chưa hiện vẫn được giữ.
@@ -949,12 +1033,14 @@ export class ObsidianSync implements Exporter {
     const exact = opts.exact ?? [];
     if (!ids.length && !exact.length) return;
     const dir = join(vault, DIR, KNOWLEDGE);
-    await mkdir(dir, { recursive: true });
     const g = await this.d.graph.load();
     const want = new Set([...ids, ...exact]);
     for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
-    const dirty = new Set(st.dirty);
-    for (const id of opts.skip ?? []) if (want.delete(id)) dirty.add(id);
+    // Mọi note sắp ghi vào nợ trước; ghi xong note nào mới bỏ note đó ra (tạo thư mục lỗi thì vẫn còn nợ cả).
+    const dirty = new Set([...st.dirty, ...[...want].filter((id) => !st.pendingDeletes.includes(id))]);
+    st.dirty = [...dirty];
+    for (const id of opts.skip ?? []) want.delete(id);
+    await mkdir(dir, { recursive: true });
     // Tên file cố định sau lần ghi đầu: câu mệnh đề đổi thì note vẫn giữ tên (câu mới vào aliases), link trong ghi chú
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);

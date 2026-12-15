@@ -11,7 +11,7 @@ import * as XLSX from "xlsx";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { decodeBmp } from "../server/image";
-import { decodeText, detectFormat, extractText, MaterialError } from "../server/materials";
+import { decodeText, detectFormat, extractText } from "../server/materials";
 import { readMaterial } from "../server/reader";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { isAccepted, isMediaFile, unsupportedReason } from "../shared/filetypes";
@@ -457,4 +457,15 @@ test("a phone photo that only records its rotation in EXIF is turned upright bef
   const sent = await sentImage(seen);
   expect(sent.meta).toMatchObject({ width: 20, height: 40 });
   expect(sent.meta!.orientation ?? 1).toBe(1);
+});
+
+test("R40-18: pptx slides are read in the order of the presentation, not by their file names", async () => {
+  const slide = (t: string) => `<p:sld><a:p><a:r><a:t>${t}</a:t></a:r></a:p></p:sld>`;
+  const pptx = await zipOf({
+    "ppt/presentation.xml": '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId3"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst></p:presentation>',
+    "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/><Relationship Id="rId3" Type="slide" Target="slides/slide2.xml"/></Relationships>',
+    "ppt/slides/slide1.xml": slide("Kéo xuống sau"),
+    "ppt/slides/slide2.xml": slide("Kéo lên đầu"),
+  });
+  expect((await extractText("bai.pptx", pptx)).text).toBe("## Slide 1\nKéo lên đầu\n\n## Slide 2\nKéo xuống sau");
 });

@@ -51,6 +51,8 @@ export const prober: Role<ProbeTurn> = {
     const errs: string[] = [];
     if (!a.summary.trim()) errs.push("summary không được rỗng.");
     if (s.goalType === "check") {
+      // Bảng kết quả phải dựa trên câu trả lời thật; người học tự bấm dừng dò (expect done) thì vẫn kết thúc được.
+      if (ctx.expect !== "done" && !s.events.some((e) => e.type === "answer")) errs.push("Người học chưa trả lời câu nào: hãy hỏi (kind 'ask') trước khi đánh giá.");
       if (!a.assessment) errs.push("Buổi 'Kiểm tra mức độ' cần assessment khi kết thúc.");
       else {
         const t = a.assessment.topics.length, g = a.assessment.suggestions.length;

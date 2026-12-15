@@ -132,8 +132,11 @@ export const coach: Role<CoachTurn> = {
     const errs: string[] = [];
     if (a.kind === "exercise") {
       if (!a.markdown.trim()) errs.push("markdown của bài không được rỗng.");
-      if (!a.claimIds.length && ctx.session.practice?.claimIds.length && !ctx.session.practice.ownProblem) errs.push("claimIds cần ít nhất 1 mệnh đề.");
-      for (const id of a.claimIds) if (!ctx.session.practice?.claimIds.includes(id)) errs.push(`claimIds: ${id} không phải mệnh đề đang luyện.`);
+      // Chỉ các mệnh đề đang luyện còn trong đồ thị (đúng danh sách prompt đưa ra): mệnh đề đã bị xóa (qua Obsidian) thì không
+      // đòi, và không nhận id của nó.
+      const ids = ctx.practice ? ctx.practice.claims.map((c) => c.id) : ctx.session.practice?.claimIds ?? [];
+      if (!a.claimIds.length && ids.length && !ctx.session.practice?.ownProblem) errs.push("claimIds cần ít nhất 1 mệnh đề.");
+      for (const id of a.claimIds) if (!ids.includes(id)) errs.push(`claimIds: ${id} không phải mệnh đề đang luyện.`);
     }
     if (a.kind === "respond") {
       const last = currentExercise(ctx.session).after.findLast((e) => e.type === "attempt");
@@ -142,6 +145,11 @@ export const coach: Role<CoachTurn> = {
       if (!askedSolution && a.verdict === "gave_up") errs.push('Người học chưa xin lời giải: không được trả verdict "gave_up" (gave_up đưa lời giải đầy đủ).');
       if (a.verdict === "gave_up" && !a.solution?.trim()) errs.push("verdict gave_up cần solution là lời giải đầy đủ.");
       if (!a.feedback.trim()) errs.push("feedback không được rỗng.");
+      // Xin gợi ý không phải là nộp bài: không chấm là đã giải (sẽ tính đúng và đóng bài), và phải có gợi ý.
+      if (last?.type === "attempt" && last.wantHint && !askedSolution) {
+        if (a.verdict === "solved") errs.push('Người học đang xin gợi ý, chưa nộp lời giải: không được trả verdict "solved".');
+        if (!a.hint?.trim()) errs.push("Người học xin gợi ý: hint không được rỗng.");
+      }
     }
     return errs;
   },

@@ -32,3 +32,15 @@ test("the graph page takes only notes, up to one import's worth: attachments in 
   expect(got.files.every((f) => f.name.endsWith(".md"))).toBe(true);
   expect(got.skipped).toBe(10);
 });
+
+test("R40-08: files dropped on one place are not handed to another place the learner moved to while they were read", async () => {
+  const { sameTarget } = await import("../web/src/drop");
+  const a = { label: "Thả để thêm vào kho tài liệu của môn A", owner: "subject:a", onFiles: () => {} };
+  const aAgain = { ...a, onFiles: () => {} };
+  const b = { label: "Thả để thêm vào kho tài liệu của môn B", owner: "subject:b", onFiles: () => {} };
+  expect(sameTarget(a, aAgain)).toBe(true);
+  expect(sameTarget(a, b)).toBe(false);
+  expect(sameTarget(a, null)).toBe(false);
+  expect(sameTarget(null, b)).toBe(false);
+  expect(sameTarget(null, null)).toBe(true);
+});

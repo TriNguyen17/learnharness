@@ -68,7 +68,8 @@ export class MediaJobs {
     this.sweep();
     const job: Job = { id: randomUUID(), name, stage: "queued", progress: null, label: "Đang chờ tới lượt", error: null, kind: null, path, ac: new AbortController(), result: null, endedAt: null };
     this.jobs.set(job.id, job);
-    this.chain = this.chain.then(() => this.run(job));
+    // Một job hỏng ngoài dự kiến không được làm hỏng cả hàng: chuỗi luôn đi tiếp sang job sau.
+    this.chain = this.chain.then(() => this.run(job)).catch((e) => console.error(`Job âm thanh/video ${job.name} lỗi ngoài dự kiến:`, e));
     return this.public(job);
   }
 
@@ -141,7 +142,8 @@ export class MediaJobs {
       Object.assign(job, { stage: canceled ? "canceled" : "error", progress: null, label: message, error: message });
     } finally {
       job.endedAt = Date.now();
-      await rm(job.path, { force: true });
+      // File tạm khóa (ổ Windows, antivirus): để lại, init() dọn ở lần khởi động sau.
+      await rm(job.path, { force: true }).catch((e) => console.warn(`Chưa xóa được file tạm ${job.path}:`, (e as Error).message));
     }
   }
 }

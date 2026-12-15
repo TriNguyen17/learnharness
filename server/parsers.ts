@@ -268,14 +268,33 @@ function slideText(xml: string): string {
     .join("\n");
 }
 
-export async function pptxText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const slides = Object.keys(zip.files)
+/**
+ * Thứ tự slide như người trình bày thấy: danh sách <p:sldId r:id> trong presentation.xml, tra sang file qua
+ * presentation.xml.rels (tên slideN.xml không đổi khi kéo đổi chỗ slide). Thiếu hay hỏng thì theo số trong tên file.
+ */
+async function slideOrder(zip: JSZip): Promise<string[]> {
+  const byName = Object.keys(zip.files)
     .map((f) => ({ f, n: Number(f.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
     .filter((x) => x.n)
-    .sort((a, b) => a.n - b.n);
+    .sort((a, b) => a.n - b.n)
+    .map((x) => x.f);
+  const pres = await zip.file("ppt/presentation.xml")?.async("string");
+  const rels = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string");
+  if (!pres || !rels) return byName;
+  const target = new Map<string, string>();
+  for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = m[0].match(/\bId="([^"]+)"/)?.[1];
+    const t = m[0].match(/\bTarget="([^"]+)"/)?.[1];
+    if (id && t) target.set(id, t.startsWith("/") ? t.slice(1) : `ppt/${t.replace(/^\.\//, "")}`);
+  }
+  const ordered = [...pres.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((m) => target.get(m[1])).filter((f): f is string => !!f && !!zip.file(f));
+  return ordered.length ? ordered : byName;
+}
+
+export async function pptxText(bytes: Uint8Array): Promise<string> {
+  const zip = await JSZip.loadAsync(bytes);
   const out: string[] = [];
-  for (const s of slides) out.push(`## Slide ${s.n}\n${slideText(await zip.file(s.f)!.async("string"))}`);
+  for (const [i, f] of (await slideOrder(zip)).entries()) out.push(`## Slide ${i + 1}\n${slideText(await zip.file(f)!.async("string"))}`);
   return out.join("\n\n");
 }
 

@@ -60,6 +60,28 @@ export function ObsidianSyncRow({ vault }: { vault: string | null }) {
   );
 }
 
+/** Số mệnh đề mỗi lần gửi (server nhận tối đa 500 một lần). */
+export const DELETION_BATCH = 500;
+
+/**
+ * Xóa hay khôi phục theo từng lô; progress(đã xong, tổng). Một lô lỗi thì dừng, báo số đã xong: các mệnh đề còn lại vẫn nằm
+ * trong danh sách chờ, bấm lại là làm tiếp phần còn lại.
+ */
+export async function resolveInBatches(ids: string[], action: "delete" | "restore", send: (ids: string[], action: "delete" | "restore") => Promise<SyncStatus>, progress?: (done: number, total: number) => void): Promise<SyncStatus> {
+  let last: SyncStatus | null = null;
+  const notices: string[] = [];
+  for (let i = 0; i < ids.length; i += DELETION_BATCH) {
+    progress?.(i, ids.length);
+    try {
+      last = await send(ids.slice(i, i + DELETION_BATCH), action);
+    } catch (e) {
+      throw new Error(`${i ? `Đã xử lý ${i}/${ids.length} mệnh đề; ` : ""}${(e as Error).message} Bấm lại để làm tiếp phần còn lại.`);
+    }
+    notices.push(...(last.actionErrors ?? []));
+  }
+  return { ...last!, actionErrors: [...new Set(notices)] };
+}
+
 /** Trang Đồ thị: mệnh đề có note bị xóa trong Obsidian; xóa hẳn khỏi đồ thị hoặc ghi lại note. */
 export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   const { st, busy, error, run } = useSyncStatus();
@@ -68,9 +90,14 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   const [acted, setActed] = useState(false);
   const items = st?.pendingDeletes ?? [];
   const notices = acted ? st?.actionErrors ?? [] : [];
+  const [progress, setProgress] = useState<string | null>(null);
   const act = (ids: string[], action: "delete" | "restore") => {
     setActed(true);
-    return run(() => api.obsidianDeletions(ids, action), onChanged);
+    return run(
+      () => resolveInBatches(ids, action, api.obsidianDeletions, (n, total) => setProgress(total > DELETION_BATCH ? `Đang xử lý ${n}/${total}…` : null))
+        .finally(() => setProgress(null)),
+      onChanged,
+    );
   };
   if (!items.length) {
     if (!notices.length && !error) return null;
@@ -91,6 +118,7 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
           <p className="mt-0.5 text-faint">Xóa khỏi đồ thị thì mất cả liên kết tiền đề; thẻ ôn vẫn giữ nhưng không còn gắn với mệnh đề.</p>
           <button type="button" className="mt-1 cursor-pointer text-xs text-star underline-offset-2 hover:underline" onClick={() => setOpen((o) => !o)}>{open ? "Thu gọn" : "Chọn từng mệnh đề"}</button>
           {notices.map((e) => <p key={e} className="mt-1 text-bad">{e}</p>)}
+          {progress && <p className="mt-1 text-muted">{progress}</p>}
           <ErrorNote message={error} />
         </div>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(all, "restore")}><Undo2 />Khôi phục tất cả</Button>

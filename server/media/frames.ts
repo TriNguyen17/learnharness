@@ -24,37 +24,50 @@ export const CHANGE_RATIO = 0.0003;
 export type Sample = { tMs: number; pixels: Uint8Array };
 
 /**
- * Mốc thời gian đáng đọc: khung đầu, rồi mỗi lần hình đổi rõ so với khung giữ gần nhất (cách ít nhất MIN_GAP_MS). Quá
- * `max` khung (video quay người nói, hình đổi liên tục) thì lấy rải đều theo thời gian.
+ * Bộ chọn khung theo thứ tự thời gian: khung đầu, rồi mỗi lần hình đổi rõ so với khung giữ gần nhất (cách ít nhất
+ * MIN_GAP_MS). Chỉ giữ điểm ảnh của khung giữ gần nhất. near(t): khung lúc t còn quá sát khung đã giữ, khỏi đọc ảnh.
  */
-export function pickFrames(samples: Sample[], max = MAX_FRAMES): number[] {
-  const kept: number[] = [];
+function chooser() {
   let last: Uint8Array | null = null;
   let lastT = -Infinity;
-  for (const s of samples) {
-    if (last && s.tMs - lastT < MIN_GAP_MS) continue;
+  const near = (tMs: number) => !!last && tMs - lastT < MIN_GAP_MS;
+  const take = (s: Sample): boolean => {
+    if (near(s.tMs)) return false;
     if (last) {
       const n = Math.min(s.pixels.length, last.length);
       let changed = 0;
       for (let i = 0; i < n; i++) if (Math.abs(s.pixels[i] - last[i]) > PIXEL_DIFF) changed++;
-      if (!n || changed / n < CHANGE_RATIO) continue;
+      if (!n || changed / n < CHANGE_RATIO) return false;
     }
-    kept.push(s.tMs);
     last = s.pixels;
     lastT = s.tMs;
-  }
-  if (kept.length <= max) return kept;
-  return Array.from({ length: max }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (max - 1))]);
+    return true;
+  };
+  return { near, take };
 }
 
-/** Đọc các khung mẫu nhỏ (file JPEG xám) thành điểm ảnh để so. */
-export async function loadSamples(frames: { tMs: number; path: string }[]): Promise<Sample[]> {
-  const out: Sample[] = [];
+/** Quá `max` khung (video quay người nói, hình đổi liên tục) thì lấy rải đều theo thời gian. */
+const spread = (kept: number[], max: number) => (kept.length <= max ? kept : Array.from({ length: max }, (_, i) => kept[Math.round((i * (kept.length - 1)) / (max - 1))]));
+
+/** Mốc thời gian đáng đọc trong các khung mẫu đã có điểm ảnh. */
+export function pickFrames(samples: Sample[], max = MAX_FRAMES): number[] {
+  const { take } = chooser();
+  return spread(samples.filter(take).map((s) => s.tMs), max);
+}
+
+/**
+ * Như pickFrames, đọc từng khung mẫu nhỏ (file JPEG xám) lúc cần: video dài có hàng chục nghìn khung mẫu, đọc hết vào bộ nhớ
+ * trước thì tốn hàng trăm MB.
+ */
+export async function pickFrameFiles(frames: { tMs: number; path: string }[], max = MAX_FRAMES): Promise<number[]> {
+  const { near, take } = chooser();
+  const kept: number[] = [];
   for (const f of frames) {
+    if (near(f.tMs)) continue;
     const pixels = await sharp(f.path).greyscale().raw().toBuffer().catch(() => null);
-    if (pixels) out.push({ tMs: f.tMs, pixels: new Uint8Array(pixels) });
+    if (pixels && take({ tMs: f.tMs, pixels: new Uint8Array(pixels) })) kept.push(f.tMs);
   }
-  return out;
+  return spread(kept, max);
 }
 
 const FrameTexts = z.strictObject({ frames: z.array(z.strictObject({ index: z.number().int(), text: z.string() })) });
@@ -90,6 +103,8 @@ export async function readFrames(
     for (const img of images) key.update(img);
     const cachePath = d.cacheDir ? join(d.cacheDir, `khung-${key.digest("hex")}.json`) : null;
     let out = cachePath ? await readJson(cachePath, FrameTexts).catch(() => null) : null;
+    // Bản lưu từ trước khi có kiểm tra chặt (trùng hay thiếu ảnh) thì bỏ, đọc lại.
+    if (out && frameIndexErrors(out.frames, batch.length).length) out = null;
     if (!out) {
       const engine = d.engineFor(ref);
       const where = batch.map((f, i) => `ảnh ${i + 1} lúc ${hms(f.tMs)}`).join(", ");
@@ -99,10 +114,7 @@ export async function readFrames(
         attachments: images.map((img) => ({ mediaType: "image/jpeg", data: img.toString("base64") })),
         model: ref.model, effort: ref.effort, signal: d.signal ?? new AbortController().signal,
         meta: { sessionId: "", goalType: "deep", currentNodeId: null, nextNodeId: null },
-      }, FrameTexts, (o) => {
-        const bad = o.frames.filter((f) => f.index < 1 || f.index > batch.length).map((f) => `index ${f.index} nằm ngoài 1–${batch.length}.`);
-        return bad.length ? bad : o.frames.length ? [] : ["`frames` đang trống: cần một mục cho mỗi ảnh."];
-      });
+      }, FrameTexts, (o) => frameIndexErrors(o.frames, batch.length));
       out = res.output;
       usage = addUsage(usage, { at: new Date().toISOString(), role: "reader", engine: engine.id, model: res.model ?? ref.model, effort: ref.effort, durationMs: res.durationMs, ...res.usage });
       if (cachePath) await writeJsonAtomic(cachePath, out).catch(() => {});
@@ -114,4 +126,17 @@ export async function readFrames(
   }
   d.onProgress?.(frames.length, frames.length);
   return { texts: texts.sort((a, b) => a.tMs - b.tMs), usage };
+}
+
+/** Mỗi ảnh 1..n đúng một mục: index trùng thì chữ của một ảnh bị gắn sang giờ của ảnh khác. */
+export function frameIndexErrors(frames: { index: number }[], n: number): string[] {
+  const errs = frames.filter((f) => f.index < 1 || f.index > n).map((f) => `index ${f.index} nằm ngoài 1–${n}.`);
+  const seen = new Set<number>();
+  for (const f of frames) {
+    if (seen.has(f.index)) errs.push(`index ${f.index} xuất hiện hơn một lần: mỗi ảnh đúng một mục.`);
+    seen.add(f.index);
+  }
+  const missing = Array.from({ length: n }, (_, i) => i + 1).filter((i) => !seen.has(i));
+  if (missing.length) errs.push(`Thiếu mục cho ảnh ${missing.join(", ")}: cần đúng một mục cho mỗi ảnh (chữ rỗng nếu ảnh không có chữ).`);
+  return errs;
 }

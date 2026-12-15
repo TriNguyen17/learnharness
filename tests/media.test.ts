@@ -104,7 +104,7 @@ test("MediaJobs runs one job at a time, reports progress, keeps the result until
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const seen: string[] = [];
-  const { j } = await jobs(async (path, name, report) => {
+  const { j } = await jobs(async (_path, name, report) => {
     seen.push(name);
     report("transcribing", 0.5, "Đang chép lời 50%");
     if (name === "a.mp3") await gate;
@@ -277,4 +277,36 @@ test("a small audio file sent the ordinary way (for example inside a dropped fol
   const s = (await r.json()) as Session;
   expect(s.materials.map((m) => [m.name, m.kind])).toEqual([["ghi-am.mp3", "audio"], ["ghi-chu.md", "text"]]);
   await t.orch.idle(s.id);
+});
+
+test("R40-07: an upload that cannot be deleted after its job does not stop the jobs queued behind it", async () => {
+  const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
+  const { j, dir } = await jobs(async (_path, name) => material(name));
+  // Một thư mục không rỗng ở chỗ file tải lên: rm (không đệ quy) lỗi, như file đang bị khóa.
+  const locked = join(dir, "media-tmp", "khoa");
+  await mk(locked, { recursive: true });
+  await wf(join(locked, "x"), "x");
+  const a = j.create("a.mp3", locked);
+  const b = j.create("b.mp3", await j.store(new Uint8Array([4])));
+  await until(() => j.status(b.id)!.stage === "done");
+  expect(j.status(a.id)!.stage).toBe("done");
+});
+
+test("R40-19: frames are picked from sample files one at a time, same choice as from loaded samples, skipping files too close to the last kept one", async () => {
+  const sharp = (await import("sharp")).default;
+  const { pickFrameFiles } = await import("../server/media/frames");
+  const dir = await mkdtemp(join(tmpdir(), "lh-pick40-"));
+  const png = async (name: string, v: number) => {
+    const p = join(dir, name);
+    await sharp(Buffer.alloc(32 * 18, v), { raw: { width: 32, height: 18, channels: 1 } }).png().toFile(p);
+    return p;
+  };
+  const frames = [
+    { tMs: 0, path: await png("a.png", 0) },
+    // Sát khung đầu: không đọc (file này không có cũng không sao).
+    { tMs: 2_000, path: join(dir, "khong-co.png") },
+    { tMs: 6_000, path: await png("b.png", 0) },
+    { tMs: 12_000, path: await png("c.png", 255) },
+  ];
+  expect(await pickFrameFiles(frames)).toEqual([0, 12_000]);
 });

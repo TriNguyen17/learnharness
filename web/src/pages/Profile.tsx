@@ -104,7 +104,7 @@ export function Profile() {
     setBusy("save");
     setError(null);
     try {
-      const p = await api.saveProfile({ summary, traits: profile?.traits ?? [], teachingAdjustments: adjust.split("\n").map((x) => x.trim()).filter(Boolean) });
+      const p = await api.saveProfile({ summary, traits: profile?.traits ?? [], teachingAdjustments: adjust.split("\n").map((x) => x.trim()).filter(Boolean), base: profile?.updatedAt ?? null });
       setProfile(p);
       setSaved(true);
     } catch (e) {
