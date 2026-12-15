@@ -44,6 +44,8 @@ const StateFile = z.strictObject({
   deleting: z.array(z.string()).default([]),
   /** Buổi học có note chưa ghi được (lượt quét note buổi chưa trọn, nhiều bản cùng id, ghi lỗi): lượt quét sau ghi lại. */
   sessionExports: z.array(z.string()).default([]),
+  /** Note hồ sơ chưa ghi được (vault chưa kiểm được, ghi lỗi): lượt quét sau ghi lại từ hồ sơ mới nhất. */
+  profilePending: z.boolean().default(false),
   lastSync: z.string().nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
@@ -424,6 +426,19 @@ async function scanNotes(dir: string, listing: string[], entries: Record<string,
   return { same, changed, unreadable };
 }
 
+/**
+ * Note hồ sơ chỉ ghi đè lên chính note hồ sơ (kind: profile, không có lh_id): note mệnh đề hay buổi học bị dời vào đúng tên
+ * đó thì giữ nguyên, báo lỗi.
+ */
+async function writeProfile(vault: string, p: LearnerProfile, c: Calibration): Promise<void> {
+  const path = join(vault, DIR, PROFILE_FILE);
+  await writeManaged(path, (ex) => renderProfileNote(p, c, ex), undefined, (ex) => {
+    const { fm } = splitFrontmatter(ex);
+    if (noteOwner(ex) || !/^kind:\s*"?profile"?\s*$/m.test(fm ?? "")) throw new Error(`Không ghi đè ${path}: đó không phải note hồ sơ (có thể là note khác bị dời vào đây).`);
+    return true;
+  });
+}
+
 /** File trong thư mục note của app ghi mã riêng của vault: nhận ra cùng vault dù đường dẫn viết khác, ổ không cho inode. */
 const MARKER = ".lh-vault-id";
 const isMissing = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
@@ -460,6 +475,8 @@ export class ObsidianSync implements Exporter {
     sessions: () => Promise<SessionMeta>;
     /** Một buổi học đầy đủ, để ghi lại note buổi đã bị hoãn; thiếu thì không ghi lại được. */
     session?: (id: string) => Promise<Session | null>;
+    /** Hồ sơ mới nhất kèm độ tự tin, để ghi lại note hồ sơ đã bị hoãn; null: chưa có hồ sơ. */
+    profile?: () => Promise<{ p: LearnerProfile; c: Calibration } | null>;
     now?: () => string;
   }) {}
 
@@ -477,6 +494,7 @@ export class ObsidianSync implements Exporter {
    */
   private async loadFor(vault: string): Promise<State> {
     const st = await this.load();
+    // Lần đầu dùng: vault có thể là thư mục mới người học vừa chọn, app tạo nó.
     if (st.vaultPath === null) return { ...st, vaultPath: vault };
     let id: string | null;
     try {
@@ -490,7 +508,7 @@ export class ObsidianSync implements Exporter {
     if (id ? id === st.vaultId : legacy && resolve(st.vaultPath) === resolve(vault)) return { ...st, vaultPath: vault };
     // Đổi vault: bỏ mọi dấu vết theo dõi note của vault cũ, nhưng giữ việc còn dở không gắn với vault nào: dọn đồ thị và thẻ,
     // note của app còn phải ghi (ghi vào vault đang dùng).
-    return { ...emptyState(), vaultPath: vault, deleting: st.deleting, dirty: st.dirty, sessionExports: st.sessionExports };
+    return { ...emptyState(), vaultPath: vault, deleting: st.deleting, dirty: st.dirty, sessionExports: st.sessionExports, profilePending: st.profilePending };
   }
 
   private async save(st: State): Promise<void> {
@@ -510,8 +528,9 @@ export class ObsidianSync implements Exporter {
   }
 
   /** Vault chưa kiểm được: vẫn ghi nhận việc phải ghi vào trạng thái đã lưu, để lượt sau (khi kiểm được) làm nốt. */
-  private async remember(add: { sessions?: string[]; claims?: string[] }): Promise<void> {
+  private async remember(add: { sessions?: string[]; claims?: string[]; profile?: boolean }): Promise<void> {
     const st = await this.load();
+    if (add.profile) st.profilePending = true;
     st.sessionExports = [...new Set([...st.sessionExports, ...(add.sessions ?? [])])];
     st.dirty = [...new Set([...st.dirty, ...(add.claims ?? [])])];
     await writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
@@ -524,13 +543,35 @@ export class ObsidianSync implements Exporter {
     return r;
   }
 
+  /**
+   * Ghi note hồ sơ. Kiểm vault trước như mọi lần ghi khác: ổ chưa gắn thì không tạo lại thư mục vault ở chỗ khác, chỉ ghi
+   * nhận để lượt quét sau ghi lại.
+   */
   exportProfile(p: LearnerProfile, c: Calibration): Promise<void> {
     return this.run(async () => {
       const vault = await this.d.vaultPath();
       if (!vault) return;
-      await mkdir(join(vault, DIR), { recursive: true });
-      await writeManaged(join(vault, DIR, PROFILE_FILE), (ex) => renderProfileNote(p, c, ex));
+      const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ profile: true }); throw e; });
+      st.profilePending = true;
+      try {
+        await writeProfile(vault, p, c);
+        st.profilePending = false;
+      } finally {
+        await this.save(st);
+      }
     });
+  }
+
+  /** Lượt quét: ghi lại note hồ sơ còn nợ từ hồ sơ mới nhất. */
+  private async retryProfile(vault: string, st: State, errors: string[]): Promise<void> {
+    if (!st.profilePending || !this.d.profile) return;
+    try {
+      const got = await this.d.profile();
+      if (got) await writeProfile(vault, got.p, got.c);
+      st.profilePending = false;
+    } catch (e) {
+      errors.push(`Chưa ghi được note hồ sơ: ${(e as Error).message}. Sẽ thử lại.`);
+    }
   }
 
   /** Chờ mọi thao tác đang xếp hàng với vault xong (lúc tắt server). */
@@ -616,6 +657,7 @@ export class ObsidianSync implements Exporter {
       try {
         const pulled = await this.pullClaims(vault, st, errors);
         await this.writeRound(vault, st, once(this.d.sessions), errors, pulled);
+        await this.retryProfile(vault, st, errors);
         const scan = await this.pullSessions(vault, st, errors);
         // Note buổi học đã bị hoãn ghi: ghi lại khi lượt quét này đã chắc note nào là của buổi đó.
         for (const id of [...st.sessionExports]) {

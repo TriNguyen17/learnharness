@@ -83,3 +83,42 @@ test("R40-28: a claim note renamed to .MD is still the claim's note, not a delet
   await t.sync.pull();
   expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.text).toBe("Câu mới");
 });
+
+const profile = { version: 1 as const, updatedAt: "t", interviewSessionId: null, summary: "Tóm tắt hồ sơ", traits: [], teachingAdjustments: [], experiments: [], adaptedAt: null };
+const calib = { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 } as never;
+
+test("R40-02: exporting the profile while the vault is unmounted does not create a new vault nor lose the sync state; it is written once the vault is back", async () => {
+  let path: string | null = null;
+  const t = await setup(undefined, async () => path);
+  path = t.vault;
+  await t.sync.exportClaims([A.id, B.id, C.id]);
+  const gone = `${t.vault}-moved`;
+  await rename(t.vault, gone);
+  await expect(t.sync.exportProfile(profile, calib)).rejects.toThrow();
+  await expect(readdir(t.vault)).rejects.toThrow();
+  await rename(gone, t.vault);
+  // State kept: no note is taken for deleted; the profile owed is written by the next scan.
+  let latest = profile;
+  (t.sync as unknown as { d: { profile: () => Promise<unknown> } }).d.profile = async () => ({ p: latest, c: calib });
+  latest = { ...profile, summary: "Hồ sơ mới" };
+  const st = await t.sync.pull();
+  expect(st.pendingDeletes).toEqual([]);
+  expect(st.errors).toEqual([]);
+  expect(await readFile(join(t.vault, "LearnHarness", "Hồ sơ của tôi.md"), "utf8")).toContain("Hồ sơ mới");
+});
+
+test("R40-29: a claim note moved onto the profile note's name is not overwritten by the profile export", async () => {
+  const t = await setup();
+  const target = join(t.vault, "LearnHarness", "Hồ sơ của tôi.md");
+  await rename(await t.pathOf(A.id), target);
+  await expect(t.sync.exportProfile(profile, calib)).rejects.toThrow(/không phải note hồ sơ/);
+  expect(await readFile(target, "utf8")).toContain(A.text);
+  // Note hồ sơ thật thì vẫn ghi lại được, giữ ghi chú của người học.
+  await rm(target);
+  await t.sync.exportProfile(profile, calib);
+  await edit(target, (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nghi chú riêng\n"));
+  await t.sync.exportProfile({ ...profile, summary: "Mới" }, calib);
+  const txt = await readFile(target, "utf8");
+  expect(txt).toContain("Mới");
+  expect(txt).toContain("ghi chú riêng");
+});
