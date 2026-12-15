@@ -1,5 +1,5 @@
 // Vai extractor: sau khi buổi học xong, rút mệnh đề nguyên tử và chuỗi suy luận để nối vào đồ thị tri thức chung.
-import { claimLine, type EvidenceEntry } from "../../shared/graph";
+import { MAX_MISTAKE, claimLine, type EvidenceEntry } from "../../shared/graph";
 import { graphWindow } from "../../shared/plan";
 import { ExtractTurn, type Session } from "../../shared/schemas";
 import type { Extraction } from "../graph";
@@ -58,7 +58,8 @@ function evidenceByNode(s: Session): Map<string, { correct: number; total: numbe
     const e = m.get(q.nodeId) ?? { correct: 0, total: 0, log: [] };
     e.total++;
     if (a.correct) e.correct++;
-    e.log.push({ source, result: a.correct ? "correct" : a.assessment?.verdict === "partial" ? "partial" : "incorrect", hintsUsed: 0, at: a.at });
+    const mistake = a.assessment?.misconception?.slice(0, MAX_MISTAKE);
+    e.log.push({ source, result: a.correct ? "correct" : a.assessment?.verdict === "partial" ? "partial" : "incorrect", hintsUsed: 0, at: a.at, ...(mistake ? { mistake } : {}) });
     m.set(q.nodeId, e);
   }
   return m;

@@ -437,7 +437,7 @@ test("the extractor logs each check answer: partial stays partial, and a review 
   const ctx = (reviewOf: string | null) => ({ session: s(reviewOf), profile: null, calibration: { answered: 0, avgConfidence: 0, accuracy: 0, gap: 0 }, settings: DEFAULT_SETTINGS, expect: "extract" as const, now: "n", newId: () => "i", materials: [] });
   const logOf = (reviewOf: string | null) => extractor.apply(ctx(reviewOf) as never, out as never).extraction!.claims[0].evidence.log;
   expect(logOf(null)).toEqual([
-    { source: "check", result: "partial", hintsUsed: 0, at: "2026-12-10T08:01:00.000Z" },
+    { source: "check", result: "partial", hintsUsed: 0, at: "2026-12-10T08:01:00.000Z", mistake: "m" },
     { source: "check", result: "correct", hintsUsed: 0, at: "2026-12-10T08:03:00.000Z" },
   ]);
   expect(logOf("old")!.map((e) => e.source)).toEqual(["review", "review"]);

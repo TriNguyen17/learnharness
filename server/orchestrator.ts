@@ -25,7 +25,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { OPS_KEEP, RECENT_KEEP, appendLog, claimLine, hasLesson, mastery, relatedClaims, type Claim, type EvidenceEntry } from "../shared/graph";
+import { MAX_MISTAKE, OPS_KEEP, RECENT_KEEP, appendLog, claimLine, hasLesson, mastery, relatedClaims, type Claim, type EvidenceEntry } from "../shared/graph";
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -176,7 +176,7 @@ export class Orchestrator {
    * bỏ qua. Đã áp dụng kết quả ngược lại (lưu buổi lỗi, thử lại thì AI chấm khác) thì sửa lần đó cho khớp kết quả buổi lưu
    * được, không cộng thêm một lần kiểm tra.
    */
-  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed"> = { source: "review", hintsUsed: 0 }): Promise<void> {
+  async recordEvidence(claimIds: string[], correct: boolean, op?: string, how: Pick<EvidenceEntry, "source" | "hintsUsed" | "mistake"> = { source: "review", hintsUsed: 0 }): Promise<void> {
     if (!claimIds.length) return;
     const now = this.now();
     const tag = op ? `${op}=${correct ? 1 : 0}` : null;
@@ -186,17 +186,21 @@ export class Orchestrator {
       // Mã dạng cũ (không kèm kết quả) hay cùng kết quả: đã ghi rồi.
       if (op && (ops.includes(op) || ops.includes(tag!))) return { graph: g, out: null };
       const flip = !!opposite && ops.includes(opposite);
+      const mistake = how.mistake?.slice(0, MAX_MISTAKE);
       const evidence = (ev: Claim["evidence"]): Claim["evidence"] => {
         const result = correct ? "correct" : "incorrect";
         if (!flip) {
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ ...how, result, at: now }]) };
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: [...(ev.recent ?? []), correct].slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at: now, ...(mistake ? { mistake } : {}) }]) };
         }
         const recent = [...(ev.recent ?? [])];
         const i = recent.lastIndexOf(!correct);
         if (i >= 0) recent[i] = correct;
         const log = [...(ev.log ?? [])];
         const j = log.findLastIndex((e) => e.source === how.source && e.result === (correct ? "incorrect" : "correct"));
-        if (j >= 0) log[j] = { ...log[j], result };
+        if (j >= 0) {
+          const { mistake: _old, ...rest } = log[j];
+          log[j] = { ...rest, result, hintsUsed: how.hintsUsed, ...(mistake ? { mistake } : {}) };
+        }
         return { ...ev, correct: Math.max(0, ev.correct + (correct ? 1 : -1)), recent, ...(log.length ? { log } : {}) };
       };
       return {
@@ -1014,7 +1018,7 @@ export class Orchestrator {
       result.session = { ...result.session, updatedAt: shownAt, events: result.session.events.map((e) => (before.has(e.id) ? e : { ...e, at: shownAt })) };
       if (result.extraction) await this.saveExtraction(result.session, result.extraction, all, extractOp(prior));
       // Kết quả luyện tập đổ ngược vào đồ thị: mỗi bài giải được hay phải xem lời giải là một lần kiểm tra.
-      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct, `practice:${result.practiceResult.exerciseId}`, { source: "practice", hintsUsed: result.practiceResult.hintsUsed });
+      if (result.practiceResult) await this.recordEvidence(result.practiceResult.claimIds, result.practiceResult.correct, `practice:${result.practiceResult.exerciseId}`, { source: "practice", hintsUsed: result.practiceResult.hintsUsed, mistake: result.practiceResult.mistake ?? undefined });
       // Buổi học vừa xong thì tự ghi vào đồ thị tri thức.
       const justDone = s.phase !== "done" && result.session.phase === "done" && result.session.kind === "learn" && !result.session.graphedAt && hasLesson(result.session);
       // Phần học đã ghi hết từ giữa buổi và không còn gì mới (bài giảng, câu kiểm tra đã chấm): đánh dấu đã ghi, không gọi AI.

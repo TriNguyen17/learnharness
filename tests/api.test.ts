@@ -12,6 +12,7 @@ import { loadProfile, saveProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings } from "../server/store/settings";
 import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
+import { computeCalibration } from "../shared/grading";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
 
@@ -248,7 +249,7 @@ test("GET/PUT /api/settings round-trip; PUT rejects an unknown method id", async
 
 test("GET /api/profile → { profile: null, calibration } initially; PUT edits summary, traits, teachingAdjustments", async () => {
   const t = await setup();
-  expect(await (await t.app.request("/api/profile")).json()).toEqual({ profile: null, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } });
+  expect(await (await t.app.request("/api/profile")).json()).toEqual({ profile: null, calibration: computeCalibration([]) });
   const edit = { summary: "Tôi thích ví dụ", traits: [{ dimension: "pace", label: "Nhịp", value: "25 phút", evidence: "tự ghi", confidence: "high" }], teachingAdjustments: ["Ví dụ trước"] };
   expect((await t.json("PUT", "/api/profile", edit)).status).toBe(200);
   const got = await (await t.app.request("/api/profile")).json();

@@ -1,4 +1,5 @@
 // Dựng các khối văn bản đưa vào prompt người dùng (user prompt) của từng lượt.
+import { MIN_CALIBRATION } from "../../shared/grading";
 import { topoOrder } from "../../shared/plan";
 import type { Source } from "../../shared/schemas";
 import type { Answer, Assessment, Calibration, LearnerProfile, Question, Session } from "../../shared/schemas";
@@ -20,7 +21,18 @@ export function formatMessages(s: Session): string {
 export function formatCalibration(c: Calibration): string {
   if (c.answered === 0 || c.gap === null) return "";
   const lines = [`Độ lệch tự tin (${c.answered} câu đã chấm): tự tin trung bình ${c.avgConfidence}%, tỉ lệ đúng ${c.accuracy}%.`];
+  if (c.answered < MIN_CALIBRATION) return lines[0];
   if (c.gap > 15) lines.push("Cảnh báo: cảm giác hiểu chưa chắc là hiểu. Người học hay tự tin hơn mức đúng; hãy kiểm tra kỹ trước khi đi tiếp.");
+  let largest = 15, detail = "";
+  for (const b of c.bins ?? []) {
+    if (b.answered < 5 || b.avgConfidence === null || b.accuracy === null) continue;
+    // Làm tròn như số hiển thị: 71.4 − 56.4 ra 15.000000000000007, không được tính là lệch quá 15.
+    const gap = Math.round(Math.abs(b.avgConfidence - b.accuracy) * 10) / 10;
+    if (gap <= largest) continue;
+    largest = gap;
+    detail = `Khoảng tự tin ${b.from}–${b.to}% (${b.answered} câu): tự tin trung bình ${b.avgConfidence}%, tỉ lệ đúng ${b.accuracy}%.`;
+  }
+  if (detail) lines.push(detail);
   return lines.join("\n");
 }
 

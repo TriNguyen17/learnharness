@@ -1,5 +1,6 @@
 import { CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { MIN_CALIBRATION } from "../../../shared/grading";
 import type { Calibration, LearnerProfile, ProfileDimension } from "../../../shared/schemas";
 import { api } from "../api";
 import { ErrorNote } from "../components/ErrorNote";
@@ -14,9 +15,11 @@ import { useLibrary } from "../library";
 import { go } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
+  const needMore = `Cần ít nhất ${MIN_CALIBRATION} câu đã chấm để nhận xét.`;
   if (!c.answered || c.avgConfidence === null || c.accuracy === null) {
-    return <p className="text-sm text-muted">Trả lời thêm vài câu có chấm điểm để app so độ tự tin của bạn với kết quả thật.</p>;
+    return <p className="text-sm text-muted">{needMore}</p>;
   }
+  const bins = c.bins?.filter((b) => b.answered > 0) ?? [];
   const over = (c.gap ?? 0) > 15, under = (c.gap ?? 0) < -15;
   return (
     <div className="flex flex-col gap-4">
@@ -26,9 +29,33 @@ function CalibrationCard({ c }: { c: Calibration }) {
           <div className="h-2 rounded-full bg-raised"><div className={`h-2 rounded-full ${x.color}`} style={{ width: `${x.v}%` }} /></div>
         </div>
       ))}
+      {bins.length > 0 && (
+        <table className="w-full text-right text-sm tabular-nums">
+          <thead className="text-muted">
+            <tr>
+              <th scope="col" className="py-1.5 text-left">Khoảng tự tin</th>
+              <th scope="col">Số câu</th>
+              <th scope="col">Tỉ lệ đúng</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bins.map((b) => (
+              <tr key={b.from} className="border-t border-line">
+                <th scope="row" className="py-1.5 text-left font-normal">{b.from}–{b.to}%</th>
+                <td>{b.answered}</td>
+                <td>{b.accuracy === null ? "—" : `${b.accuracy}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <p className="text-sm text-muted">
-        {over ? "Bạn hay tự tin hơn mức mình thực sự biết. Cảm giác hiểu chưa chắc là hiểu: hãy thử giải thích lại trước khi chọn." : under ? "Bạn biết nhiều hơn mình nghĩ. Cứ tin vào suy luận của mình hơn." : "Độ tự tin của bạn khá sát với kết quả thật."}
-        {" "}Dựa trên {c.answered} câu.
+        {c.answered < MIN_CALIBRATION ? needMore : (
+          <>
+            {over ? "Bạn hay tự tin hơn mức mình thực sự biết. Cảm giác hiểu chưa chắc là hiểu: hãy thử giải thích lại trước khi chọn." : under ? "Bạn biết nhiều hơn mình nghĩ. Cứ tin vào suy luận của mình hơn." : "Độ tự tin của bạn khá sát với kết quả thật."}
+            {" "}Dựa trên {c.answered} câu.
+          </>
+        )}
       </p>
     </div>
   );
@@ -100,6 +127,13 @@ export function Profile() {
         <ErrorNote message={error} />
         {loaded && !profile && (
           <Card><CardContent className="pt-6 text-muted">Chưa có hồ sơ. Bấm "Bắt đầu phỏng vấn" để AI hỏi khoảng 10 phút về cách bạn học.</CardContent></Card>
+        )}
+        {/* Độ tự tin tính từ các buổi đã học, không cần hồ sơ. */}
+        {loaded && !profile && !!calibration?.answered && (
+          <Card className="max-w-[500px]">
+            <CardHeader><CardTitle>Độ tự tin so với thực tế</CardTitle></CardHeader>
+            <CardContent><CalibrationCard c={calibration} /></CardContent>
+          </Card>
         )}
         {profile && (
           <div className="grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-6">

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatAnswer, formatMaterials, formatProfile } from "../server/agents/context";
+import { formatAnswer, formatCalibration, formatMaterials, formatProfile } from "../server/agents/context";
 import { buildSystemPrompt } from "../server/agents/prompts";
 import { METHODS } from "../server/methods/catalog";
 import { METHOD_IDS, type LearnerProfile } from "../shared/schemas";
@@ -33,6 +33,27 @@ test("buildSystemPrompt('profiler', all) contains no method card", async () => {
   const p = await buildSystemPrompt("profiler", [...METHOD_IDS]);
   expect(p).toContain("# Vai trò của bạn: phỏng vấn");
   for (const id of METHOD_IDS) expect(p).not.toContain(METHODS[id].idea);
+});
+
+test("formatCalibration chỉ cảnh báo từ 10 câu đã chấm", () => {
+  const bin = { from: 90, to: 100, answered: 5, avgConfidence: 95, accuracy: 40 };
+  const cal = { answered: 10, avgConfidence: 85, accuracy: 60, gap: 25, bins: [bin] };
+  const few = formatCalibration({ ...cal, answered: 9, accuracy: 45, gap: 40 });
+  expect(few).not.toContain("Cảnh báo");
+  expect(few).not.toContain("90–100%");
+  expect(formatCalibration(cal)).toContain("Cảnh báo");
+});
+
+test("formatCalibration chỉ nêu khoảng lệch nhất có ít nhất 5 câu và lệch quá 15 điểm", () => {
+  const cal = { answered: 10, avgConfidence: 57.5, accuracy: 60, gap: -2.5 };
+  const high = { from: 90, to: 100, answered: 5, avgConfidence: 95, accuracy: 20 };
+  const low = { from: 0, to: 39, answered: 5, avgConfidence: 20, accuracy: 100 };
+  const prompt = formatCalibration({ ...cal, bins: [high, low] });
+  expect(prompt).toContain("0–39%");
+  expect(prompt).not.toContain("90–100%");
+  expect(formatCalibration({ ...cal, bins: [high] })).toContain("90–100%");
+  expect(formatCalibration({ ...cal, bins: [{ ...high, answered: 4 }] })).toBe(formatCalibration(cal));
+  expect(formatCalibration({ ...cal, bins: [{ ...high, accuracy: 80 }] })).toBe(formatCalibration(cal));
 });
 
 test("formatProfile: '' for null; includes summary, adjustments and the warning 'cảm giác hiểu chưa chắc là hiểu' when gap > 15", () => {
@@ -80,4 +101,9 @@ test("each teacher turn gets only the method cards that fit what it does, among 
   expect(onlyFeynman).toEqual(["feynman"]);
   // Không nói lượt nào: như trước, mọi thẻ khớp vai.
   expect((await cards(undefined)).length).toBeGreaterThan(10);
+});
+
+test("formatCalibration: a band exactly 15 points off (after rounding) is not named", () => {
+  const cal = { answered: 10, avgConfidence: 57.5, accuracy: 60, gap: -2.5 };
+  expect(formatCalibration({ ...cal, bins: [{ from: 40, to: 69, answered: 7, avgConfidence: 56.4, accuracy: 71.4 }] })).toBe(formatCalibration(cal));
 });
