@@ -13,6 +13,7 @@ import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import { SubjectStore } from "../server/store/subjects";
 import type { Claim } from "../shared/graph";
+import { recentOk } from "../shared/graph";
 
 const claim = (id: string, text: string, ev: [number, number], subjectId: string | null = "m"): Claim => ({
   id, text, kind: "concept", subjectId, sources: [{ sessionId: "old", nodeId: null, eventId: null }], evidence: { correct: ev[0], total: ev[1] },
@@ -81,7 +82,8 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice).toMatchObject({ level: 3, solved: 1, attempts: 1 });
   expect(t.engine.calls.at(-1)!.prompt).toContain("2x cos(x^2)");
   let g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 4, recent: [true] });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 4 });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence.recent!.map(recentOk)).toEqual([true]);
   // Bài đã giải xong thì không nhận thêm lời giải hay câu trả lời, kẻo tính điểm hai lần.
   await expect(t.orch.submit(s.id, { type: "practice_attempt", text: "lại lần nữa", wantHint: false })).rejects.toBeInstanceOf(InputError);
   await expect(t.orch.submit(s.id, { type: "practice_solution" })).rejects.toBeInstanceOf(InputError);
@@ -95,7 +97,8 @@ test("practice: weakest claims of the subject are picked; solving updates level 
   expect(s.practice?.level).toBe(2);
   expect(s.events.at(-1)).toMatchObject({ type: "coach", verdict: "gave_up", solution: "Lời giải đầy đủ" });
   g = await t.graph.load();
-  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 5, recent: [true, false], log: [{ source: "practice", result: "correct" }, { source: "practice", result: "incorrect" }] });
+  expect(g.claims.find((c) => c.id === "c2")!.evidence.recent!.map(recentOk)).toEqual([true, false]);
+  expect(g.claims.find((c) => c.id === "c2")!.evidence).toMatchObject({ correct: 2, total: 5, log: [{ source: "practice", result: "correct" }, { source: "practice", result: "incorrect" }] });
 
   t.queue.push({ action: { kind: "finish", summary: "Bạn vững quy tắc chuỗi", project: "Viết hàm tính đạo hàm số" } });
   await t.orch.submit(s.id, { type: "practice_end" });
@@ -284,7 +287,7 @@ test("a retried exercise result that the AI graded differently replaces the firs
   await t.orch.recordEvidence(["c2"], false, "practice:e1");
   let e = await c2();
   expect([e.correct, e.total]).toEqual([before.correct, before.total + 1]);
-  expect(e.recent?.at(-1)).toBe(false);
+  expect(recentOk(e.recent!.at(-1)!)).toBe(false);
   // Thử lại lần nữa với cùng kết quả: không cộng thêm.
   await t.orch.recordEvidence(["c2"], false, "practice:e1");
   e = await c2();
@@ -394,7 +397,7 @@ test("a card result written late takes its place in the recent window by when it
   await t.orch.recordEvidence(["c2"], false, "practice:p5", { source: "practice", hintsUsed: 0, at: "2026-12-16T00:00:00.000Z" });
   // Lần ôn sai trước cả năm bài luyện, ghi nốt sau cùng.
   await t.orch.recordEvidence(["c2"], false, "card:x:1", { source: "review", hintsUsed: 0, at: "2026-12-09T00:00:00.000Z" });
-  expect((await ev()).recent!.slice(-7)).toEqual([false, true, true, true, true, true, false]);
+  expect((await ev()).recent!.slice(-7).map(recentOk)).toEqual([false, true, true, true, true, true, false]);
 });
 
 test("a finished exercise reports how many hints the learner asked for on it", () => {
@@ -470,4 +473,27 @@ test("the coach's full solution is reviewed before the learner reads it", async 
   await t.orch.idle(s.id);
   s = (await t.sessions.load(s.id))!;
   expect(s.events.findLast((e) => e.type === "coach")).toMatchObject({ verdict: "gave_up", solution: "$(\\sin(x^2))' = 2x\\cos(x^2)$", review: { status: "fixed", issues: [{ quote: "\\cos(x^2)" }] } });
+});
+
+test("R40-06: re-grading an old exercise changes that exercise's place in the recent window, not the latest opposite result", async () => {
+  const t = await setup();
+  const ev = async () => (await t.graph.load()).claims.find((c) => c.id === "c2")!.evidence;
+  const results = [true, true, false, false, true];
+  for (const [i, ok] of results.entries()) await t.orch.recordEvidence(["c2"], ok, `practice:r${i}`, { source: "practice", hintsUsed: 0, at: `2026-12-1${i}T00:00:00.000Z` });
+  // Bài r2 được chấm lại thành đúng (thử lại sau lỗi, AI chấm khác): chỉ vị trí của r2 đổi.
+  await t.orch.recordEvidence(["c2"], true, "practice:r2", { source: "practice", hintsUsed: 0, at: "2026-12-12T00:00:00.000Z" });
+  expect((await ev()).recent!.slice(-5).map(recentOk)).toEqual([true, true, true, false, true]);
+});
+
+test("R40-06: a session result written late takes its place by when it was done", async () => {
+  const { mergeExtraction } = await import("../server/graph");
+  const recent = ["2026-12-11", "2026-12-12", "2026-12-13"].map((d, i) => ({ ok: true, at: `${d}T00:00:00.000Z`, op: `practice:x${i}` }));
+  const g = { version: 1 as const, claims: [{ id: "c1", text: "Đạo hàm của x² là 2x", kind: "fact" as const, subjectId: null, sources: [], evidence: { correct: 3, total: 3, recent }, createdAt: "t", updatedAt: "t" }], edges: [] };
+  // Buổi ôn làm ngày 10, sai; ghi vào đồ thị muộn.
+  const r = mergeExtraction(g, {
+    sessionId: "s-old",
+    claims: [{ key: "k1", text: "Đạo hàm của x² là 2x", kind: "fact", nodeId: "a", eventId: null, evidence: { correct: 0, total: 1, log: [{ source: "check", hintsUsed: 0, result: "incorrect", at: "2026-12-10T00:00:00.000Z" }] }, note: null }],
+    same: [], inferences: [],
+  } as never, null, "2026-12-15T00:00:00.000Z", () => "new");
+  expect(r.graph.claims[0].evidence.recent!.map(recentOk)).toEqual([false, true, true, true]);
 });

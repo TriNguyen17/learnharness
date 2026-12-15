@@ -1,5 +1,5 @@
 // Gộp kết quả trích của một buổi học vào đồ thị chung.
-import { LOG_KEEP, RECENT_KEEP, SOLID_RATIO, appendLog, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type EvidenceEntry, type GraphData } from "../shared/graph";
+import { LOG_KEEP, SOLID_RATIO, addRecent, appendLog, inferenceKey, inferencesOf, wouldCycle, type Claim, type ClaimKind, type Edge, type EvidenceEntry, type GraphData } from "../shared/graph";
 /**
  * Khóa nhận diện hai câu mệnh đề là một: chỉ chuẩn hóa Unicode (NFC) và khoảng trắng; giữ dấu tiếng Việt ("ma" khác "má") và
  * chữ hoa/thường ở mọi chỗ ("A là ma trận" khác "a là ma trận", "MW" khác "mW", "$A$" khác "$a$"). Trùng ý mà khác chữ (kể cả
@@ -23,6 +23,9 @@ export type Extraction = {
    */
   nodeEvidence?: { nodeId: string; correct: number; total: number; log?: EvidenceEntry[] }[];
 };
+
+/** Lúc làm của một kết quả buổi học: mục mới nhất trong lịch sử bằng chứng của nó, không có thì lúc ghi. */
+const lastAt = (log: EvidenceEntry[] | undefined, fallback: string): string => (log?.length ? log.reduce((m, e) => (Date.parse(e.at) > Date.parse(m) ? e.at : m), log[0].at) : fallback);
 
 /** Trả đồ thị mới (không sửa đồ thị cũ), số mệnh đề thêm mới và các id bị đụng tới. */
 export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string | null, now: string, newId: () => string): { graph: GraphData; added: number; touched: string[] } {
@@ -57,7 +60,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       // không ghi vào recent thì mastery() bỏ qua kết quả buổi ôn khi mệnh đề đã có ≥ 3 lần kiểm tra gần đây.
       // Tạo mảng mới, không sửa mảng của đồ thị cũ.
       if (n.evidence.total > 0) {
-        hit.evidence.recent = [...(hit.evidence.recent ?? []), n.evidence.correct / n.evidence.total >= SOLID_RATIO].slice(-RECENT_KEEP);
+        hit.evidence.recent = addRecent(hit.evidence.recent, { ok: n.evidence.correct / n.evidence.total >= SOLID_RATIO, at: lastAt(n.evidence.log, now) });
       }
       hit.updatedAt = now;
       applied.add(mark(hit.id, n.nodeId, n.note));
@@ -83,7 +86,7 @@ export function mergeExtraction(g: GraphData, x: Extraction, subjectId: string |
       c.evidence.total += ne.total;
       const log = appendLog(c.evidence.log, ne.log);
       if (log) c.evidence.log = log;
-      c.evidence.recent = [...(c.evidence.recent ?? []), ne.correct / ne.total >= SOLID_RATIO].slice(-RECENT_KEEP);
+      c.evidence.recent = addRecent(c.evidence.recent, { ok: ne.correct / ne.total >= SOLID_RATIO, at: lastAt(ne.log, now) });
       c.updatedAt = now;
       touched.add(c.id);
     }

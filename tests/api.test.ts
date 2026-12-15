@@ -16,6 +16,7 @@ import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
 import { computeCalibration } from "../shared/grading";
 import type { Session } from "../shared/schemas";
 import { choiceQ, makeSession } from "./helpers";
+import { recentOk } from "../shared/graph";
 
 async function setup(responder: (req: EngineRequest) => unknown = () => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }), now?: () => string) {
   const dir = await mkdtemp(join(tmpdir(), "lh-api-"));
@@ -785,7 +786,8 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   // Tab A chấm Dễ; tab B (cùng trạng thái) chấm Quên và bị từ chối: đồ thị giữ kết quả của A.
   expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 4, reps: 0 })).status).toBe(200);
   expect((await t.json("POST", `/api/cards/${card.id}/review`, { rating: 1, reps: 0 })).status).toBe(409);
-  expect(await evidence()).toMatchObject({ correct: 1, total: 1, recent: [true] });
+  expect(await evidence()).toMatchObject({ correct: 1, total: 1 });
+  expect((await evidence()).recent!.map(recentOk)).toEqual([true]);
   // Lần chấm sau: ghi đồ thị lỗi; người học tải lại trang (không gửi lại). Lần khởi động sau ghi nốt, đúng một lần.
   const real = t.orch.recordEvidence.bind(t.orch);
   t.orch.recordEvidence = (async () => { throw new Error("EBUSY: graph.json"); }) as typeof real;
@@ -794,7 +796,8 @@ test("a review's result reaches the graph exactly as graded: a refused grade fro
   expect((await evidence()).total).toBe(1);
   createApp({ orch: t.orch, dir: t.dir, hub: t.hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   await new Promise((r) => setTimeout(r, 200));
-  expect(await evidence()).toMatchObject({ correct: 1, total: 2, recent: [true, false] });
+  expect(await evidence()).toMatchObject({ correct: 1, total: 2 });
+  expect((await evidence()).recent!.map(recentOk)).toEqual([true, false]);
 });
 
 test("a card is not created for a claim that was deleted meanwhile, nor left in a subject deleted while it was being created", async () => {

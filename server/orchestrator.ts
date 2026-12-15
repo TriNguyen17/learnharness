@@ -25,7 +25,7 @@ import { readMaterial } from "./reader";
 import { deleteMaterialText, loadMaterialTexts, saveMaterialText } from "./store/materials";
 import type { SessionStore } from "./store/sessions";
 import { SubjectNotFound, SubjectStore, subjectOwner } from "./store/subjects";
-import { MAX_MISTAKE, OPS_KEEP, RECENT_KEEP, appendLog, claimLine, hasLesson, mastery, relatedClaims, type Claim, type EvidenceEntry } from "../shared/graph";
+import { MAX_MISTAKE, OPS_KEEP, addRecent, appendLog, regradeRecent, claimLine, hasLesson, mastery, relatedClaims, type Claim, type EvidenceEntry } from "../shared/graph";
 import { extractor, hasNewToGraph } from "./agents/extractor";
 import { mergeExtraction } from "./graph";
 import { GraphStore } from "./store/graph";
@@ -207,16 +207,10 @@ export class Orchestrator {
         }
         if (!flip) {
           // recent theo lúc làm: kết quả ghi muộn (ôn thẻ ghi nốt) đứng trước các lần luyện, ôn làm sau nó.
-          const later = (ev.log ?? []).filter((e) => e.source !== "check" && Date.parse(e.at) > Date.parse(at)).length;
-          const recent = [...(ev.recent ?? [])];
-          recent.splice(Math.max(0, recent.length - later), 0, correct);
-          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent: recent.slice(-RECENT_KEEP), log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
+          const recent = addRecent(ev.recent, { ok: correct, at, ...(op ? { op } : {}) });
+          return { ...ev, correct: ev.correct + (correct ? 1 : 0), total: ev.total + 1, recent, log: appendLog(ev.log, [{ source: how.source, hintsUsed: how.hintsUsed, result, at, ...(mistake ? { mistake } : {}), ...(op ? { op } : {}) }]) };
         }
-        // shortcut: recent không mang mã thao tác, nên đổi lần gần nhất có kết quả ngược lại; có lần khác cùng mệnh đề xen giữa (hai
-        // tab luyện cùng lúc) thì đổi nhầm vị trí, số lần đúng vẫn đúng. Cần chính xác thì lưu recent kèm mã.
-        const recent = [...(ev.recent ?? [])];
-        const i = recent.lastIndexOf(!correct);
-        if (i >= 0) recent[i] = correct;
+        const recent = regradeRecent(ev.recent, op, correct);
         const log = [...(ev.log ?? [])];
         // Mục của chính lần ghi này; mục ghi trước khi có mã thì đoán là mục gần nhất cùng nguồn, chưa có mã, kết quả ngược lại.
         let j = log.findLastIndex((e) => e.op === op);
