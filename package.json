@@ -14,7 +14,8 @@
     "lint": "tools/lint/node_modules/.bin/eslint --config tools/lint/eslint.config.js --max-warnings 0 .",
     "lint:install": "npm ci --prefix tools/lint",
     "knip": "knip",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "eval": "tsx scripts/eval-hallucination.ts"
   },
   "author": "",
   "license": "UNLICENSED",
