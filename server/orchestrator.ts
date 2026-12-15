@@ -638,8 +638,9 @@ export class Orchestrator {
       cur = { ...cur, notes: marks };
       return { graph: cur, out: cur };
     });
-    await this.dropDeletedSubjects();
+    // Ghi note trước khi dọn môn: dọn môn lỗi thì các mệnh đề vừa nhập vẫn có note.
     this.exportClaimIds([...touched]);
+    await this.dropDeletedSubjects();
     return { added, touched: touched.size, notes: notes.length };
   }
 

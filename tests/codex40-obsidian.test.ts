@@ -1,5 +1,5 @@
 // Hồi quy cho các lỗi Obsidian trong lượt review Codex 40 mục (R40-xx).
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -121,4 +121,24 @@ test("R40-29: a claim note moved onto the profile note's name is not overwritten
   const txt = await readFile(target, "utf8");
   expect(txt).toContain("Mới");
   expect(txt).toContain("ghi chú riêng");
+});
+
+test("R40-03: when the notes folder cannot be created, the claims to export stay owed and are written on the next sync", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lh-sync40-"));
+  const vault = await mkdtemp(join(tmpdir(), "lh-vault40-"));
+  const graph = new GraphStore(dir);
+  await graph.change(() => ({ graph: { version: 1, claims: [A, B], edges: [{ from: A.id, to: B.id }], notes: {} }, out: null }));
+  const sync = new ObsidianSync({ dir, graph, cards: new CardStore(dir), vaultPath: async () => vault, sessions: async () => new Map() });
+  // Thư mục của app chỉ đọc: tạo thư mục Kiến thức lỗi EACCES.
+  await mkdir(join(vault, "LearnHarness"));
+  await chmod(join(vault, "LearnHarness"), 0o555);
+  await expect(sync.exportClaims([A.id])).rejects.toThrow();
+  const state = JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8"));
+  expect(state.dirty).toEqual(expect.arrayContaining([A.id, B.id]));
+  await chmod(join(vault, "LearnHarness"), 0o755);
+  const st = await sync.pull();
+  expect(st.errors).toEqual([]);
+  const files = await readdir(join(vault, "LearnHarness", "Kiến thức"));
+  expect(files.filter((f) => f.endsWith(".md"))).toHaveLength(2);
+  expect(JSON.parse(await readFile(join(dir, "obsidian-sync.json"), "utf8")).dirty).toEqual([]);
 });

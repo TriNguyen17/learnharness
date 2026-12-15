@@ -640,10 +640,20 @@ export class ObsidianSync implements Exporter {
       if (!vault || !ids.length) return;
       const st = await this.loadFor(vault).catch(async (e) => { await this.remember({ claims: ids }); throw e; });
       const errors: string[] = [];
-      const pulled = await this.pullClaims(vault, st, errors);
-      await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
-      if (errors.length) st.errors = errors;
-      await this.save(st);
+      // Ghi nợ trước mọi thao tác với vault (kể cả hàng xóm, cần ghi lại link): lỗi ở bước nào thì lượt sau vẫn ghi nốt.
+      const g = await this.d.graph.load();
+      const near = g.edges.filter((e) => ids.includes(e.from) || ids.includes(e.to)).flatMap((e) => [e.from, e.to]);
+      st.dirty = [...new Set([...st.dirty, ...[...ids, ...near].filter((id) => !st.pendingDeletes.includes(id))])];
+      try {
+        const pulled = await this.pullClaims(vault, st, errors);
+        await this.writeRound(vault, st, once(this.d.sessions), errors, pulled, ids);
+      } catch (e) {
+        errors.push(`Chưa ghi được note mệnh đề: ${(e as Error).message}. Sẽ thử lại.`);
+        throw e;
+      } finally {
+        if (errors.length) st.errors = errors;
+        await this.save(st);
+      }
     });
   }
 
@@ -1018,12 +1028,14 @@ export class ObsidianSync implements Exporter {
     const exact = opts.exact ?? [];
     if (!ids.length && !exact.length) return;
     const dir = join(vault, DIR, KNOWLEDGE);
-    await mkdir(dir, { recursive: true });
     const g = await this.d.graph.load();
     const want = new Set([...ids, ...exact]);
     for (const e of g.edges) if (ids.includes(e.from) || ids.includes(e.to)) want.add(e.from).add(e.to);
-    const dirty = new Set(st.dirty);
-    for (const id of opts.skip ?? []) if (want.delete(id)) dirty.add(id);
+    // Mọi note sắp ghi vào nợ trước; ghi xong note nào mới bỏ note đó ra (tạo thư mục lỗi thì vẫn còn nợ cả).
+    const dirty = new Set([...st.dirty, ...[...want].filter((id) => !st.pendingDeletes.includes(id))]);
+    st.dirty = [...dirty];
+    for (const id of opts.skip ?? []) want.delete(id);
+    await mkdir(dir, { recursive: true });
     // Tên file cố định sau lần ghi đầu: câu mệnh đề đổi thì note vẫn giữ tên (câu mới vào aliases), link trong ghi chú
     // riêng của người học không bị gãy. Mệnh đề chưa có note thì đặt tên theo câu hiện tại.
     const fileOf = (x: Claim) => st.claims[x.id]?.file ?? claimFileName(x);
