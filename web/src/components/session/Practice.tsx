@@ -58,7 +58,7 @@ export function PracticeDock({ s, send, busy }: { s: Session; send: (i: LearnerI
     return (
       <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-5">
         <p className="flex-1 text-[13.5px] text-muted">{last.verdict === "solved" ? "Giải được rồi. Làm tiếp một bài khó hơn?" : "Đọc kỹ lời giải ở trên, rồi thử một bài tương tự."}</p>
-        <Button disabled={busy} onClick={() => send({ type: "practice_end" })}><Flag />Kết thúc buổi luyện</Button>
+        <Button disabled={busy} onClick={() => send({ type: "practice_end", exerciseId: current })}><Flag />Kết thúc buổi luyện</Button>
         <Button variant="primary" disabled={busy} onClick={() => send({ type: "practice_next", exerciseId: current })}><SkipForward />Bài tiếp theo</Button>
       </div>
     );

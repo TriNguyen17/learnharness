@@ -619,7 +619,15 @@ export function createApp(d: AppDeps): Hono {
     return c.json(await d.orch.addMaterial(c.req.param("id"), m), 201);
   });
   app.delete("/api/sessions/:id/materials/:mid", async (c) => c.json(await d.orch.removeMaterial(c.req.param("id"), c.req.param("mid"))));
-  app.post("/api/sessions/:id/input", async (c) => c.json(await d.orch.submit(c.req.param("id"), await body(c, LearnerInput)), 202));
+  app.post("/api/sessions/:id/input", async (c) => {
+    const input = await body(c, LearnerInput);
+    // Thao tác luyện tập phải nói rõ bài người học đang thấy: trang bản cũ (không gửi) thì không đoán, kẻo tính nhầm sang bài
+    // mới mà tab khác vừa mở.
+    if (input.type.startsWith("practice_") && !("exerciseId" in input && input.exerciseId)) {
+      throw new ConflictError("Trang đang mở là bản cũ của app. Tải lại trang rồi làm tiếp nhé.");
+    }
+    return c.json(await d.orch.submit(c.req.param("id"), input), 202);
+  });
   app.post("/api/sessions/:id/abort", async (c) => {
     await d.orch.abort(c.req.param("id"));
     return c.body(null, 204);

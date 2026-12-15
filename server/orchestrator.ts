@@ -818,6 +818,7 @@ export class Orchestrator {
         return this.start(s, "coach", "exercise");
       case "practice_end":
         if (s.kind !== "practice" || s.phase !== "practice") throw new InputError("Buổi này không phải buổi luyện tập đang mở.");
+        this.sameExercise(s, input.exerciseId);
         return this.start(s, "coach", "practice_finish");
     }
   }
