@@ -1,5 +1,5 @@
 import { CheckCircle2, Loader2, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { cn } from "../lib/cn";
 import { askConfirm } from "./ConfirmDialog";
@@ -19,10 +19,14 @@ export function PromptEditor() {
   const [err, setErr] = useState<string | null>(null);
   const refresh = () => api.prompts().then(setList).catch((e) => setErr((e as Error).message));
   useEffect(() => { void refresh(); }, []);
+  // Mỗi lần mở một mã: mở prompt A rồi B nhanh, A về sau thì bỏ.
+  const opening = useRef(0);
   const open = async (name: string) => {
     if (cur && text !== cur.text && !(await askConfirm("Bỏ các chỗ chưa lưu trong prompt đang sửa?", { confirmLabel: "Bỏ" }))) return;
+    const g = ++opening.current;
     try {
       const p = await api.prompt(name);
+      if (g !== opening.current) return;
       setCur(p);
       setText(p.text);
       setSaved(false);
@@ -32,10 +36,12 @@ export function PromptEditor() {
   const act = async (fn: () => Promise<P>) => {
     setBusy(true);
     setErr(null);
+    const before = text;
     try {
       const p = await fn();
       setCur(p);
-      setText(p.text);
+      // Người học gõ thêm trong lúc lưu: giữ chữ đang gõ (vẫn là thay đổi chưa lưu), không thay bằng bản server trả về.
+      setText((t) => (t === before ? p.text : t));
       setSaved(true);
       void refresh();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }

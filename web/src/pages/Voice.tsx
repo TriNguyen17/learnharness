@@ -31,7 +31,13 @@ export function VoicePage({ id }: { id: string }) {
     if (sent.current) return;
     sent.current = true;
     rec.current?.stop();
-    await post(id, value).catch(() => {});
+    // Gửi chữ không được (server bận, mất kết nối): giữ cửa sổ và chữ để bấm Gửi lại, không đóng mất câu vừa nói.
+    const ok = await post(id, value).then((r) => r.ok, () => false);
+    if (!ok && value !== null) {
+      sent.current = false;
+      setError("Chưa gửi được chữ về app. Bấm Gửi để thử lại.");
+      return;
+    }
     window.close();
   };
 
