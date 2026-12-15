@@ -12,7 +12,8 @@
     "web/src/**/*.{ts,tsx}",
     "scripts/**/*.ts",
     "desktop/**/*.cjs",
-    "e2e/**/*.ts"
+    "e2e/**/*.ts",
+    "evals/**/*.ts"
   ],
   "ignore": [
     "web/src/components/ui/**"
