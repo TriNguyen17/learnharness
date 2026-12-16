@@ -189,8 +189,7 @@ const MEDIA = found("media", "âm thanh/video");
  */
 async function binaryFormat(bytes: Uint8Array, text: boolean): Promise<Detected | string | null> {
   const bin = !text;
-  // Chuẩn PDF cho phép vài byte rác trước "%PDF-" (trong 1 KB đầu); file chữ nhắc tới "%PDF-" thì không tính.
-  if (at(bytes, "%PDF-") || (bin && ascii(bytes, 0, 1024).includes("%PDF-"))) return found("pdf", "PDF");
+  if (at(bytes, "%PDF-")) return found("pdf", "PDF");
   if (at(bytes, [0x89, 0x50, 0x4e, 0x47])) return found("png", "ảnh PNG");
   if (at(bytes, [0xff, 0xd8, 0xff])) return found("jpeg", "ảnh JPEG");
   if (bin && (at(bytes, "GIF87a") || at(bytes, "GIF89a"))) return found("gif", "ảnh GIF");
@@ -221,6 +220,9 @@ async function binaryFormat(bytes: Uint8Array, text: boolean): Promise<Detected 
     (bytes[0] === 0x47 && bytes[188] === 0x47 && bytes[376] === 0x47)) return MEDIA;
   if (at(bytes, "\x7fELF") || at(bytes, "MZ")) return "chương trình, không phải tài liệu";
   if (at(bytes, "SQLite format 3\0")) return "cơ sở dữ liệu, không phải tài liệu";
+  // Chuẩn PDF cho phép vài byte rác trước "%PDF-" (trong 1 KB đầu). Xét sau mọi chữ ký khác: zip không nén hay tar có PDF là
+  // file đầu tiên cũng chứa "%PDF-" trong 1 KB đầu. File chữ nhắc tới "%PDF-" thì không tính (đã trả null ở trên).
+  if (ascii(bytes, 0, 1024).includes("%PDF-")) return found("pdf", "PDF");
   return null;
 }
 
