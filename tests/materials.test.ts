@@ -372,6 +372,12 @@ test("a comment that mentions <script> or <style> without closing it drops nothi
   expect(htmlToText(`<a ${"b".repeat(9_000_000)}`).length).toBeGreaterThan(8_000_000);
 }, 30_000);
 
+test("a Turkish İ (two characters once lowercased) does not shift where comments and scripts are cut", async () => {
+  const { htmlToText } = await import("../server/materials");
+  const page = (n: number) => `<p>${"İ".repeat(n)}</p><!-- menu --><p>Bài một.</p><script>var a=1;</script><p>Đoạn hai.</p><script>goi(ma);</script><p>Đoạn ba.</p>`;
+  for (const n of [1, 8, 30, 200]) expect(htmlToText(page(n))).toBe(`${"İ".repeat(n)}\n\nBài một.\n\nĐoạn hai.\n\nĐoạn ba.\n\n`);
+});
+
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");

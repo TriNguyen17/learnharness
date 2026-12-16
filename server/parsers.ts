@@ -145,7 +145,8 @@ const TAG_NAME = /[A-Za-z][\w:-]*/y;
  * bỏ phần mở, giữ chữ phía sau. Vị trí đóng tìm được (hay "không còn") được nhớ, nên không tìm lại từ đầu cho mỗi lần mở.
  */
 function markup(h: string): string {
-  const lower = h.toLowerCase();
+  // Chỉ hạ A–Z (tên thẻ chỉ có các chữ đó): toLowerCase đổi "İ" thành 2 ký tự, làm lệch mọi vị trí dùng để cắt h.
+  const lower = h.replace(/[A-Z]+/g, (s) => s.toLowerCase());
   const found = new Map<string, { at: number; end: number } | null>();
   const closing = (key: string, from: number, end: (at: number) => number): { at: number; end: number } | null => {
     const known = found.get(key);
