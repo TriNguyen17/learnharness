@@ -13,16 +13,29 @@ export const MIN_QUOTE = 15;
 export const MAX_QUOTES = 3;
 
 /**
- * Chuẩn hóa để so đoạn trích với tài liệu: chữ đọc từ PDF hay bị ngắt dòng, gạch nối mềm, dấu nháy cong. Không bỏ dấu
+ * Chuẩn hóa để so đoạn trích với tài liệu. Chữ đọc từ PDF hay có chữ ghép (ﬁ), chữ bị ngắt dòng bằng gạch nối, gạch nối mềm,
+ * dấu nháy cong, các loại gạch ngang và dấu "…": NFKC tách chữ ghép, "-" ở cuối dòng thì nối hai nửa chữ. Không bỏ dấu
  * tiếng Việt hay chữ số: đoạn trích đổi một chữ số là trích sai.
  */
 const quoteNorm = (t: string) =>
-  t.normalize("NFC").replace(/\u00ad/g, "").replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
+  t.normalize("NFKC").replace(/\u00ad/g, "").replace(/-[ \t]*\r?\n\s*/g, "").replace(/[‐‑‒–—―−]/g, "-").replace(/…/g, "...")
+    .replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** Tài liệu chứa nguyên văn đoạn trích (đã chuẩn hóa); null nếu không tài liệu nào có. */
 export function findQuote(materials: RoleContext["materials"], quote: string): string | null {
   const q = quoteNorm(quote);
   return materials.find((m) => quoteNorm(m.text).includes(q))?.meta.name ?? null;
+}
+
+/**
+ * Đoạn trích giữ lại: đủ dài và có nguyên văn trong tài liệu, tối đa MAX_QUOTES. Đoạn không kiểm được thì bỏ, không trả lượt
+ * về: trích dẫn là phần phụ, model chỉ có hai lần thử, trích lệch vài chữ hai lần không được làm mất cả bài giảng.
+ */
+function verifiedQuotes(materials: RoleContext["materials"], quotes: string[]): { text: string; material: string }[] {
+  return quotes.flatMap((q) => {
+    const material = q.trim().length >= MIN_QUOTE ? findQuote(materials, q) : null;
+    return material ? [{ text: q.trim(), material }] : [];
+  }).slice(0, MAX_QUOTES);
 }
 export const MATERIAL_BUDGET = 8000;
 /** Đoạn tài liệu gia sư đọc ở lượt này (theo bước đang dạy); reviewer đối chiếu với đúng các đoạn đó. */
@@ -287,15 +300,6 @@ export const teacher: Role<TeachTurn> = {
         if (!a.markdown.trim()) errs.push("markdown không được rỗng.");
         if (a.markdown.length > MAX_MARKDOWN) errs.push(`Bài giảng quá dài (${a.markdown.length} ký tự, tối đa ${MAX_MARKDOWN}). Hãy giảng một bước ngắn hơn.`);
         if (!a.stepSummary.trim()) errs.push("stepSummary không được rỗng.");
-        // Trích dẫn kiểm bằng code, không nhờ AI: đoạn nào không có nguyên văn trong tài liệu là bịa, bắt viết lại.
-        if (a.quotes.length && !ctx.materials.length) errs.push("quotes phải là [] : người học chưa tải tài liệu nào lên.");
-        else {
-          if (a.quotes.length > MAX_QUOTES) errs.push(`quotes tối đa ${MAX_QUOTES} đoạn.`);
-          for (const q of a.quotes) {
-            if (q.trim().length < MIN_QUOTE) errs.push(`quotes: đoạn "${q}" quá ngắn (tối thiểu ${MIN_QUOTE} ký tự); chép nguyên một câu hay một vế câu.`);
-            else if (!findQuote(ctx.materials, q)) errs.push(`quotes: đoạn "${q.slice(0, 120)}" không có nguyên văn trong tài liệu của người học. Chép đúng từng chữ từ mục "# Tài liệu của người học", hoặc bỏ đoạn đó.`);
-          }
-        }
         if (!out.check) errs.push("Lượt giảng cần check (ở gốc JSON, cạnh action) là câu kiểm tra.");
         else if (!a.isRepair && transferDue(s) && out.check.kind !== "open") errs.push("Câu vận dụng phải là câu mở (kind 'open').");
         else errs.push(...checkQuestion(out.check, "check"));
@@ -351,7 +355,8 @@ export const teacher: Role<TeachTurn> = {
           session: withEvents(ctx, s, [
             {
               type: "explanation", nodeId: a.nodeId, markdown: a.markdown, isRepair: a.isRepair, stepSummary: a.stepSummary, method: a.method, review: null,
-              ...(a.quotes.length ? { quotes: a.quotes.map((q) => ({ text: q.trim(), material: findQuote(ctx.materials, q) ?? "" })) } : {}),
+              // Trích dẫn kiểm bằng code, không nhờ AI: chỉ đoạn có nguyên văn trong tài liệu mới tới người học.
+              ...(() => { const quotes = verifiedQuotes(ctx.materials, a.quotes); return quotes.length ? { quotes } : {}; })(),
             },
             { type: "question", role: "check", nodeId: a.nodeId, dimension: null, question: check, ...(!a.isRepair && transferDue(s) ? { transfer: true } : {}) },
           ], { ...lm, pending: { role: "check", nodeId: a.nodeId, questions: [check] } }),
