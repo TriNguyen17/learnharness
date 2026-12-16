@@ -98,9 +98,27 @@ const tidyRows = (s: string) =>
 
 export async function pdfText(bytes: Uint8Array): Promise<string> {
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
-  const text = (await unpdfText(pdf, { mergePages: true })).text as string;
+  const pages = (await unpdfText(pdf, { mergePages: false })).text;
+  // Lớp chữ chỉ có dấu chìm của app scan hay số trang: coi như không có chữ, để nơi gọi đọc ảnh trang như bản scan.
+  if (stampOnly(pages)) return "";
+  // Gộp các trang như unpdf (mergePages: true).
+  const text = pages.join("\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n");
   const outline = await pdfOutline(pdf).catch(() => "");
   return outline && text.trim() ? withOutline(outline, text) : text;
+}
+
+/**
+ * PDF scan mà mỗi trang chỉ có số trang, hay gần như mọi trang cùng một dòng ngắn ("Scanned by CamScanner"): phần chữ thật nằm
+ * trong ảnh. Bỏ chữ số khi so để "… 1", "… 2" vẫn tính là cùng một dòng.
+ */
+function stampOnly(pages: string[]): boolean {
+  if (pages.length < 3) return false;
+  const norm = pages.map((p) => p.replace(/[\d\s]+/g, " ").trim().toLowerCase());
+  if (norm.every((p) => p === "")) return pages.some((p) => p.trim() !== "");
+  const counts = new Map<string, number>();
+  for (const p of norm) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const [top, n] = [...counts].sort((a, b) => b[1] - a[1])[0];
+  return top !== "" && top.length <= 80 && n >= 0.9 * pages.length;
 }
 
 type OutlineItem = { title: string; items?: OutlineItem[] };

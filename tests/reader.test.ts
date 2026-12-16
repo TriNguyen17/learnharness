@@ -1,4 +1,4 @@
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { expect, test, vi } from "vitest";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -44,6 +44,30 @@ test("a PDF without text is treated as a scan: first pages only, sent as a docum
   const att = seen[0].attachments![0];
   expect(att.mediaType).toBe("application/pdf");
   expect((await PDFDocument.load(Buffer.from(att.data, "base64"))).getPageCount()).toBe(MAX_SCAN_PAGES);
+});
+
+/** PDF mỗi trang chỉ có vài chữ in sẵn (dấu chìm của app scan, số trang): phần chữ thật nằm trong ảnh. */
+async function stampedPdf(pages: number, stamp: (i: number) => string): Promise<Uint8Array> {
+  const d = await PDFDocument.create();
+  const font = await d.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < pages; i++) d.addPage([200, 200]).drawText(stamp(i), { x: 10, y: 10, size: 8, font });
+  return d.save();
+}
+
+test("a scanned PDF whose only text is a watermark line or a page number on each page is still read as a scan", async () => {
+  for (const stamp of [() => "Scanned by CamScanner", (i: number) => `Scanned with CamScanner ${i + 1}`, (i: number) => `${i + 1}`]) {
+    const seen: EngineRequest[] = [];
+    const m = await readMaterial("scan.pdf", await stampedPdf(10, stamp), deps(seen));
+    expect(m.kind).toBe("scan");
+    expect(seen).toHaveLength(1);
+  }
+});
+
+test("a short PDF with real text on each page is read locally, not as a scan", async () => {
+  const seen: EngineRequest[] = [];
+  const m = await readMaterial("slides.pdf", await stampedPdf(4, (i) => ["Đạo hàm", "Giới hạn của tỉ số", "Quy tắc chuỗi", "Bài tập"][i].normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D")), deps(seen));
+  expect(m.kind).toBe("pdf");
+  expect(seen).toHaveLength(0);
 });
 
 test("an image over 5 MB that cannot be decoded for shrinking is refused before calling Claude", async () => {
