@@ -19,7 +19,7 @@
     "reports": "tsx scripts/reports.ts"
   },
   "author": "",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "private": true,
   "dependencies": {
