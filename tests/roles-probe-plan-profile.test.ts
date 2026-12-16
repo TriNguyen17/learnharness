@@ -223,3 +223,18 @@ test("profile_done.stoppedByLearner is false when the interview ends at the ques
   const early = makeSession({ kind: "profile", phase: "interview", learnerModel: "", events: asked.slice(0, 3) });
   expect(profiler.apply(ctx(early, { expect: "done" }), synth()).session.events.at(-1)).toMatchObject({ type: "profile_done", stoppedByLearner: true });
 });
+
+test("mergeProfile writes the AI's synthesis over the latest profile, keeping adjustments the learner added or removed during the turn and the latest experiments", async () => {
+  const { mergeProfile } = await import("../server/agents/profiler");
+  const exp = { id: "x" } as never;
+  const start = { version: 1 as const, updatedAt: "t0", interviewSessionId: null, summary: "cũ", traits: [], teachingAdjustments: ["a", "b"], experiments: [], adaptedAt: null };
+  // Trong lúc AI tổng hợp: người học gỡ "b", thêm "c", và bắt đầu một thử nghiệm.
+  const latest = { ...start, teachingAdjustments: ["a", "c"], experiments: [exp], adaptedAt: "t1" };
+  const synthesis = { summary: "mới", traits: [], teachingAdjustments: ["a", "b", "d"] };
+  expect(mergeProfile(start, latest, synthesis, "s1", "t2")).toEqual({
+    version: 1, updatedAt: "t2", interviewSessionId: "s1", experiments: [exp], adaptedAt: "t1",
+    summary: "mới", traits: [], teachingAdjustments: ["a", "d", "c"],
+  });
+  // Chưa có hồ sơ nào.
+  expect(mergeProfile(null, null, synthesis, "s1", "t2")).toMatchObject({ experiments: [], adaptedAt: null, teachingAdjustments: ["a", "b", "d"] });
+});

@@ -16,7 +16,7 @@ import { MediaJobs, type MediaProcessor } from "../server/media/jobs";
 import { readMedia, type Transcriber } from "../server/media/pipeline";
 import { buildTranscript, hms, speechChunks } from "../server/media/transcript";
 import { Orchestrator } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import type { Session } from "../shared/schemas";
@@ -229,7 +229,7 @@ async function api() {
   const hub = new SessionHub();
   const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter: null,
   });
   const media = new MediaJobs({ tmpDir: join(dir, "media-tmp"), process: async (_p, name) => ({ ...material(name), kind: name.endsWith(".mp4") ? "video" : "audio" }) });
@@ -277,6 +277,33 @@ test("a small audio file sent the ordinary way (for example inside a dropped fol
   const s = (await r.json()) as Session;
   expect(s.materials.map((m) => [m.name, m.kind])).toEqual([["ghi-am.mp3", "audio"], ["ghi-chu.md", "text"]]);
   await t.orch.idle(s.id);
+});
+
+test("waiting on a job with a signal that was already aborted cancels the job at once instead of transcribing to the end", async () => {
+  let ran = 0;
+  const { j } = await jobs(async (_p, name, _r, signal) => {
+    ran++;
+    await new Promise((res, rej) => { const t = setTimeout(res, 300); signal.addEventListener("abort", () => { clearTimeout(t); rej(signal.reason); }); });
+    return material(name);
+  });
+  const job = j.create("dai.mp3", await j.store(new Uint8Array([1])));
+  const t0 = Date.now();
+  await expect(j.wait(job.id, AbortSignal.abort())).rejects.toThrow("Đã hủy.");
+  expect(Date.now() - t0).toBeLessThan(250);
+  expect(ran).toBeLessThanOrEqual(1);
+});
+
+test("a new-session request whose client has already gone away creates no session, even after its files were read", async () => {
+  const t = await api();
+  const f = new FormData();
+  f.append("goal", "Nghe giảng");
+  f.append("goalType", "deep");
+  f.append("files", new File(["# Ghi chú"], "ghi-chu.md"));
+  const gone = new AbortController();
+  gone.abort();
+  await Promise.resolve(t.app.request(new Request("http://localhost/api/sessions", { method: "POST", body: f, signal: gone.signal }))).catch(() => null);
+  const list = (await (await t.app.request("/api/sessions")).json()) as unknown[];
+  expect(list).toHaveLength(0);
 });
 
 test("R40-07: an upload that cannot be deleted after its job does not stop the jobs queued behind it", async () => {

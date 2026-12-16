@@ -112,7 +112,7 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   if (!items.length) {
     if (!notices.length && !error) return null;
     return (
-      <div role="status" className="mx-6 mb-3 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
+      <div role="status" className="rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px] backdrop-blur">
         {notices.map((e) => <p key={e} className="text-bad">{e}</p>)}
         <ErrorNote message={error} />
       </div>
@@ -120,7 +120,7 @@ export function PendingDeletes({ onChanged }: { onChanged: () => void }) {
   }
   const all = items.map((x) => x.id);
   return (
-    <div role="status" className="mx-6 mb-3 rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px]">
+    <div role="status" className="rounded-lg border border-star/30 bg-star-dim px-4 py-3 text-[13px] backdrop-blur">
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <p className="font-medium text-bright">{items.length} mệnh đề đã bị xóa note trong Obsidian</p>

@@ -5,10 +5,14 @@ import { join } from "node:path";
 import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
 import { DEFAULT_MODEL } from "../../shared/session-model";
 
-/** Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai. */
+/**
+ * Biến môi trường cho tiến trình Claude Code con: bỏ biến của phiên Claude Code cha, tắt CLAUDE.md và connector claude.ai.
+ * Bỏ cả khóa API trong shell: có khóa thì Claude Code tính tiền API thay vì dùng gói thuê bao đã đăng nhập.
+ */
 export function childEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(env)) {
+    if (k === "ANTHROPIC_API_KEY" || k === "ANTHROPIC_AUTH_TOKEN") continue;
     if (k !== "CLAUDE_CODE_OAUTH_TOKEN" && /^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/.test(k)) continue;
     out[k] = v;
   }

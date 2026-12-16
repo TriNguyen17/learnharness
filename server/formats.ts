@@ -1,7 +1,7 @@
 // Nhận dạng định dạng tài liệu theo nội dung file (chữ ký đầu file, cấu trúc bên trong), không tin đuôi file: file .doc
 // thực ra là trang web, .xls thực ra là bảng HTML, file không đuôi… vẫn được đọc đúng. Đuôi file chỉ để phân biệt các
 // loại cùng là chữ thuần (code, notebook…) và để báo lỗi dễ hiểu khi nội dung không nhận ra được.
-import JSZip from "jszip";
+import { openZip } from "./archive";
 import { extname } from "node:path";
 import * as XLSX from "xlsx";
 import { type MaterialKind, fileKind, isAccepted, unsupportedReason } from "../shared/filetypes";
@@ -126,16 +126,19 @@ function textFormat(name: string, bytes: Uint8Array): Detected {
 // ——— Bên trong file nén zip (Office mới, OpenDocument, EPUB, iWork, XPS) ———
 
 async function zipFormat(bytes: Uint8Array): Promise<Detected> {
-  const zip = await JSZip.loadAsync(bytes).catch(() => null);
+  const z = await openZip(bytes).catch(() => null);
   // JSZip không mở được (zip hỏng, chia phần…): để 7-Zip thử như một file nén thường.
-  if (!zip) return found("archive", "file nén");
+  if (!z) return found("archive", "file nén");
+  const { zip } = z;
+  // Chỉ đọc vài file nhỏ để nhận dạng: có trần, file khai một đằng giải nén một nẻo thì coi như không có.
+  const small = (p: string) => z.text(p, 1024 * 1024).catch(() => null);
   const has = (p: string) => zip.file(p) !== null;
   if (has("word/document.xml")) return found("docx", "Word");
   if (has("ppt/presentation.xml") || zip.file(/^ppt\/slides\/slide\d+\.xml$/).length) return found("pptx", "PowerPoint");
   if (has("xl/workbook.xml") || has("xl/workbook.bin")) return found("sheet", "Excel");
-  const mime = (await zip.file("mimetype")?.async("string"))?.trim() ?? "";
+  const mime = (await small("mimetype"))?.trim() ?? "";
   // Có công cụ tạo EPUB bỏ sót file mimetype, nhưng mục lục META-INF/container.xml thì EPUB nào cũng có.
-  if (mime === "application/epub+zip" || (!mime && has("META-INF/container.xml") && /\.opf"/.test((await zip.file("META-INF/container.xml")!.async("string"))))) {
+  if (mime === "application/epub+zip" || (!mime && has("META-INF/container.xml") && /\.opf"/.test((await small("META-INF/container.xml")) ?? ""))) {
     return found("epub", "EPUB");
   }
   const odf = mime.match(/^application\/vnd\.(?:oasis\.opendocument|sun\.xml)\.([a-z]+)/)?.[1];
@@ -186,8 +189,7 @@ const MEDIA = found("media", "âm thanh/video");
  */
 async function binaryFormat(bytes: Uint8Array, text: boolean): Promise<Detected | string | null> {
   const bin = !text;
-  // Chuẩn PDF cho phép vài byte rác trước "%PDF-" (trong 1 KB đầu); file chữ nhắc tới "%PDF-" thì không tính.
-  if (at(bytes, "%PDF-") || (bin && ascii(bytes, 0, 1024).includes("%PDF-"))) return found("pdf", "PDF");
+  if (at(bytes, "%PDF-")) return found("pdf", "PDF");
   if (at(bytes, [0x89, 0x50, 0x4e, 0x47])) return found("png", "ảnh PNG");
   if (at(bytes, [0xff, 0xd8, 0xff])) return found("jpeg", "ảnh JPEG");
   if (bin && (at(bytes, "GIF87a") || at(bytes, "GIF89a"))) return found("gif", "ảnh GIF");
@@ -218,6 +220,9 @@ async function binaryFormat(bytes: Uint8Array, text: boolean): Promise<Detected 
     (bytes[0] === 0x47 && bytes[188] === 0x47 && bytes[376] === 0x47)) return MEDIA;
   if (at(bytes, "\x7fELF") || at(bytes, "MZ")) return "chương trình, không phải tài liệu";
   if (at(bytes, "SQLite format 3\0")) return "cơ sở dữ liệu, không phải tài liệu";
+  // Chuẩn PDF cho phép vài byte rác trước "%PDF-" (trong 1 KB đầu). Xét sau mọi chữ ký khác: zip không nén hay tar có PDF là
+  // file đầu tiên cũng chứa "%PDF-" trong 1 KB đầu. File chữ nhắc tới "%PDF-" thì không tính (đã trả null ở trên).
+  if (ascii(bytes, 0, 1024).includes("%PDF-")) return found("pdf", "PDF");
   return null;
 }
 

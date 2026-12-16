@@ -50,6 +50,31 @@ test("reviewSchedule: good review (≥70%) advances to 3 then 7 days; a bad revi
   expect(reviewSchedule([done("s1", at), active], at)[0].activeReviewId).toBe("r5");
 });
 
+test("a review is graded on its probe (recall) questions: 3 wrong probes then 7 right checks right after re-teaching is 0%, a failed review", () => {
+  const probe = (id: string, correct: boolean): SessionEvent[] => graded(id, correct).map((e) => (e.type === "question" ? { ...e, role: "probe", nodeId: null } : e));
+  const r = done("r1", day(at, 1), {
+    reviewOf: "s1", goalType: "review", gradeByProbe: true,
+    events: [...probe("p1", false), ...probe("p2", false), ...probe("p3", false), ...Array.from({ length: 7 }, (_, i) => graded(`c${i}`, true)).flat()],
+  });
+  expect(reviewAccuracy(r)).toBe(0);
+  expect(reviewSchedule([done("s1", at), r], at)[0]).toMatchObject({ step: 0, dueAt: day(at, 2) });
+  // Không có câu dò nào được chấm thì mới dựa vào câu kiểm tra.
+  const ungraded: SessionEvent[] = probe("p4", true).map((e) => (e.type === "answer" ? { ...e, correct: null } : e));
+  expect(reviewAccuracy({ ...r, events: [...ungraded, ...graded("c9", true)] })).toBe(100);
+});
+
+test("a review session made before probe grading (no gradeByProbe) keeps its old score from probes and checks together, so existing schedules do not move", () => {
+  const probe = (id: string, correct: boolean): SessionEvent[] => graded(id, correct).map((e) => (e.type === "question" ? { ...e, role: "probe", nodeId: null } : e));
+  const old = done("r1", day(at, 1), {
+    reviewOf: "s1", goalType: "review",
+    events: [...probe("p1", true), ...probe("p2", true), ...probe("p3", false), ...Array.from({ length: 4 }, (_, i) => graded(`c${i}`, true)).flat()],
+  });
+  expect(reviewAccuracy(old)).toBe(86);
+  expect(reviewSchedule([done("s1", at), old], at)[0]).toMatchObject({ step: 1, dueAt: day(at, 4) });
+  // Cùng các câu trả lời trong một buổi ôn mới: chấm theo câu dò, 2/3.
+  expect(reviewAccuracy({ ...old, gradeByProbe: true })).toBe(67);
+});
+
 test("reviewSchedule marks overdue items and sorts by dueAt", () => {
   const items = reviewSchedule([done("late", day(at, 2)), done("early", at)], day(at, 2.5));
   expect(items.map((i) => [i.sessionId, i.overdue])).toEqual([["early", true], ["late", false]]);
@@ -61,7 +86,7 @@ async function setup() {
   const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
   let n = 0;
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {},
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null),
     engineFor: () => engine, hub: new SessionHub(), exporter: null, newId: () => `id${++n}`,
   });
   return { sessions, engine, orch };
@@ -81,7 +106,7 @@ test("createReviewSession sets goalType review, reviewOf the chain root, and the
   }));
   const s = await t.orch.createReviewSession("root");
   await t.orch.idle(s.id);
-  expect(s).toMatchObject({ goalType: "review", reviewOf: "root", goal: "Ôn lại: Hiểu đạo hàm", phase: "probe" });
+  expect(s).toMatchObject({ goalType: "review", reviewOf: "root", goal: "Ôn lại: Hiểu đạo hàm", phase: "probe", gradeByProbe: true });
   const p = t.engine.calls[0].prompt;
   for (const x of ["# Buổi học gốc", "Độ dốc = tăng y / tăng x", "Đạo hàm của x² tại 3?", "tự tin 90%", "Chưa giải thích giới hạn", "Làm bài x³"]) expect(p).toContain(x);
   expect(p).not.toContain("Câu đúng không cần nhắc?");

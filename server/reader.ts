@@ -12,6 +12,7 @@ import { runStructured } from "./engines/structured";
 import type { Engine } from "./engines/types";
 import { prepareImage } from "./image";
 import { MAX_MATERIAL_CHARS, MaterialError, detectFormat, extractText } from "./materials";
+import { pdfOwnPages } from "./parsers";
 import { readJson, writeJsonAtomic } from "./store/files";
 
 export const MAX_SCAN_PAGES = 20;
@@ -92,7 +93,7 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
     return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: false, usage: r.usage };
   }
   try {
-    const r = await extractText(name, bytes, { signal: d.signal, detected: det });
+    const r = await extractText(name, bytes, { signal: d.signal, detected: det, ocr: true });
     return { name, ...r, usage: null };
   } catch (e) {
     if (det.format !== "pdf" || !(e instanceof MaterialError) || !/Không lấy được chữ/.test(e.message)) throw e;
@@ -113,5 +114,11 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
   }
   const note = total > MAX_SCAN_PAGES ? ` Đây là ${MAX_SCAN_PAGES} trang đầu của bản scan ${total} trang.` : ` Đây là bản scan ${total} trang.`;
   const r = await transcribeCached(name, { mediaType: "application/pdf", data: Buffer.from(send).toString("base64") }, bytes, note, d);
-  return { name, kind: "scan", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: total > MAX_SCAN_PAGES, usage: r.usage };
+  // Trang sau phần gửi đi mà có chữ thật (bản scan kèm vài trang đánh máy ở cuối): lấy chữ đó, không bỏ.
+  const own = total > MAX_SCAN_PAGES ? await pdfOwnPages(bytes).catch(() => [] as string[]) : [];
+  const rest = own.slice(MAX_SCAN_PAGES).flatMap((t, i) => (t ? [`### Trang ${MAX_SCAN_PAGES + i + 1}\n${t}`] : []));
+  const text = rest.length ? `${r.text}\n\n## Chữ có sẵn trong các trang sau trang ${MAX_SCAN_PAGES}\n\n${rest.join("\n\n")}` : r.text;
+  // Bị cắt: còn trang sau phần gửi đi mà chỉ có ảnh (hay không đọc được chữ của các trang đó).
+  const lost = total > MAX_SCAN_PAGES && (own.length < total || own.slice(MAX_SCAN_PAGES).some((t) => !t));
+  return { name, kind: "scan", text: text.slice(0, MAX_MATERIAL_CHARS), truncated: lost || text.length > MAX_MATERIAL_CHARS, usage: r.usage };
 }

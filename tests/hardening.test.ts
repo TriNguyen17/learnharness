@@ -35,7 +35,7 @@ async function orchWith(responder: () => unknown) {
   const dir = await mkdtemp(join(tmpdir(), "lh-hard-"));
   const sessions = new SessionStore(dir);
   const engine = new FakeEngine(responder);
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub: new SessionHub(), exporter: null });
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => engine, hub: new SessionHub(), exporter: null });
   return { dir, sessions, engine, orch };
 }
 
@@ -152,4 +152,11 @@ test("childEnv keeps CLAUDE_CODE_OAUTH_TOKEN but drops other parent-session vari
   expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("tok");
   expect(env.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
   expect(env.CLAUDECODE).toBeUndefined();
+});
+
+test("childEnv drops an Anthropic API key or auth token from the shell, so lessons run on the Claude subscription instead of billing the API", () => {
+  const env = childEnv({ ANTHROPIC_API_KEY: "sk-ant-x", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "tok", PATH: "/bin" });
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+  expect(env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: "tok", PATH: "/bin" });
 });

@@ -15,6 +15,7 @@ import { PracticeDock, PracticePanel } from "../components/session/Practice";
 import { BreakOverlay, FocusRitual, FocusTimer, RecallPrompt, useFocus, type FocusState } from "../components/Focus";
 import { QuestionDock, unsentAnswers, WrapupForm } from "../components/session/QuestionDock";
 import { askConfirm } from "../components/ConfirmDialog";
+import { useStoredState } from "../lib/stored";
 import { ReportCard } from "../components/session/ReportCard";
 import { Transcript } from "../components/session/Transcript";
 import { TurnStatus } from "../components/session/TurnStatus";
@@ -143,14 +144,15 @@ function Header({ s, calibration, connected, focus }: { s: Session; calibration:
   );
 }
 
-function PlanReview({ onAccept, onRevise, busy }: { onAccept: () => void; onRevise: (t: string) => void; busy: boolean }) {
-  const [text, setText] = useState("");
+function PlanReview({ id, onAccept, onRevise, busy }: { id: string; onAccept: () => void; onRevise: (t: string) => Promise<boolean>; busy: boolean }) {
+  // Góp ý đang viết giữ qua lúc rời trang; gửi được thì xóa, để lần duyệt lộ trình sau không hiện lại góp ý cũ.
+  const [text, setText, clearText] = useStoredState(`lh.draft.revise.${id}`, "");
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-2"><MapIcon className="size-4 text-star" /><p className="font-medium">Lộ trình ở cột bên phải. Bạn thấy hợp lý chưa?</p></div>
       <Textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Muốn sửa gì thì viết ở đây, ví dụ: bỏ bớt phần lịch sử, thêm ví dụ về lập trình" />
       <div className="flex justify-end gap-3">
-        <Button disabled={!text.trim() || busy} onClick={() => onRevise(text.trim())}><PencilLine />Yêu cầu sửa</Button>
+        <Button disabled={!text.trim() || busy} onClick={async () => { if (await onRevise(text.trim())) clearText(); }}><PencilLine />Yêu cầu sửa</Button>
         <Button variant="primary" size="lg" disabled={busy} onClick={onAccept}><CheckCircle2 />Duyệt lộ trình và bắt đầu</Button>
       </div>
     </div>
@@ -308,7 +310,7 @@ export function SessionPage({ id, eventId }: { id: string; eventId?: string | nu
       </div>
     );
   } else if (s.phase === "plan" && s.plan && !s.planAccepted) {
-    dock = <div className="rounded-lg border border-line-strong bg-surface p-5"><PlanReview busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
+    dock = <div className="rounded-lg border border-line-strong bg-surface p-5"><PlanReview id={s.id} busy={busy} onAccept={() => send({ type: "plan_accept" })} onRevise={(t) => send({ type: "plan_revise", feedback: t })} /></div>;
   } else if (s.phase === "report" && s.assessment) {
     dock = (
       <div className="flex flex-col gap-4">

@@ -33,20 +33,45 @@ function frontmatter(fields: Record<string, string | null>): string {
   return `---\nlh_managed: true\n${lines.join("\n")}\n---\n`;
 }
 
-/** Dòng mở phần người học tự viết: đúng "## Ghi chú của tôi" trên một dòng riêng. */
-const NOTES_LINE = /^## Ghi chú của tôi[ \t]*\r?$/m;
-/** Vị trí phần người học tự viết trong một note do app tạo: dòng NOTES đầu tiên, -1 nếu không có. */
-export const notesStart = (text: string): number => text.search(NOTES_LINE);
+/** Dòng mở phần người học tự viết, đúng như app ghi. */
+const NOTES_EXACT = /^## Ghi chú của tôi[ \t]*\r?$/m;
+/** Cùng dòng đó sau khi người học đổi cấp tiêu đề, hoa thường hay thêm dấu câu cuối: vẫn là phần của họ. */
+const NOTES_LOOSE = /^[ \t]*#{1,6}[ \t]*ghi chú của tôi[ \t]*[:.!?…]*[ \t]*\r?$/imu;
 
 /**
- * Giữ phần người học tự ghi (từ "## Ghi chú của tôi" trở xuống); thiếu thì thêm mục rỗng. Phần app viết (bài giảng,
- * câu trả lời…) có dòng y hệt tiêu đề đó thì hạ một cấp, để mốc chỉ có một: không thì lần ghi sau lấy nhầm mốc trong
- * bài giảng, coi phần sau nó là ghi chú của người học, và note phình ra mỗi lần ghi lại.
+ * Dòng tiêu đề phần ghi chú của người học; null nếu không có. Ưu tiên đúng dòng app ghi: note cũ có thể còn dòng
+ * "### Ghi chú của tôi" (bản cũ hạ cấp dòng đó trong bài giảng) nằm phía trên tiêu đề thật. Không có dòng đúng hẳn mà có
+ * nhiều dòng gần giống thì không đoán (null): đoán nhầm dòng trong bài giảng là coi chữ bài giảng là ghi chú.
+ */
+export function notesHeading(text: string): { start: number; end: number } | null {
+  const loose = NOTES_EXACT.test(text) ? [] : [...text.matchAll(new RegExp(NOTES_LOOSE.source, "gimu"))];
+  const m = NOTES_EXACT.exec(text) ?? (loose.length === 1 ? loose[0] : null);
+  return m ? { start: m.index, end: m.index + m[0].length } : null;
+}
+/** Không có dòng tiêu đề đúng hẳn mà có nhiều dòng gần giống: lý do notesHeading trả null, để báo cho rõ. */
+export const notesHeadingMany = (text: string): boolean =>
+  !NOTES_EXACT.test(text) && [...text.matchAll(new RegExp(NOTES_LOOSE.source, "gimu"))].length > 1;
+/** Vị trí phần người học tự viết trong một note do app tạo, -1 nếu không có. */
+export const notesStart = (text: string): number => notesHeading(text)?.start ?? -1;
+
+/** Note đã có mà không còn tiêu đề ghi chú: không biết đâu là chữ của người học, nên không ghi đè. */
+export class NotesHeadingMissing extends Error {
+  constructor() {
+    super(`không thấy tiêu đề "${NOTES}" nên không biết đâu là ghi chú của bạn; giữ nguyên note. Thêm lại dòng đó phía trên phần ghi chú để app ghi tiếp note này`);
+  }
+}
+
+/**
+ * Giữ phần người học tự ghi (từ "## Ghi chú của tôi" trở xuống); note chưa có thì thêm mục rỗng, note có mà mất tiêu đề
+ * thì không ghi (NotesHeadingMissing). Phần app viết (bài giảng, câu trả lời…) có dòng giống tiêu đề đó thì đổi thành chữ
+ * đậm, để mốc chỉ có một: không thì lần ghi sau lấy nhầm mốc trong bài giảng, coi phần sau nó là ghi chú của người học, và
+ * note phình ra mỗi lần ghi lại.
  */
 function withNotes(body: string, existing: string | null, saved?: string | null): string {
-  const own = body.replace(new RegExp(NOTES_LINE.source, "gm"), "### Ghi chú của tôi");
+  const own = body.replace(new RegExp(NOTES_LOOSE.source, "gimu"), "**Ghi chú của tôi**");
   const i = existing === null ? -1 : notesStart(existing);
   if (i >= 0) return `${own}\n${existing!.slice(i)}`;
+  if (existing !== null) throw new NotesHeadingMissing();
   // Note chưa có (tạo lại sau khi bị xóa, khôi phục): điền lại ghi chú app đã đọc được, kẻo lần đọc sau coi là người học xóa nó.
   return `${own}\n${NOTES}\n${existing === null && saved ? `${saved}\n` : ""}`;
 }
@@ -276,7 +301,13 @@ export async function writeManaged(path: string, render: (existing: string | nul
   if (existing !== null && unchanged && !unchanged(existing)) {
     throw new NoteChanged(`Chưa ghi ${path}: note vừa được sửa sau lần quét; giữ nguyên, sẽ đọc ở lần đồng bộ sau.`);
   }
-  const text = render(existing);
+  let text: string;
+  try {
+    text = render(existing);
+  } catch (e) {
+    if (e instanceof NotesHeadingMissing) throw new Error(`Chưa ghi ${path}: ${e.message}.`);
+    throw e;
+  }
   // Người học lưu note trong lúc app ghi: ngay trước khi thay, đọc lại; đã khác bản vừa đọc thì không thay. Còn một khe rất
   // nhỏ giữa lần đọc lại và lúc thay: giữ bản cũ bằng một hard link, thay xong mà bản đó khác bản app đã đọc thì để nó lại
   // thành note "(xung đột)" cho người học gộp tay, không mất chỉnh sửa.

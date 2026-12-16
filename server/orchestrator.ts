@@ -7,7 +7,7 @@ import type {
 } from "../shared/schemas";
 import { planner } from "./agents/planner";
 import { prober, MAX_PROBE } from "./agents/prober";
-import { profiler, MAX_INTERVIEW } from "./agents/profiler";
+import { mergeProfile, profiler, MAX_INTERVIEW } from "./agents/profiler";
 import { buildSystemPrompt } from "./agents/prompts";
 import { questionCount, shuffleChoices, type Role, type RoleContext } from "./agents/role";
 import { ContextBuilder } from "./context-builder";
@@ -79,9 +79,8 @@ export type OrchestratorDeps = {
   sessions: SessionStore;
   loadSettings: () => Promise<Settings>;
   loadProfile: () => Promise<LearnerProfile | null>;
-  saveProfile: (p: LearnerProfile) => Promise<void>;
-  /** Đọc-sửa-ghi hồ sơ trong khóa (đọc bản mới nhất); thiếu thì dùng loadProfile + saveProfile. */
-  updateProfile?: (fn: (p: LearnerProfile | null) => LearnerProfile) => Promise<LearnerProfile>;
+  /** Đọc-sửa-ghi hồ sơ trong khóa (đọc bản mới nhất). */
+  updateProfile: (fn: (p: LearnerProfile | null) => LearnerProfile) => Promise<LearnerProfile>;
   engineFor: (ref: ModelRef) => Engine;
   /** Danh sách model cho từng engine; test có thể truyền danh sách cố định. */
   models?: Record<EngineId, string[]>;
@@ -310,7 +309,7 @@ export class Orchestrator {
     const goal = `Ôn lại: ${root.goal}`;
     const now = this.now();
     let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, {
-      goal, context: root.context, goalType: "review", reviewOf: root.id, phase: "probe",
+      goal, context: root.context, goalType: "review", reviewOf: root.id, gradeByProbe: true, phase: "probe",
     });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: "review" }]);
     for (const m of await loadMaterialTexts(this.d.dir, root.id, root.materials)) {
@@ -1061,27 +1060,8 @@ export class Orchestrator {
         }
       }
       if (result.profile) {
-        // Ghép vào hồ sơ mới nhất (đọc lại trong khóa): người học có thể vừa chấp nhận một điều chỉnh hay thử nghiệm trong
-        // lúc AI tổng hợp; dùng bản đọc từ đầu lượt thì ghi đè mất thay đổi đó.
-        // Điều chỉnh cách dạy: AI viết lại danh sách từ hồ sơ đầu lượt; điều chỉnh người học thêm hay gỡ trong lúc đó (so hồ sơ
-        // đầu lượt với bản mới nhất) được giữ nguyên.
-        const make = (latest: LearnerProfile | null): LearnerProfile => {
-          const base = profile?.teachingAdjustments ?? [];
-          const cur = latest?.teachingAdjustments ?? [];
-          const removed = base.filter((x) => !cur.includes(x));
-          const mine = result.profile!.teachingAdjustments.filter((x) => !removed.includes(x));
-          const teachingAdjustments = [...mine, ...cur.filter((x) => !base.includes(x) && !mine.includes(x))];
-          return {
-            version: 1, updatedAt: this.now(), interviewSessionId: s.id, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null,
-            ...result.profile!, teachingAdjustments,
-          };
-        };
-        let p: LearnerProfile;
-        if (this.d.updateProfile) p = await this.d.updateProfile(make);
-        else {
-          p = make(await this.d.loadProfile());
-          await this.d.saveProfile(p);
-        }
+        const synthesis = result.profile;
+        const p = await this.d.updateProfile((latest) => mergeProfile(profile, latest, synthesis, s.id, this.now()));
         await this.d.exporter?.exportProfile(p, calibration).catch((e) => console.error("Xuất hồ sơ sang Obsidian lỗi:", e));
       }
       // Ý minh họa gia sư đề xuất cũng được soát cùng bài giảng: vẽ theo bản đã soát.
@@ -1196,7 +1176,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, gradeByProbe: false, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], unreadMessages: [], events: [], turn: { ...IDLE }, usage: [], modelOverride: null, ...over,
     };

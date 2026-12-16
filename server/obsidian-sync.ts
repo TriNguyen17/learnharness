@@ -4,19 +4,19 @@
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, type Claim, type Edge } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
-  DIR, KNOWLEDGE, NoteChanged, SESSIONS, claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderSessionNote,
+  DIR, KNOWLEDGE, NoteChanged, SESSIONS, claimFileName, isManaged, noteFileName, notesHeadingMany, readOrNull, renderClaimNote, renderSessionNote,
 } from "./obsidian";
-import { applyClaimNote, claimResolver, frontmatterId, noteStructure, parseClaimNote, userNotesOf, type ParsedClaimNote } from "./obsidian-notes";
+import { applyClaimNote, claimResolver, frontmatterId, notesHeadingGone, noteStructure, parseClaimNote, userNotesOf, type ParsedClaimNote } from "./obsidian-notes";
 import { MARKER, scanNotes, vaultMarker, writeProfile, writeRenamed } from "./obsidian-files";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
-import { readJson, writeJsonAtomic } from "./store/files";
+import { readJson, serial, writeJsonAtomic } from "./store/files";
 import type { GraphStore } from "./store/graph";
 
 /**
@@ -26,6 +26,8 @@ import type { GraphStore } from "./store/graph";
 const Entry = z.strictObject({
   file: z.string(), hash: z.string(), mtime: z.number(), pre: z.array(z.string()).default([]), post: z.array(z.string()).default([]),
   steps: z.array(z.string()).optional(),
+  /** Lần đọc gần nhất không thấy tiêu đề "Ghi chú của tôi": mỗi lượt quét đều báo lại, tới khi note có lại tiêu đề. */
+  headingGone: z.union([z.literal(true), z.literal("many")]).optional(),
 });
 const StateFile = z.strictObject({
   version: z.literal(1),
@@ -87,7 +89,8 @@ export type SyncStatus = {
 };
 
 export class ObsidianSync implements Exporter {
-  private queue: Promise<unknown> = Promise.resolve();
+  /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
+  private run = serial();
 
   constructor(private readonly d: {
     dir: string;
@@ -160,12 +163,6 @@ export class ObsidianSync implements Exporter {
     await writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
   }
 
-  /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
-  private run<T>(fn: () => Promise<T>): Promise<T> {
-    const r = this.queue.then(fn);
-    this.queue = r.catch(() => {});
-    return r;
-  }
 
   /**
    * Ghi note hồ sơ. Kiểm vault trước như mọi lần ghi khác: ổ chưa gắn thì không tạo lại thư mục vault ở chỗ khác, chỉ ghi
@@ -251,7 +248,7 @@ export class ObsidianSync implements Exporter {
     if (wait) return;
     const file = noteFileName(s.title, s.createdAt, s.id);
     const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex, st.sessionNotes[s.id]), s.id);
-    const note = userNotesOf(w.text);
+    const note = userNotesOf(w.text) ?? "";
     if (note) st.sessionNotes[s.id] = note;
     else delete st.sessionNotes[s.id];
     const before = st.sessions[s.id]?.file;
@@ -319,6 +316,13 @@ export class ObsidianSync implements Exporter {
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
       }
+      // Note mất tiêu đề ghi chú: báo ở mọi lượt (không chỉ lượt note vừa đổi), để người học không viết tiếp mà app không đọc.
+      // Note đã bị xóa khỏi vault thì thôi báo: không còn gì để thêm tiêu đề vào.
+      const flagged = [
+        ...Object.values(st.claims).filter((e) => e.headingGone).map((e) => ({ e, path: join(vault, DIR, KNOWLEDGE, e.file) })),
+        ...Object.values(st.sessions).filter((e) => e.headingGone).map((e) => ({ e, path: join(vault, DIR, SESSIONS, e.file) })),
+      ];
+      for (const { e, path } of flagged) if (await stat(path).then(() => true, () => false)) errors.push(notesHeadingGone(e.file, e.headingGone === "many"));
       st.lastSync = this.now();
       st.errors = errors;
       await this.save(st);
@@ -494,7 +498,10 @@ export class ObsidianSync implements Exporter {
       const h = hash(raw);
       if (!prev) firstSeen.push(parsed);
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post, steps: prev.steps } });
-      updates[parsed.id] = { file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [], ...(prev?.steps ? { steps: prev.steps } : {}) };
+      updates[parsed.id] = {
+        file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [], ...(prev?.steps ? { steps: prev.steps } : {}),
+        ...(parsed.note === null ? { headingGone: notesHeadingMany(raw) ? "many" as const : true as const } : {}),
+      };
     }
     const files = Object.fromEntries([...Object.entries(st.claims), ...Object.entries(updates)].map(([id, e]) => [id, e.file]));
 
@@ -513,10 +520,11 @@ export class ObsidianSync implements Exporter {
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
         // Phần sửa không áp được (câu trống, link tạo vòng…) thì ghi lại note về đúng đồ thị, để note và đồ thị không lệch nhau.
-        if (r.errors.length && parsed.id) out.add(parsed.id);
+        // Note mất tiêu đề ghi chú thì không ghi lại được (sẽ bị từ chối), nên không thử.
+        if (r.errors.length && parsed.id && parsed.note !== null) out.add(parsed.id);
       }
       // Note có từ trước khi bật đồng bộ: chỉ lấy phần ghi chú, không coi phần còn lại là sửa đổi.
-      for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note || null } : c)) };
+      for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note === null ? c.userNote : p.note || null } : c)) };
       return { graph, out: [...out] };
     });
 
@@ -623,8 +631,8 @@ export class ObsidianSync implements Exporter {
       const pick = own || notes[0];
       const note = userNotesOf(pick.raw);
       if (note) st.sessionNotes[id] = note;
-      else delete st.sessionNotes[id];
-      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
+      else if (note === "") delete st.sessionNotes[id];
+      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [], ...(note === null ? { headingGone: notesHeadingMany(pick.raw) ? "many" as const : true as const } : {}) };
       confirmed.add(id);
       await this.sessionRenamed(st, id, prev?.file, pick.file);
     }

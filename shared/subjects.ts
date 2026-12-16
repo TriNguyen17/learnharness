@@ -8,24 +8,6 @@ export function fold(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().trim();
 }
 
-const STOP = new Set(["hieu", "hoc", "cach", "lam", "cho", "mot", "cac", "nhung", "voi", "nao", "gia", "biet", "duoc", "trong", "the", "and", "for", "how", "what", "nhu", "khi", "tai", "sao", "can", "muon", "minh", "toi", "ban", "doc", "viet", "lai"]);
-const words = (s: string) => new Set(fold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)));
-
-/** Môn có nhiều từ trùng nhất với chủ đề; trùng tên môn tính 2 điểm, trùng tên buổi tính 1. Cần ít nhất 2 điểm. */
-export function suggestSubject(goal: string, subjects: { id: string; name: string }[], list: SessionSummary[]): string | null {
-  const g = words(goal);
-  let best: string | null = null;
-  let top = 1;
-  for (const sub of subjects) {
-    let score = 0;
-    for (const w of words(sub.name)) if (g.has(w)) score += 2;
-    const titled = new Set(list.filter((s) => s.subjectId === sub.id).flatMap((s) => [...words(s.title)]));
-    for (const w of titled) if (g.has(w)) score += 1;
-    if (score > top) { top = score; best = sub.id; }
-  }
-  return best;
-}
-
 export type SubjectStats = {
   sessions: number;
   nodes: number;

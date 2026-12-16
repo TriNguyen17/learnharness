@@ -221,3 +221,133 @@ test("R40-04: a material text that fails to read (not missing) is an error, not 
   await expect(loadMaterialTexts(dir, "s1", [meta])).rejects.toThrow();
   expect((await loadMaterialTexts(dir, "s2", [meta]))[0].text).toBe("");
 });
+
+test("htmlToText stays linear on long space runs, unclosed style/script, table cells and '<' without '>', and keeps short indentation", async () => {
+  const { htmlToText } = await import("../server/materials");
+  // Trước đây mỗi đầu vào mất 2–9 giây (regex chạy theo bình phương độ dài); giờ cả loạt dưới vài trăm ms.
+  const inputs = [
+    "a" + " ".repeat(100_000) + "b",
+    "a" + "&#32;".repeat(50_000) + "b",
+    "<style>".repeat(50_000),
+    "<td>x".repeat(50_000),
+    "<td ".repeat(50_000),
+    "a < b ".repeat(50_000),
+    "<tr>" + "<td></td>".repeat(30_000) + "<td>x</td></tr>",
+  ];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect(htmlToText("a" + " ".repeat(100_000) + "b")).toBe("a b");
+  expect(htmlToText("<pre>def f():\n    return 1</pre>")).toBe("def f():\n    return 1\n\n");
+  expect(htmlToText("<head><title>t</title></head><style>p{}</style><p>Chữ</p><script>x()</script>")).toBe("Chữ\n\n");
+  expect(htmlToText("<table><tr><td>a</td><td></td></tr></table>")).toBe("a\n\n");
+  expect(htmlToText("<p>Mở <style>không đóng</p>")).toBe("Mở không đóng\n\n");
+});
+
+test("an old HTML page with named entities for Vietnamese letters and punctuation reads as real text, and entity names stay case-sensitive", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>H&agrave;m s&#7889; &ndash; &#273;&#7841;o h&agrave;m&hellip; &ocirc;n</p>")).toBe("Hàm số – đạo hàm… ôn\n\n");
+  expect(htmlToText("<p>&Agrave; &agrave; &yuml; &copy; &frac12; &ldquo;x&rdquo; &abreve;n &dstrok;i &AMP; &LT;</p>")).toBe("À à ÿ © ½ “x” ăn đi & <\n\n");
+  // Tên không có (hay sai hoa thường) thì để nguyên.
+  expect(htmlToText("<p>&AGRAVE; &foo;</p>")).toBe("&AGRAVE; &foo;\n\n");
+});
+
+test("a spreadsheet longer than the 20,000 rows read is marked truncated; one that fits is not", async () => {
+  const XLSX = await import("xlsx");
+  const book = (rows: number) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: rows }, (_, i) => [i + 1])), "Dữ liệu");
+    return new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  };
+  const long = await extractText("bang.xlsx", book(25_000));
+  expect(long.truncated).toBe(true);
+  expect(long.text).toContain("\n20000");
+  expect(long.text).not.toContain("\n20001");
+  expect((await extractText("bang.xlsx", book(20_000))).truncated).toBe(false);
+  // Trong file nén: cờ bị cắt của bảng tính bên trong cũng đi ra ngoài.
+  const zip = new JSZip();
+  zip.file("bang.xlsx", book(25_000));
+  zip.file("ghi-chu.txt", "Bảng số liệu.");
+  expect((await extractText("du-lieu.zip", new Uint8Array(await zip.generateAsync({ type: "uint8array" })))).truncated).toBe(true);
+  // Bảng 2 hàng mà vùng khai tới hàng cuối của Excel: không mất gì, không phải bị cắt.
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([[1], [2]]);
+  ws["!ref"] = "A1:A1048576";
+  XLSX.utils.book_append_sheet(wb, ws, "Dữ liệu");
+  expect((await extractText("bang.xlsx", new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer))).truncated).toBe(false);
+  // Hàng trống quanh hàng 20.000: dữ liệu ở hàng 1 và hàng 25.000, hàng sau bị bỏ, nên là bị cắt. Thử xlsx, xls, ods.
+  const sparse = XLSX.utils.book_new();
+  const sp = XLSX.utils.aoa_to_sheet([["đầu"]]);
+  XLSX.utils.sheet_add_aoa(sp, [["cuối"]], { origin: "A25000" });
+  XLSX.utils.book_append_sheet(sparse, sp, "Dữ liệu");
+  for (const t of ["xlsx", "xls", "ods"] as const) {
+    expect((await extractText(`thua.${t}`, new Uint8Array(XLSX.write(sparse, { type: "buffer", bookType: t }) as Buffer))).truncated, t).toBe(true);
+  }
+  // xlsx không ghi thẻ <dimension>: đọc đủ 20.000 hàng thì coi là bị cắt.
+  const nodim = await JSZip.loadAsync(book(25_000));
+  const sheet = Object.keys(nodim.files).find((n) => /worksheets\/sheet1\.xml$/.test(n))!;
+  nodim.file(sheet, (await nodim.file(sheet)!.async("string")).replace(/<dimension[^>]*\/>/, ""));
+  expect((await extractText("khong-dim.xlsx", new Uint8Array(await nodim.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).truncated).toBe(true);
+}, 60_000);
+
+test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Ô đầu"]]), "Dữ liệu");
+  const padded = async (mb: number) => {
+    const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+    // Phần đệm nén rất tốt, như bảng tính thật có nhiều hàng giống nhau.
+    z.file("xl/media/dem.bin", new Uint8Array(mb * 1024 * 1024), { compression: "DEFLATE" });
+    return new Uint8Array(await z.generateAsync({ type: "uint8array", compression: "DEFLATE" }));
+  };
+  expect((await extractText("bang.xlsx", await padded(120))).text).toContain("Ô đầu");
+  await expect(extractText("bang.xlsx", await padded(210))).rejects.toThrow("200 MB");
+  // Bảng chuỗi dùng chung (sharedStrings) tốn RAM gấp nhiều lần cỡ của nó khi đọc: trần riêng 50 MB.
+  const strings = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sst = Object.keys(strings.files).find((n) => /sharedStrings\.xml$/i.test(n)) ?? "xl/sharedStrings.xml";
+  strings.file(sst, `${await strings.file(sst)?.async("string") ?? ""}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
+  await expect(extractText("chu.xlsx", new Uint8Array(await strings.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("sharedStrings");
+}, 120_000);
+
+test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<p>Cho <img alt="{\\displaystyle a<b}" src="x.svg"> đúng</p>')).toBe("Cho  đúng\n\n");
+  expect(htmlToText('<table><tr><td data-x="a<b">Ô 1</td><td>Ô 2</td></tr></table>')).toBe("Ô 1 | Ô 2\n\n");
+  expect(htmlToText('<script data-tpl="<b>x</b>">var k = 1;</script><p>Chữ</p>')).toBe("Chữ\n\n");
+  expect(htmlToText("<p>A<!-- nếu a < b thì bỏ --> B</p>")).toBe("A B\n\n");
+  expect(htmlToText("<p a='x>y'>Chữ</p>")).toBe("Chữ\n\n");
+  const inputs = [
+    '<a "'.repeat(50_000),
+    "<a '".repeat(50_000),
+    '<x"<x"'.repeat(25_000),
+    "<!--".repeat(50_000),
+    '<td x="'.repeat(50_000),
+    '<a href="' + "x".repeat(200_000),
+    '<script a="'.repeat(30_000),
+  ];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+});
+
+test("a stray quote in a tag (width=\"10\"\", title=it's) is an ordinary character and does not swallow the text after the tag; a comment marker inside a script and the empty comment <!--> drop nothing else", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<table><tr><td width="10"">A1</td><td width="10"">A2</td></tr><tr><td width="10"">B1</td><td width="10"">B2</td></tr></table>')).toBe("A1 | A2\n\nB1 | B2\n\n");
+  expect(htmlToText('<p class="a"">Noi dung 1</p><p class="b"">Noi dung 2</p><p class="c"">Noi dung 3</p>')).toBe("Noi dung 1\n\nNoi dung 2\n\nNoi dung 3\n\n");
+  expect(htmlToText('<p class="a"">Mot</p><p>Hai</p>')).toBe("Mot\n\nHai\n\n");
+  expect(htmlToText("<p><a title=it's>Don't go</a></p>")).toBe("Don't go\n\n");
+  expect(htmlToText('<p>Đầu</p><script>var s="<!--";</script><p>Giữa</p><!-- c --><p>Cuối</p>')).toBe("Đầu\n\nGiữa\n\nCuối\n\n");
+  expect(htmlToText("<p>Một<!-->Hai<!--->Ba</p><!-- x -->")).toBe("MộtHaiBa\n\n");
+  // Ngoặc sau dấu "=" vẫn là giá trị, chứa được "<" và ">".
+  expect(htmlToText('<p><img alt = "a<b>c" src=x.svg>Sau</p>')).toBe("Sau\n\n");
+  const inputs = ['<x="<" '.repeat(40_000), '<a b="10"" '.repeat(40_000), "<p a=b'c ".repeat(40_000), '<a x= "'.repeat(40_000)];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+});
+
+test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");
+  expect(htmlToText("<p>&sum; &prod; &radic;x &isin; &notin; &forall; &exist; &part; &nabla; &int; &infin; &cap; &cup; &sube; &equiv; &empty; &sdot;</p>")).toBe("∑ ∏ √x ∈ ∉ ∀ ∃ ∂ ∇ ∫ ∞ ∩ ∪ ⊆ ≡ ∅ ⋅\n\n");
+});

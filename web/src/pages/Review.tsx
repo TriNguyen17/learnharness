@@ -1,6 +1,7 @@
 import { CheckCircle2, Eye, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type DueCard } from "../api";
+import { useStoredState } from "../lib/stored";
 import { ErrorNote } from "../components/ErrorNote";
 import { InlineMarkdown, Markdown } from "../components/Markdown";
 import { Badge } from "../components/ui/badge";
@@ -32,13 +33,15 @@ function span(iso: string): string {
 export function ReviewPage() {
   const [queue, setQueue] = useState<DueCard[] | null>(null);
   const [shown, setShown] = useState(false);
-  const [attempt, setAttempt] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const loadQueue = () => { setError(null); api.dueCards().then(setQueue).catch((e) => setError((e as Error).message)); };
   useEffect(loadQueue, []);
   const card = queue?.[0];
+  // Phần đang nhớ lại của thẻ này giữ qua lúc rời trang; chấm xong thì xóa.
+  const [attempt, setAttempt] = useStoredState(`lh.draft.recall.${card?.id ?? ""}`, "");
 
   const rate = async (r: 1 | 2 | 3 | 4) => {
     if (!card || busy) return;

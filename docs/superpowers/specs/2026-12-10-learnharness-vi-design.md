@@ -346,7 +346,7 @@ App chỉ chạy trên laptop hoặc desktop, không làm giao diện cho điệ
 
 - **Lịch ôn giãn cách:**
   - Một buổi học (`kind: "learn"`) đã `done` sẽ được hẹn ôn lại sau 1, 3, 7, 16, rồi 35 ngày, tính từ lần học hoặc lần ôn gần nhất.
-  - Buổi ôn được chấm theo tỉ lệ đúng của các câu dò (probe) và câu kiểm tra (check) trong buổi đó. Câu đoán trước (predict) không tính, vì sai ở đó là bình thường. Đạt từ 70% trở lên thì lên mốc kế tiếp. Dưới 70% thì quay về mốc 1 ngày. Buổi ôn không có câu nào được chấm thì giữ nguyên mốc.
+  - Buổi ôn được chấm theo tỉ lệ đúng của các câu dò (probe): lần tự nhớ lại trước khi được giảng lại. Câu kiểm tra (check) đến ngay sau bài giảng lại nên dễ đúng; chỉ dùng khi buổi ôn không có câu dò nào được chấm. Buổi ôn tạo trước khi có cách chấm này (không có `gradeByProbe`) vẫn chấm chung câu dò và câu kiểm tra như lúc đó, để lịch đang có không đổi. Câu đoán trước (predict) không tính, vì sai ở đó là bình thường. Đạt từ 70% trở lên thì lên mốc kế tiếp. Dưới 70% thì lùi hai mốc. Buổi ôn không có câu nào được chấm thì giữ nguyên mốc.
   - Mốc 35 ngày lặp lại mãi.
 - **Buổi ôn lại:**
   - Là một buổi học kiểu `review`, gắn `reviewOf` với buổi gốc. Buổi gốc là buổi đầu tiên trong chuỗi; buổi ôn của buổi ôn vẫn trỏ về buổi gốc.
@@ -482,7 +482,7 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - Trạng thái mỗi buổi: đã học / đang học / sẵn sàng / cần học buổi trước.
   - "Học buổi này" tạo buổi học có sẵn mục tiêu. Planner biết vị trí của buổi trong lộ trình để không dạy tràn sang buổi khác.
 - **Nhập ghi chú vào đồ thị:**
-  - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc thả file .md/.txt; tối đa 20 note mỗi lần.
+  - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc chọn file .md/.txt trên máy ngay trong hộp; tối đa 20 note mỗi lần.
   - Extractor chạy ở chế độ `notes`, mỗi lượt khoảng 24.000 ký tự. Nguồn của mệnh đề là note, mở được bằng `obsidian://`.
 
 ## Phần cuối: phương pháp còn thiếu, minh họa, phiên tập trung, thử nghiệm cách học

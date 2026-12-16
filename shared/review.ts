@@ -19,17 +19,25 @@ export type ReviewItem = {
   activeReviewId: string | null;
 };
 
-/** % đúng trên các câu đã chấm (làm tròn); null nếu không có câu nào được chấm. */
+/**
+ * % đúng (làm tròn) của buổi ôn; null nếu không có câu nào được chấm. Câu đoán trước (predict) là kiểm tra trước khi học, sai là
+ * bình thường: không bao giờ tính.
+ * Buổi ôn mới (gradeByProbe): chỉ tính câu dò, lần tự nhớ lại trước khi được giảng lại. Câu kiểm tra đến ngay sau bài giảng lại
+ * nên dễ đúng; chỉ dùng chúng khi không có câu dò nào được chấm. Buổi ôn cũ: câu dò và câu kiểm tra tính chung, như lúc chấm.
+ */
 export function reviewAccuracy(s: Session): number | null {
-  // Câu đoán trước (predict) là kiểm tra trước khi học, sai là bình thường: không tính vào kết quả ôn.
-  const graded = new Set(s.events.filter((e) => e.type === "question" && (e.role === "probe" || e.role === "check")).map((e) => e.type === "question" ? e.question.id : ""));
-  let n = 0, right = 0;
-  for (const e of s.events) {
-    if (e.type !== "answer" || e.correct === null || !graded.has(e.answer.questionId)) continue;
-    n++;
-    if (e.correct) right++;
-  }
-  return n ? Math.round((right / n) * 100) : null;
+  const role = new Map<string, string>();
+  for (const e of s.events) if (e.type === "question") role.set(e.question.id, e.role);
+  const score = (roles: string[]) => {
+    let n = 0, right = 0;
+    for (const e of s.events) {
+      if (e.type !== "answer" || e.correct === null || !roles.includes(role.get(e.answer.questionId) ?? "")) continue;
+      n++;
+      if (e.correct) right++;
+    }
+    return n ? Math.round((right / n) * 100) : null;
+  };
+  return s.gradeByProbe ? score(["probe"]) ?? score(["check"]) : score(["probe", "check"]);
 }
 
 const addDays = (iso: string, d: number) => new Date(Date.parse(iso) + d * 86_400_000).toISOString();

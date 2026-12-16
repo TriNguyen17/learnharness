@@ -481,3 +481,20 @@ test("R40b NEW-07: a slide whose relationship target has '..' is still read in o
   });
   expect((await extractText("bai.pptx", pptx)).text).toBe("## Slide 1\nThứ nhất\n\n## Slide 2\nThứ hai\n\n## Slide 3\nNgoài danh sách");
 });
+
+test("an uncompressed zip or a tar whose first file is a PDF is an archive, not a PDF; a PDF with a few junk bytes before %PDF- is still a PDF", async () => {
+  const { default: JSZip } = await import("jszip");
+  const { detectFormat } = await import("../server/formats");
+  const pdf = new TextEncoder().encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+  const zip = new JSZip();
+  zip.file("de.pdf", pdf);
+  expect((await detectFormat("de.zip", new Uint8Array(await zip.generateAsync({ type: "uint8array" })))).kind).toBe("archive");
+  // Tar: phần đầu 512 byte (tên, "ustar" ở byte 257), rồi nội dung file.
+  const tar = new Uint8Array(1536);
+  tar.set(new TextEncoder().encode("de.pdf"), 0);
+  tar.set(new TextEncoder().encode("ustar\x0000"), 257);
+  tar.set(pdf, 512);
+  expect((await detectFormat("de.tar", tar)).kind).toBe("archive");
+  const junk = new Uint8Array([0, 1, 2, 3, ...pdf]);
+  expect((await detectFormat("de.pdf", junk)).format).toBe("pdf");
+});

@@ -8,7 +8,7 @@ import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings } from "../server/store/settings";
 import type { LearnerProfile, Session } from "../shared/schemas";
@@ -59,7 +59,7 @@ async function setup(withProfile = true) {
     previousVerdict: null,
   } : {});
   const hub = new SessionHub();
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p), engineFor: () => engine, hub, exporter: null });
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn), engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { dir, engine, json, sessions };

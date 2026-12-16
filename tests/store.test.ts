@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { dataDir, readJson, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
+import { dataDir, readJson, serial, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
 import { loadMaterialTexts, saveMaterialText } from "../server/store/materials";
 import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore, summarize } from "../server/store/sessions";
@@ -180,6 +180,35 @@ test("a backup that fails halfway leaves no folder, so a later start the same da
   expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
 });
 
+test("a corrupt data file is never backed up, the other files still are, and the newest good copy of the corrupt one is kept", async () => {
+  const { backupDaily } = await import("../server/store/backup");
+  const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  const day = (d: number) => new Date(Date.UTC(2026, 11, d, 12));
+  await writeFile(join(dir, "graph.json"), '{"version":1}');
+  await writeFile(join(dir, "focus.json"), '{"version":1,"entries":[]}');
+  expect(await backupDaily(dir, 7, day(1))).toBe("2026-12-01");
+  // focus.json hỏng mà không ai để ý: đồ thị vẫn phải được sao lưu mỗi ngày.
+  await writeFile(join(dir, "focus.json"), '{"version":1, "entries": [');
+  for (let d = 2; d <= 10; d++) {
+    await writeFile(join(dir, "graph.json"), `{"version":1,"day":${d}}`);
+    await expect(backupDaily(dir, 7, day(d))).rejects.toThrow("focus.json");
+  }
+  const kept = (await readdir(join(dir, "backups"))).sort();
+  // 7 ngày gần nhất, cộng ngày 01: bản focus.json tốt gần nhất.
+  expect(kept).toEqual(["2026-12-01", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]);
+  expect(await readFile(join(dir, "backups", "2026-12-10", "graph.json"), "utf8")).toBe('{"version":1,"day":10}');
+  expect(await readdir(join(dir, "backups", "2026-12-10"))).toEqual(["graph.json"]);
+  expect(await readFile(join(dir, "backups", "2026-12-01", "focus.json"), "utf8")).toBe('{"version":1,"entries":[]}');
+  // Lần chạy sau trong ngày (đã có bản sao) cũng không xóa bản focus.json tốt đó.
+  await expect(backupDaily(dir, 7, day(10))).rejects.toThrow("focus.json");
+  expect(await readdir(join(dir, "backups"))).toContain("2026-12-01");
+  // Người dùng dời focus.json hỏng đi để dùng lại app: bản tốt cuối cùng của nó vẫn được giữ.
+  await rm(join(dir, "focus.json"));
+  for (let d = 11; d <= 13; d++) expect(await backupDaily(dir, 7, day(d))).toBe(`2026-12-${d}`);
+  expect(await readdir(join(dir, "backups"))).toContain("2026-12-01");
+  expect(await readFile(join(dir, "backups", "2026-12-01", "focus.json"), "utf8")).toBe('{"version":1,"entries":[]}');
+});
+
 test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR says otherwise", () => {
   expect(dataDir({ LH_ENGINE: "fake" })).toMatch(/[/\\]\.local[/\\]share[/\\]learnharness-demo$/);
   expect(dataDir({})).toMatch(/[/\\]\.local[/\\]share[/\\]learnharness$/);
@@ -214,4 +243,19 @@ test.skipIf(asRoot)("R40b-35: one session file that cannot be read (not corrupt)
   await chmod(join(dir, "sessions", "s1.json"), 0o000);
   await expect(new SessionStore(dir).all()).rejects.toThrow();
   await chmod(join(dir, "sessions", "s1.json"), 0o644);
+});
+
+test("serial runs a store's operations one after another, in call order, and a failed one does not block the next", async () => {
+  const queue = serial();
+  const log: string[] = [];
+  const op = (name: string, ms: number, fail = false) => queue(async () => {
+    log.push(`${name}+`);
+    await new Promise((r) => setTimeout(r, ms));
+    log.push(`${name}-`);
+    if (fail) throw new Error(name);
+    return name;
+  });
+  const results = await Promise.allSettled([op("a", 20), op("b", 5, true), op("c", 1)]);
+  expect(log).toEqual(["a+", "a-", "b+", "b-", "c+", "c-"]);
+  expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
 });

@@ -1,4 +1,5 @@
-import { PDFDocument } from "pdf-lib";
+import JSZip from "jszip";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { expect, test, vi } from "vitest";
 import { FakeEngine } from "../server/engines/fake";
 import type { EngineRequest } from "../server/engines/types";
@@ -44,6 +45,64 @@ test("a PDF without text is treated as a scan: first pages only, sent as a docum
   const att = seen[0].attachments![0];
   expect(att.mediaType).toBe("application/pdf");
   expect((await PDFDocument.load(Buffer.from(att.data, "base64"))).getPageCount()).toBe(MAX_SCAN_PAGES);
+});
+
+/** PDF mỗi trang chỉ có vài chữ in sẵn (dấu chìm của app scan, số trang): phần chữ thật nằm trong ảnh. */
+async function stampedPdf(pages: number, stamp: (i: number) => string): Promise<Uint8Array> {
+  const d = await PDFDocument.create();
+  const font = await d.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < pages; i++) d.addPage([200, 200]).drawText(stamp(i), { x: 10, y: 10, size: 8, font });
+  return d.save();
+}
+
+test("a scanned PDF whose only text is a watermark line or a page number on each page is still read as a scan", async () => {
+  for (const stamp of [() => "Scanned by CamScanner", (i: number) => `Scanned with CamScanner ${i + 1}`, (i: number) => `${i + 1}`]) {
+    const seen: EngineRequest[] = [];
+    const m = await readMaterial("scan.pdf", await stampedPdf(10, stamp), deps(seen));
+    expect(m.kind).toBe("scan");
+    expect(seen).toHaveLength(1);
+  }
+});
+
+test("a 1–2 page phone scan with a watermark, or a scan with a typed cover page, is read as a scan", async () => {
+  for (const [n, stamp] of [[1, () => "Scanned with CamScanner"], [2, () => "Scanned by CamScanner"], [5, (i: number) => (i ? "Scanned with CamScanner" : "Bai tap chuong 3 - Dao ham va ung dung")]] as const) {
+    const seen: EngineRequest[] = [];
+    const m = await readMaterial("scan.pdf", await stampedPdf(n, stamp), deps(seen));
+    expect(m.kind, `${n} trang`).toBe("scan");
+  }
+});
+
+test("a long scan whose last pages have real text keeps that text after the transcription of its first pages", async () => {
+  const seen: EngineRequest[] = [];
+  const m = await readMaterial("scan.pdf", await stampedPdf(50, (i) => (i < 45 ? "Scanned by CamScanner" : `Loi giai bai ${i + 1} viet bang may`)), deps(seen));
+  expect(m.kind).toBe("scan");
+  expect(m.text).toContain("$x^2$ chép từ ảnh");
+  for (const p of [46, 50]) expect(m.text).toContain(`Loi giai bai ${p} viet bang may`);
+  // Trang 21–45 chỉ có ảnh và không được đọc: tài liệu vẫn là bị cắt.
+  expect(m.truncated).toBe(true);
+});
+
+test("a mostly-picture PDF inside a zip keeps the text of its text pages (marked truncated), since no AI reads the pictures there", async () => {
+  const pdf = await stampedPdf(8, (i) => (i === 2 || i === 5 ? `De thi trang ${i + 1} co chu` : ""));
+  const zip = new JSZip();
+  zip.file("de-thi.pdf", pdf);
+  zip.file("ghi-chu.txt", "Ghi chú.");
+  const seen: EngineRequest[] = [];
+  const m = await readMaterial("de.zip", new Uint8Array(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })), deps(seen));
+  expect(m.text).toContain("De thi trang 3 co chu");
+  expect(m.text).toContain("De thi trang 6 co chu");
+  expect(m.text).not.toContain("Không đọc");
+  expect(m.truncated).toBe(true);
+  expect(seen).toHaveLength(0);
+  // Thả thẳng PDF đó: vẫn là bản scan, AI đọc ảnh.
+  expect((await readMaterial("de-thi.pdf", pdf, deps(seen))).kind).toBe("scan");
+});
+
+test("a short PDF with real text on each page is read locally, not as a scan", async () => {
+  const seen: EngineRequest[] = [];
+  const m = await readMaterial("slides.pdf", await stampedPdf(4, (i) => ["Đạo hàm", "Giới hạn của tỉ số", "Quy tắc chuỗi", "Bài tập"][i].normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D")), deps(seen));
+  expect(m.kind).toBe("pdf");
+  expect(seen).toHaveLength(0);
 });
 
 test("an image over 5 MB that cannot be decoded for shrinking is refused before calling Claude", async () => {

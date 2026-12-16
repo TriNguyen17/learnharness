@@ -1,6 +1,6 @@
 // Đọc note mệnh đề người học sửa trong vault và áp vào đồ thị.
 import { inferenceKey, inferencesOf, wouldCycle, type Edge, type GraphData, type Inference } from "../shared/graph";
-import { NOTES, claimFileName, notesStart, splitFrontmatter } from "./obsidian";
+import { NOTES, claimFileName, notesHeading, notesStart, splitFrontmatter } from "./obsidian";
 
 export const MAX_CLAIM_TEXT = 500;
 
@@ -16,7 +16,7 @@ export const frontmatterId = (raw: string): string | null => idIn(splitFrontmatt
 
 /** premiseLines: đích link của từng dòng trong mục Tiền đề; một dòng nhiều link nối bằng ∧ là một bước nhiều tiền đề. */
 /** premiseSteps: mỗi dòng có link trong mục "Tiền đề" là một bước (một link: một tiền đề; "[[A]] ∧ [[B]]": nhiều tiền đề). */
-export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; premiseLines?: string[][]; premiseSteps?: string[][]; conclusions: string[]; note: string };
+export type ParsedClaimNote = { id: string | null; text: string; premises: string[]; premiseLines?: string[][]; premiseSteps?: string[][]; conclusions: string[]; note: string | null };
 
 /** Đích của mọi [[wikilink]] trong một đoạn (bỏ #heading và |bí danh). */
 export function linkTargets(lines: string[]): string[] {
@@ -55,12 +55,20 @@ export function parseClaimNote(raw: string): ParsedClaimNote {
   };
 }
 
-/** Phần người học tự viết (sau "## Ghi chú của tôi") của một note bất kỳ do app tạo. */
-export function userNotesOf(raw: string): string {
+/**
+ * Phần người học tự viết (sau "## Ghi chú của tôi") của một note bất kỳ do app tạo. null: không thấy tiêu đề, khác với ""
+ * (người học xóa hết ghi chú): mất tiêu đề không được hiểu là xóa ghi chú.
+ */
+export function userNotesOf(raw: string): string | null {
   const t = raw.replace(/\r\n/g, "\n");
-  const i = notesStart(t);
-  return i >= 0 ? t.slice(i + NOTES.length).trim() : "";
+  const h = notesHeading(t);
+  return h ? t.slice(h.end).trim() : null;
 }
+
+/** Báo lỗi đồng bộ khi một note mất tiêu đề ghi chú (ghi chú cũ được giữ, note không bị ghi đè). */
+export const notesHeadingGone = (file: string, many = false): string => many
+  ? `Note "${file}": có nhiều dòng giống tiêu đề "${NOTES}" nên không biết dòng nào mở phần ghi chú của bạn; giữ ghi chú cũ và không ghi đè note. Sửa dòng mở phần ghi chú thành đúng "${NOTES}".`
+  : `Note "${file}": không thấy tiêu đề "${NOTES}"; giữ ghi chú cũ và không ghi đè note. Thêm lại dòng đó phía trên phần ghi chú của bạn.`;
 
 /** Tìm id mệnh đề từ đích wikilink: ưu tiên hậu tố "(6 ký tự id)", rồi tới tên file đầy đủ. */
 export function claimResolver(g: GraphData, files: Record<string, string> = {}): (target: string) => string | null {
@@ -114,7 +122,8 @@ export function applyClaimNote(
   if (!id || !c) return { graph: g, touched: [], errors: [] };
   const errors: string[] = [];
   const touched = new Set<string>();
-  const next = { ...c, userNote: p.note || null };
+  const next = { ...c, userNote: p.note === null ? c.userNote : p.note || null };
+  // Note mất tiêu đề ghi chú: giữ ghi chú cũ; lỗi được lượt quét báo (mỗi lượt, theo dấu trong trạng thái đồng bộ).
   if (!p.text) errors.push(`Note "${claimFileName(c)}": câu mệnh đề bị xóa trống, giữ câu cũ.`);
   else if (p.text.length > MAX_CLAIM_TEXT) errors.push(`Note "${claimFileName(c)}": câu mệnh đề dài quá ${MAX_CLAIM_TEXT} ký tự, giữ câu cũ.`);
   else if (p.text !== c.text) {

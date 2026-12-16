@@ -1,5 +1,6 @@
 import { Bot, CheckCircle2, Database, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { useLeaveGuard } from "../router";
 import { useEffect, useRef, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -137,6 +138,7 @@ export function Settings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty, "Cài đặt có thay đổi chưa lưu. Rời trang thì mất các thay đổi đó.");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<Record<EngineId, string[]>>({ claude: [], gemini: [] });
@@ -290,7 +292,7 @@ export function Settings() {
           </Section>
         </div>
       </div>
-      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
+      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 max-[1100px]:left-0 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
         <div className="mx-auto flex max-w-[1240px] items-center justify-end gap-4 px-10 py-3">
           {saved ? <span className="flex items-center gap-1.5 text-[13px] text-good"><CheckCircle2 className="size-4" />Đã lưu</span> : <span className="text-[13px] text-muted">Có thay đổi chưa lưu</span>}
           <Button variant="primary" onClick={save} disabled={saving || !dirty}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>

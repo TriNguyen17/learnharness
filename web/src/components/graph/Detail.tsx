@@ -14,7 +14,8 @@ import { cn } from "@/lib/cn";
 import { go } from "@/router";
 
 const KIND = { concept: "Khái niệm", fact: "Điều cần nhớ", procedure: "Cách làm" } as const;
-// Câu kiểm tra trong buổi ôn lại một buổi cũ cũng ghi là "review": cùng là lần nhớ lại sau khi học, như ôn thẻ.
+// "Ôn lại": lần nhớ lại sau khi học (ôn thẻ; bằng chứng cũ có cả câu kiểm tra trong buổi ôn). Câu kiểm tra ngay sau bài giảng
+// lại trong buổi ôn nay ghi là "check".
 const SOURCE: Record<EvidenceEntry["source"], string> = { check: "Câu kiểm tra", practice: "Bài luyện", review: "Ôn lại" };
 const RESULT: Record<EvidenceEntry["result"], { label: string; dot: string }> = {
   correct: { label: "đúng", dot: "bg-good" }, partial: { label: "đúng một phần", dot: "bg-star" }, incorrect: { label: "sai", dot: "bg-bad" },
@@ -98,7 +99,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
         <Button variant="primary" size="sm" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
         <Button size="sm" onClick={() => setWriting(true)}><Layers3 />Viết thẻ</Button>
       </div>
-      <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); libraryChanged(); }} />
+      <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={(_, current) => { if (current) setWriting(false); libraryChanged(); }} />
       {steps.length > 0 && (
         <div>
           <p className="label-caption mb-1.5">Tiền đề (cần hiểu trước)</p>

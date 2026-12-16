@@ -51,15 +51,14 @@ function evidenceByNode(s: Session): Map<string, { correct: number; total: numbe
   const w = graphWindow(s);
   const inWindow = new Set(s.events.slice(w.start, w.end).map((e) => e.id));
   const m = new Map<string, { correct: number; total: number; log: EvidenceEntry[] }>();
-  // Buổi ôn lại một buổi cũ là lần nhớ lại sau khi học, không phải câu kiểm tra ngay sau bài giảng.
-  const source = s.reviewOf ? "review" : "check";
   for (const { q, a } of questionAnswers(s, ["check"])) {
     if (!q.nodeId || !a || a.correct === null || !inWindow.has(a.id)) continue;
     const e = m.get(q.nodeId) ?? { correct: 0, total: 0, log: [] };
     e.total++;
     if (a.correct) e.correct++;
     const mistake = a.assessment?.misconception?.slice(0, MAX_MISTAKE);
-    e.log.push({ source, result: a.correct ? "correct" : a.assessment?.verdict === "partial" ? "partial" : "incorrect", hintsUsed: 0, at: a.at, ...(mistake ? { mistake } : {}) });
+    // Kể cả trong buổi ôn: câu kiểm tra đến ngay sau bài giảng (lại), không phải lần tự nhớ lại, nên không tính là "review".
+    e.log.push({ source: "check", result: a.correct ? "correct" : a.assessment?.verdict === "partial" ? "partial" : "incorrect", hintsUsed: 0, at: a.at, ...(mistake ? { mistake } : {}) });
     m.set(q.nodeId, e);
   }
   return m;

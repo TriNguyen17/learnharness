@@ -1,10 +1,10 @@
 // Lấy chữ từ từng định dạng tài liệu, hoàn toàn trong app: thư viện JS đi kèm (mammoth, word-extractor, SheetJS, unpdf)
 // và các bộ đọc tự viết dưới đây. Không gọi chương trình nào cài ngoài app.
 import { posix } from "node:path";
-import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText as unpdfText, getDocumentProxy } from "unpdf";
 import { fitOutline, withOutline } from "./outline";
+import { type OpenZip, openZip } from "./archive";
 import WordExtractor from "word-extractor";
 import * as XLSX from "xlsx";
 import * as cptable from "xlsx/dist/cpexcel.full.mjs";
@@ -13,29 +13,130 @@ import { decodeText } from "./formats";
 // Bảng mã cho Excel 95 trở về trước (chữ lưu theo bảng mã Windows, ví dụ 1258 cho tiếng Việt).
 XLSX.set_cptable(cptable);
 
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Sáu tên cơ bản; trang cũ có khi viết hoa (&AMP; &NBSP;) nên tra không phân biệt hoa thường. */
+const BASIC: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Tên có phân biệt hoa thường (&Agrave; khác &agrave;): chữ Latin-1 (U+00A1…U+00FF theo đúng thứ tự), dấu câu hay gặp, chữ Việt. */
+const NAMED: Record<string, string> = {
+  ...Object.fromEntries((
+    "iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest "
+    + "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig "
+    + "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+  ).split(" ").map((n, i) => [n, String.fromCharCode(0xa1 + i)])),
+  ndash: "–", mdash: "—", hellip: "…", lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„", bull: "•", middot: "·",
+  laquo: "«", raquo: "»", lsaquo: "‹", rsaquo: "›", dagger: "†", Dagger: "‡", permil: "‰", prime: "′", Prime: "″", euro: "€", trade: "™",
+  ensp: " ", emsp: " ", thinsp: " ", minus: "−", larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", rArr: "⇒", hArr: "⇔",
+  le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞",
+  Abreve: "Ă", abreve: "ă", Dstrok: "Đ", dstrok: "đ", Itilde: "Ĩ", itilde: "ĩ", Utilde: "Ũ", utilde: "ũ",
+  // Chữ Hy Lạp theo đúng thứ tự Unicode: hoa từ U+0391 (bỏ U+03A2, không có chữ), thường từ U+03B1 (có sigmaf).
+  ...Object.fromEntries("Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho - Sigma Tau Upsilon Phi Chi Psi Omega"
+    .split(" ").map((n, i) => [n, String.fromCharCode(0x391 + i)]).filter(([n]) => n !== "-")),
+  ...Object.fromEntries("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega"
+    .split(" ").map((n, i) => [n, String.fromCharCode(0x3b1 + i)])),
+  sum: "∑", prod: "∏", radic: "√", isin: "∈", notin: "∉", ni: "∋", forall: "∀", exist: "∃", part: "∂", nabla: "∇", int: "∫",
+  prop: "∝", and: "∧", or: "∨", cap: "∩", cup: "∪", sub: "⊂", sup: "⊃", sube: "⊆", supe: "⊇", equiv: "≡", empty: "∅",
+  sdot: "⋅", lowast: "∗", perp: "⊥", ang: "∠", there4: "∴", sim: "∼", cong: "≅", oplus: "⊕", otimes: "⊗", lArr: "⇐", uArr: "⇑", dArr: "⇓",
+};
 
-/** Giải mã entity HTML/XML (&amp; &#39; &#x1F600;…). */
+/** Giải mã entity HTML/XML (&amp; &#39; &#x1F600; &agrave;…). */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e: string) => {
+    if (e[0] !== "#") return NAMED[e] ?? BASIC[e.toLowerCase()] ?? m;
     const cp = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
     // Số ngoài dải Unicode (trang viết hỏng) thì để nguyên: String.fromCodePoint sẽ ném lỗi và làm hỏng cả file.
     return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
   });
 }
 
+/**
+ * Chuỗi dấu cách rất dài (từ 100 ký tự) thành một dấu cách. Các regex sau như /[ \t]+\| / thử lại từ mỗi dấu cách nên chạy
+ * theo bình phương độ dài chuỗi (100.000 dấu cách mất 9 giây). Chuỗi ngắn giữ nguyên, kẻo mất thụt dòng của code trong <pre>.
+ */
+const squeeze = (s: string) => s.replace(/[ \t]{100,}/g, " ");
+
+/**
+ * Thay từng khối mở bằng `open` tới thẻ đóng gần nhất `close(tên thẻ)` bằng `fn`. Thẻ mở không có thẻ đóng phía sau thì giữ
+ * nguyên (HTML được bỏ thẻ đóng </head>, </td>). Chỗ thẻ đóng kế tiếp được nhớ theo tên thẻ, nên hàng vạn thẻ mở không đóng
+ * vẫn chạy theo độ dài, không theo bình phương như regex [\s\S]*?<\/thẻ>.
+ */
+function replaceBlocks(html: string, open: RegExp, close: (tag: string) => RegExp, fn: (inner: string, tag: string) => string): string {
+  const next = new Map<string, number>();
+  const out: string[] = [];
+  let at = 0;
+  open.lastIndex = 0;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const tag = m[1].toLowerCase();
+    let c = next.get(tag);
+    if (c === undefined || (c >= 0 && c < open.lastIndex)) {
+      const re = close(tag);
+      re.lastIndex = open.lastIndex;
+      const found = re.exec(html);
+      c = found ? found.index : -1;
+      next.set(tag, c);
+    }
+    if (c < 0) continue;
+    const re = close(tag);
+    re.lastIndex = c;
+    const end = c + re.exec(html)![0].length;
+    out.push(html.slice(at, m.index), fn(html.slice(open.lastIndex, c), tag));
+    at = end;
+    open.lastIndex = end;
+  }
+  out.push(html.slice(at));
+  return out.join("");
+}
+
+/** Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô (regex /( \| ?)+$/ chạy theo bình phương với dòng có hàng vạn ô trống). */
+function dropTrailingCells(line: string): string {
+  let end = line.length;
+  for (;;) {
+    if (end >= 3 && line.startsWith(" | ", end - 3)) end -= 3;
+    else if (end >= 2 && line.startsWith(" |", end - 2)) end -= 2;
+    else return line.slice(0, end);
+  }
+}
+
+/**
+ * Phần thuộc tính của một thẻ, tới ">". Ngoặc chỉ mở giá trị khi đứng ngay sau "=" (có thể cách bằng khoảng trắng), như trình
+ * duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn ngoặc thừa ở chỗ khác (width="10"",
+ * title=it's) là ký tự thường, không nuốt chữ sau thẻ. Ngoài ngoặc không nhận "<", nên một "<" không đóng (như "a < b") không
+ * quét tới cuối trang cho mỗi lần thử. Mỗi vòng lặp chỉ một ký tự hay một giá trị, và "=" trước ngoặc chỉ đi được một nhánh,
+ * nên thẻ không khớp không bị thử lại theo cấp số mũ.
+ */
+const ATTRS = String.raw`(?:[^<>"'=]|=(?![ \t\n\r\f]*["'])|=[ \t\n\r\f]*"[^"]*"|=[ \t\n\r\f]*'[^']*'|["'])*>`;
+
+/**
+ * Bỏ chú thích <!-- … -->; chú thích không đóng thì để nguyên. "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt. Tìm
+ * bằng indexOf nên chạy tuyến tính.
+ */
+function dropComments(h: string): string {
+  const out: string[] = [];
+  let at = 0;
+  for (;;) {
+    const s = h.indexOf("<!--", at);
+    if (s < 0) break;
+    const empty = h.startsWith(">", s + 4) ? 5 : h.startsWith("->", s + 4) ? 6 : 0;
+    const e = empty ? s + empty - 3 : h.indexOf("-->", s + 4);
+    if (e < 0) break;
+    out.push(h.slice(at, s));
+    at = e + 3;
+  }
+  out.push(h.slice(at));
+  return out.join("");
+}
+
 /** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
 export function htmlToText(html: string): string {
-  return decodeEntities(html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
-    // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
-    .replace(/<t([dh])\b[^>]*>([\s\S]*?)<\/t\1>/gi, (_, _t: string, c: string) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `)
+  // Bỏ script/style trước chú thích: "<!--" trong một chuỗi của script không mở chú thích.
+  let h = replaceBlocks(squeeze(html), new RegExp(String.raw`<(script|style|head)\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
+  h = dropComments(h);
+  // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
+  h = replaceBlocks(h, new RegExp(String.raw`<(t[dh])\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
+  const text = squeeze(decodeEntities(h
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
-    .replace(/<[^>]+>/g, ""))
-    .replace(/[ \t]+\| /g, " | ")
-    .replace(/( \| ?)+(?=\n|$)/g, "")
+    .replace(new RegExp(`<(?=[^<>])${ATTRS}`, "g"), "")))
+    .replace(/[ \t]+\| /g, " | ");
+  return text.split("\n").map(dropTrailingCells).join("\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\u00a0/g, " ");
 }
@@ -46,11 +147,46 @@ const tidyRows = (s: string) =>
 
 // ——— PDF, Word ———
 
-export async function pdfText(bytes: Uint8Array): Promise<string> {
+/**
+ * Chữ của PDF. Gần hết các trang chỉ có ảnh (hay dấu chìm, số trang): ocr thì trả rỗng để nơi gọi cho AI đọc ảnh trang như bản
+ * scan; không có AI đọc ảnh (PDF trong file nén, bản xem trước của iWork) thì giữ chữ của các trang có chữ, đánh dấu bị cắt.
+ */
+export async function pdfText(bytes: Uint8Array, ocr = false): Promise<string | { text: string; cut: boolean }> {
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
-  const text = (await unpdfText(pdf, { mergePages: true })).text as string;
+  const pages = (await unpdfText(pdf, { mergePages: false })).text;
+  const own = ownPageTexts(pages);
+  if (looksScanned(own)) return ocr ? "" : { text: own.filter(Boolean).join("\n\n"), cut: true };
+  // Gộp các trang như unpdf (mergePages: true).
+  const text = pages.join("\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n");
   const outline = await pdfOutline(pdf).catch(() => "");
   return outline && text.trim() ? withOutline(outline, text) : text;
+}
+
+/** Chữ riêng của từng trang PDF (xem ownPageTexts); trang scan là "". */
+export async function pdfOwnPages(bytes: Uint8Array): Promise<string[]> {
+  return ownPageTexts((await unpdfText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: false })).text);
+}
+
+/** Dòng số trang, hay dòng dấu chìm của app scan điện thoại ("Scanned by CamScanner", "Scanned with Adobe Scan"…). */
+const STAMP_LINE = /^[ \t]*(?:\d{1,4}|(?:scanned|digitized) (?:by|with|using)\b.{0,60}|.{0,40}\b(?:camscanner|adobe scan|microsoft lens|office lens|genius scan|scanbot|vflat)\b.{0,40})[ \t]*$/gimu;
+
+/**
+ * Chữ riêng của từng trang: bỏ dòng số trang và dấu chìm quen thuộc (STAMP_LINE), và dòng ngắn lặp lại ở gần như mọi trang (từ 3
+ * trang, 90% số trang; bỏ chữ số khi so để "… 1", "… 2" vẫn là một dòng). Trang chỉ có những thứ đó là "": chữ thật nằm trong ảnh.
+ */
+function ownPageTexts(pages: string[]): string[] {
+  const own = pages.map((p) => p.replace(STAMP_LINE, "").trim());
+  if (pages.length < 3) return own;
+  const norm = own.map((p) => p.replace(/[\d\s]+/g, " ").trim().toLowerCase());
+  const counts = new Map<string, number>();
+  for (const p of norm) if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const [top, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+  return top && top.length <= 80 && n >= 0.9 * pages.length ? own.map((p, i) => (norm[i] === top ? "" : p)) : own;
+}
+
+/** Bản scan: từ 3/4 số trang trở lên không có chữ riêng (bìa đánh máy và vài trang có chữ không đổi điều đó). */
+function looksScanned(own: string[]): boolean {
+  return own.length > 0 && own.filter((t) => !t).length >= 0.75 * own.length;
 }
 
 type OutlineItem = { title: string; items?: OutlineItem[] };
@@ -266,7 +402,7 @@ function odfBodyText(xml: string): string {
 
 export async function odfText(bytes: Uint8Array, slides: boolean): Promise<string> {
   const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
-  const xml = zipped ? await (await JSZip.loadAsync(bytes)).file("content.xml")?.async("string") : decodeText(bytes);
+  const xml = zipped ? await (await openZip(bytes)).text("content.xml") : decodeText(bytes);
   if (!xml) throw new Error("thiếu phần nội dung (content.xml)");
   const body = xml.match(/<office:body\b[^>]*>([\s\S]*)<\/office:body>/)?.[1] ?? xml;
   if (!slides) return odfBodyText(body);
@@ -294,14 +430,15 @@ function slideText(xml: string): string {
  * Thứ tự slide như người trình bày thấy: danh sách <p:sldId r:id> trong presentation.xml, tra sang file qua
  * presentation.xml.rels (tên slideN.xml không đổi khi kéo đổi chỗ slide). Thiếu hay hỏng thì theo số trong tên file.
  */
-async function slideOrder(zip: JSZip): Promise<string[]> {
+async function slideOrder(z: OpenZip): Promise<string[]> {
+  const { zip } = z;
   const byName = Object.keys(zip.files)
     .map((f) => ({ f, n: Number(f.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
     .filter((x) => x.n)
     .sort((a, b) => a.n - b.n)
     .map((x) => x.f);
-  const pres = await zip.file("ppt/presentation.xml")?.async("string");
-  const rels = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string");
+  const pres = await z.text("ppt/presentation.xml");
+  const rels = await z.text("ppt/_rels/presentation.xml.rels");
   if (!pres || !rels) return byName;
   const target = new Map<string, string>();
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
@@ -316,9 +453,9 @@ async function slideOrder(zip: JSZip): Promise<string[]> {
 }
 
 export async function pptxText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
+  const zip = await openZip(bytes);
   const out: string[] = [];
-  for (const [i, f] of (await slideOrder(zip)).entries()) out.push(`## Slide ${i + 1}\n${slideText(await zip.file(f)!.async("string"))}`);
+  for (const [i, f] of (await slideOrder(zip)).entries()) out.push(`## Slide ${i + 1}\n${slideText((await zip.text(f))!)}`);
   return out.join("\n\n");
 }
 
@@ -413,10 +550,35 @@ export function pptText(bytes: Uint8Array): string {
 
 // ——— Bảng tính (xlsx, xlsm, xlsb, xls, ods, fods, Numbers, Excel XML…) ———
 
-/** Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). */
-export function sheetText(bytes: Uint8Array): string {
-  // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ.
-  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: 20_000, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+const SHEET_ROWS = 20_000;
+
+/**
+ * Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). Chỉ lấy
+ * SHEET_ROWS hàng đầu; cut: có trang dài hơn và đã bị cắt.
+ */
+export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
+  // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ. Đọc dư một hàng làm mốc:
+  // hàng đó có dữ liệu là bị cắt, kể cả khi file không khai vùng (thiếu <dimension>, SheetJS không có "!fullref").
+  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: SHEET_ROWS + 1, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+  let cut = false;
+  for (const name of wb.SheetNames) {
+    const ws = wb.Sheets[name];
+    const data = ws["!data"];
+    // Vùng gốc (khai trong file) dài hơn phần đọc: bị cắt, kể cả khi quanh hàng SHEET_ROWS toàn hàng trống. Trừ vùng khai tới
+    // hàng cuối của định dạng (A1:A1048576, hay 65536 với xls): thường là khai cho có, chỉ tin hàng mốc.
+    const full = ws["!fullref"] ? XLSX.utils.decode_range(ws["!fullref"]).e.r : -1;
+    if ((data?.length ?? 0) > SHEET_ROWS || (full > SHEET_ROWS && full !== 1_048_575 && full !== 65_535)) cut = true;
+    if (data && data.length > SHEET_ROWS) data.length = SHEET_ROWS;
+    if (ws["!ref"]) {
+      const r = XLSX.utils.decode_range(ws["!ref"]);
+      r.e.r = Math.min(r.e.r, SHEET_ROWS - 1);
+      ws["!ref"] = XLSX.utils.encode_range(r);
+    }
+  }
+  return { text: sheetLines(wb), cut };
+}
+
+function sheetLines(wb: XLSX.WorkBook): string {
   return wb.SheetNames.map((name) => {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false, defval: "" });
     const lines = rows
@@ -429,10 +591,10 @@ export function sheetText(bytes: Uint8Array): string {
 // ——— Sách, notebook, XPS, Pages/Keynote ———
 
 export async function epubText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const container = await zip.file("META-INF/container.xml")?.async("string");
+  const z = await openZip(bytes);
+  const container = await z.text("META-INF/container.xml");
   const opfPath = container?.match(/full-path="([^"]+)"/)?.[1];
-  const opf = opfPath ? await zip.file(opfPath)?.async("string") : undefined;
+  const opf = opfPath ? await z.text(opfPath) : undefined;
   if (!opfPath || !opf) throw new Error("thiếu mục lục (OPF)");
   const baseDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
   const href = new Map([...opf.matchAll(/<item\b[^>]*>/g)].map((m) => [m[0].match(/id="([^"]+)"/)?.[1], m[0].match(/href="([^"]+)"/)?.[1]]));
@@ -442,8 +604,8 @@ export async function epubText(bytes: Uint8Array): Promise<string> {
     // href hỏng (%zz…) thì bỏ qua chương đó, không làm hỏng cả file.
     let path: string | null = null;
     try { path = h ? baseDir + decodeURIComponent(h) : null; } catch { path = null; }
-    const file = path ? zip.file(path) : null;
-    if (file) out.push(htmlToText(await file.async("string")).trim());
+    const file = path ? z.zip.file(path) : null;
+    if (file) out.push(htmlToText((await z.text(file))!).trim());
   }
   return out.filter(Boolean).join("\n\n");
 }
@@ -462,20 +624,20 @@ export function notebookText(raw: string): string {
 
 /** XPS/OXPS (máy in "Microsoft XPS Document Writer"): chữ của từng trang lấy từ thuộc tính UnicodeString. */
 export async function xpsText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const pages = zip.file(/\.fpage$/i).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  const zip = await openZip(bytes);
+  const pages = zip.zip.file(/\.fpage$/i).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   const out: string[] = [];
   for (const [i, p] of pages.entries()) {
-    const runs = [...(await p.async("string")).matchAll(/<Glyphs\b[^>]*\sUnicodeString="([^"]*)"/g)].map((m) => decodeEntities(m[1]).replace(/^\{\}/, ""));
+    const runs = [...(await zip.text(p))!.matchAll(/<Glyphs\b[^>]*\sUnicodeString="([^"]*)"/g)].map((m) => decodeEntities(m[1]).replace(/^\{\}/, ""));
     out.push(`## Trang ${i + 1}\n${runs.join("\n")}`);
   }
   return out.join("\n\n");
 }
 
 /** Pages/Keynote: app đọc được bản xem trước PDF đi kèm (nếu file có); bản mới chỉ có ảnh xem trước thì báo cách xuất. */
-export async function iworkText(bytes: Uint8Array): Promise<string> {
-  const preview = (await JSZip.loadAsync(bytes)).file("QuickLook/Preview.pdf");
-  if (preview) return pdfText(await preview.async("uint8array"));
+export async function iworkText(bytes: Uint8Array): Promise<string | { text: string; cut: boolean }> {
+  const preview = await (await openZip(bytes)).bytes("QuickLook/Preview.pdf");
+  if (preview) return pdfText(preview);
   throw new Error("file Pages/Keynote đời mới lưu nội dung ở dạng riêng của Apple. Hãy mở file rồi xuất sang PDF hoặc Word/PowerPoint");
 }
 

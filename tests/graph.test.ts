@@ -467,7 +467,7 @@ test("check results reach the graph with their source and level, and the log kee
   expect(again.graph.claims[0].evidence.log!.at(-1)).toEqual(review);
 });
 
-test("the extractor logs each check answer: partial stays partial, and a review session counts as a review", () => {
+test("the extractor logs each check answer: partial stays partial, and a check right after re-teaching in a review session is still a check, so it never makes a claim lasting", () => {
   const s = (reviewOf: string | null): Session => makeSession({
     phase: "teach", currentNodeId: "b", reviewOf,
     plan: { message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" }, nodes: [{ id: "a", title: "A", summary: "a", dependsOn: [] }, { id: "b", title: "B", summary: "b", dependsOn: ["a"] }] },
@@ -487,7 +487,10 @@ test("the extractor logs each check answer: partial stays partial, and a review 
     { source: "check", result: "partial", hintsUsed: 0, at: "2026-12-10T08:01:00.000Z", mistake: "m" },
     { source: "check", result: "correct", hintsUsed: 0, at: "2026-12-10T08:03:00.000Z" },
   ]);
-  expect(logOf("old")!.map((e) => e.source)).toEqual(["review", "review"]);
+  const inReview = logOf("old")!;
+  expect(inReview.map((e) => e.source)).toEqual(["check", "check"]);
+  // Học từ 5 ngày trước: câu kiểm tra vừa được giảng lại trong buổi ôn không phải lần nhớ lại, nên chưa là "nhớ lâu".
+  expect(level({ createdAt: "2026-12-05T00:00:00.000Z", evidence: { correct: 1, total: 1, log: inReview.filter((e) => e.result === "correct") } })).toBe("right_after");
 });
 
 test("R40b-06: re-grading an op that has left the recent window changes nothing, even among session results without an op", async () => {

@@ -14,6 +14,7 @@ import { useDropTarget, usePending } from "@/drop";
 import { GOAL_TYPE } from "@/labels";
 import { libraryChanged, useLibrary } from "@/library";
 import { cn } from "@/lib/cn";
+import { useStoredState } from "@/lib/stored";
 import { useNewSession } from "@/newSession";
 import { promptAction } from "@/promptBar";
 import { go } from "@/router";
@@ -34,7 +35,8 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
   const { sessions, subjects } = useLibrary();
   const ns = useNewSession();
   const [mode, setMode] = useState<Mode>("learn");
-  const [text, setText] = useState("");
+  // Lưu theo tab: lỡ sang trang khác rồi quay lại vẫn còn điều đang định học.
+  const [text, setText, clearText] = useStoredState("lh.draft.prompt", "");
   const [goalType, setGoalType] = useState<GoalType>("deep");
   const [subjectId, setSubjectId] = useState<string | null>(initialSubject);
   // ?m= chỉ chọn sẵn môn; rời địa chỉ có ?m= (bấm một mệnh đề trên đồ thị) không xóa môn bạn đã có.
@@ -79,7 +81,7 @@ export function PromptBar({ picked, onClearPicked, initialSubject, rightInset = 
       else s = await api.practice({ model });
       if (s) {
         // Xóa thanh nhập ngay, để quay lại màn chính (kể cả khi màn này không bị dựng lại) không còn chữ cũ hay trạng thái bận.
-        setText("");
+        clearText();
         setContext("");
         ns.reset();
         if (a.kind === "practice_picked") onClearPicked();

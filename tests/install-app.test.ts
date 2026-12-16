@@ -12,7 +12,7 @@ import { loadSettings } from "../server/store/settings";
 async function app(remote: string, onShutdown = () => {}) {
   const dir = await mkdtemp(join(tmpdir(), "lh-app-"));
   const hub = new SessionHub();
-  const orch = new Orchestrator({ dir, sessions: new SessionStore(dir), loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => new FakeEngine(() => ({})), hub, exporter: null });
+  const orch = new Orchestrator({ dir, sessions: new SessionStore(dir), loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => new FakeEngine(() => ({})), hub, exporter: null });
   return createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }), remoteAddress: () => remote, onShutdown });
 }
 

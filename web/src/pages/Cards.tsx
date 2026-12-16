@@ -120,7 +120,7 @@ export function CardsPage({ sessionId }: { sessionId: string | null }) {
           )}
         </Panel>
       </div>
-      <CardEditor open={editing !== null} card={editing?.card} seed={editing?.seed} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); libraryChanged(); }} />
+      <CardEditor open={editing !== null} card={editing?.card} seed={editing?.seed} onClose={() => setEditing(null)} onSaved={(_, current) => { if (current) setEditing(null); reload(); libraryChanged(); }} />
     </div>
   );
 }

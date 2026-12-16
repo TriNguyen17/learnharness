@@ -3,7 +3,7 @@
 import { MAX_MATERIALS_PER_SESSION, codeLang } from "../shared/filetypes";
 import type { MaterialMeta } from "../shared/schemas";
 import { tokenizeVi } from "../shared/graph";
-import { type ArchiveContents, sevenZipEntries, zipEntries } from "./archive";
+import { type ArchiveContents, checkZipSize, MAX_SHARED_STRINGS_BYTES, MAX_SHEET_BYTES, sevenZipEntries, zipEntries } from "./archive";
 import { type Detected, MaterialError, decodeText, detectFormat } from "./formats";
 import {
   docText, docxText, epubText, htmlToText, iworkText, mimeText, msgText, notebookText, odfText, pdfText, pptText, pptxText, rtfText,
@@ -20,15 +20,18 @@ export { MAX_MATERIALS_PER_SESSION };
 /** File nén lồng trong file nén (như .tar trong .gz) chỉ mở thêm một tầng. */
 const MAX_ARCHIVE_DEPTH = 1;
 
-export type ExtractOptions = { signal?: AbortSignal; detected?: Detected };
+/** ocr: nơi gọi cho AI đọc ảnh trang được (reader.ts): PDF gần như chỉ có ảnh thì trả "không lấy được chữ" để nó đọc như bản scan. */
+export type ExtractOptions = { signal?: AbortSignal; detected?: Detected; ocr?: boolean };
 type Extracted = { kind: MaterialMeta["kind"]; text: string; truncated: boolean };
 type Part = { name: string; text: string };
 
 /** Chữ của từng tài liệu trong file nén (trừ ảnh); file nén lồng thì lấy luôn các file bên trong, tên ghép đường dẫn. */
-async function archiveParts(name: string, bytes: Uint8Array, det: Detected, depth: number, signal?: AbortSignal): Promise<{ parts: Part[]; skipped: string[] }> {
+async function archiveParts(name: string, bytes: Uint8Array, det: Detected, depth: number, signal?: AbortSignal): Promise<{ parts: Part[]; skipped: string[]; cut: boolean }> {
   const { entries, skipped }: ArchiveContents = det.format === "zip" ? await zipEntries(bytes) : await sevenZipEntries(bytes, name);
   const parts: Part[] = [];
   let size = 0;
+  // Một tài liệu bên trong bị cắt (bảng tính quá số hàng đọc): cả file nén là bị cắt.
+  let cut = false;
   for (const e of entries) {
     signal?.throwIfAborted();
     if (size > MAX_MATERIAL_CHARS) {
@@ -45,42 +48,48 @@ async function archiveParts(name: string, bytes: Uint8Array, det: Detected, dept
         parts.push(...sub.parts.map((p) => ({ name: `${e.name}/${p.name}`, text: p.text })));
         skipped.push(...sub.skipped.map((n) => `${e.name}/${n}`));
         size += sub.parts.reduce((n, p) => n + p.text.length, 0);
+        cut ||= sub.cut;
       } else {
         const r = await extractText(e.name, e.data, { signal, detected: inner });
         parts.push({ name: e.name, text: r.text });
         size += r.text.length;
+        cut ||= r.truncated;
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       skipped.push(e.name);
     }
   }
-  return { parts, skipped };
+  return { parts, skipped, cut };
 }
 
 /** File nén: mỗi tài liệu bên trong một mục cấp 1 có đường dẫn làm tiêu đề, cuối cùng là danh sách file không đọc. */
-async function archiveText(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
-  const { parts, skipped } = await archiveParts(name, bytes, det, 0, signal);
+async function archiveText(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<{ text: string; cut: boolean }> {
+  const { parts, skipped, cut } = await archiveParts(name, bytes, det, 0, signal);
   if (!parts.length) {
     const list = skipped.slice(0, 10).join(", ");
     throw new Error(skipped.length ? `không có tài liệu nào đọc được bên trong (${list}${skipped.length > 10 ? ", …" : ""})` : "file nén trống");
   }
   const out = parts.map((p) => `# ${p.name}\n${p.text}`);
   if (skipped.length) out.push(`(Không đọc: ${skipped.slice(0, 20).join(", ")}${skipped.length > 20 ? ", …" : ""})`);
-  return out.join("\n\n");
+  return { text: out.join("\n\n"), cut };
 }
 
-async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
+/** Chữ lấy được; cut: trình đọc đã tự bỏ bớt phần sau (bảng tính quá số hàng đọc). */
+async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal, ocr = false): Promise<string | { text: string; cut: boolean }> {
   switch (det.format) {
-    case "pdf": return pdfText(bytes);
-    case "docx": return docxText(bytes);
+    case "pdf": return pdfText(bytes, ocr);
+    // mammoth và SheetJS tự giải nén trọn mọi phần vào bộ nhớ: kiểm cỡ giải nén thật trước (chống bom nén).
+    case "docx": await checkZipSize(bytes); return docxText(bytes);
     case "doc": return docText(bytes);
     case "rtf": return rtfText(bytes);
     case "odt": return odfText(bytes, false);
     case "odp": return odfText(bytes, true);
     case "word-xml": return wordXmlText(decodeText(bytes));
     case "xps": return xpsText(bytes);
-    case "sheet": return sheetText(bytes);
+    case "sheet":
+      if (bytes[0] === 0x50 && bytes[1] === 0x4b) await checkZipSize(bytes, MAX_SHEET_BYTES, { name: /(^|\/)sharedStrings\.xml$/i, max: MAX_SHARED_STRINGS_BYTES });
+      return sheetText(bytes);
     case "pptx": return pptxText(bytes);
     case "ppt": return pptText(bytes);
     case "iwork": return iworkText(bytes);
@@ -106,8 +115,11 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
   if (det.kind === "image") throw new MaterialError(`${name} là ảnh, cần AI chép lại thành chữ.`);
   if (det.format === "media") throw new MaterialError(`${name} là âm thanh/video, cần chép lời.`);
   let raw: string;
+  let cut = false;
   try {
-    raw = await parse(name, bytes, det, opts.signal);
+    const out = await parse(name, bytes, det, opts.signal, opts.ocr);
+    if (typeof out === "string") raw = out;
+    else ({ text: raw, cut } = out);
   } catch (e) {
     if (e instanceof MaterialError || (e as Error).name === "AbortError") throw e;
     throw new MaterialError(`Không đọc được ${det.label} ${name}: ${(e as Error).message ?? e}`.replace(/\s+/g, " "));
@@ -115,8 +127,8 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
   // NFC: chữ Việt dựng sẵn. Bảng mã cũ (Windows-1258) và file từ macOS dùng dấu tổ hợp, làm lệch việc tìm đoạn liên quan.
   const text = raw.normalize("NFC").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) throw new MaterialError(`Không lấy được chữ từ ${name}.`);
-  const truncated = text.length > MAX_MATERIAL_CHARS;
-  return { kind: det.kind, text: truncated ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated };
+  const long = text.length > MAX_MATERIAL_CHARS;
+  return { kind: det.kind, text: long ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated: long || cut };
 }
 
 const CHUNK = 1200;

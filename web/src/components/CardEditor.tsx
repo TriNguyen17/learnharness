@@ -7,6 +7,7 @@ import { ErrorNote } from "./ErrorNote";
 import { InlineMarkdown } from "./Markdown";
 import { Button } from "./ui/button";
 import { Label, Textarea } from "./ui/field";
+import { useBackdropClose } from "../lib/backdrop";
 
 /**
  * Viết hoặc sửa một thẻ ôn. Người học tự viết (diễn đạt lại là một phần của việc học);
@@ -17,20 +18,26 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
   card?: Card | null;
   seed?: { claimId?: string | null; claimText?: string | null; sessionId?: string | null; subjectId?: string | null };
   onClose: () => void;
-  onSaved: (c: Card) => void;
+  /** current false: lần lưu về muộn, sau khi hộp đã đóng hay mở cho thẻ khác; nơi gọi chỉ tải lại, không đóng hộp. */
+  onSaved: (c: Card, current: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropClose(onClose);
   const [front, setFront] = useState("");
   const [back, setBack] = useState("");
   const [kind, setKind] = useState<"basic" | "reinvent">("basic");
   const [fb, setFb] = useState<{ ok: boolean; issues: string[]; front: string; back: string } | null>(null);
   const [busy, setBusy] = useState<"save" | "ai" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Mỗi lần mở hay đóng hộp là một lượt mới: góp ý hay kết quả lưu của thẻ trước về muộn không được rơi vào thẻ đang viết.
+  const gen = useRef(0);
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
+    if (open !== d.open) gen.current++;
     if (open && !d.open) {
+      setBusy(null);
       setFront(card?.front ?? "");
       setBack(card?.back ?? "");
       setKind(card?.kind ?? "basic");
@@ -42,24 +49,34 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
 
   const draft = (): CardDraft => ({ front, back, kind, claimId: card?.claimId ?? seed?.claimId ?? null, sessionId: card?.sessionId ?? seed?.sessionId ?? null, subjectId: card?.subjectId ?? seed?.subjectId ?? null });
   const save = async () => {
+    const my = gen.current;
     setBusy("save");
     setError(null);
     try {
-      onSaved(card ? await api.updateCard(card.id, draft()) : await api.createCard(draft()));
+      const saved = card ? await api.updateCard(card.id, draft()) : await api.createCard(draft());
+      onSaved(saved, my === gen.current);
     } catch (e) {
-      setError((e as Error).message);
+      if (my === gen.current) setError((e as Error).message);
     } finally {
-      setBusy(null);
+      if (my === gen.current) setBusy(null);
     }
   };
   const ask = async () => {
+    const my = gen.current;
     setBusy("ai");
     setError(null);
-    try { setFb(await api.cardFeedback(draft())); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+    try {
+      const r = await api.cardFeedback(draft());
+      if (my === gen.current) setFb(r);
+    } catch (e) {
+      if (my === gen.current) setError((e as Error).message);
+    } finally {
+      if (my === gen.current) setBusy(null);
+    }
   };
 
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}
+    <dialog ref={ref} onClose={onClose} {...backdrop}
       className="m-auto w-[560px] rounded-xl border border-line-strong bg-surface p-0 text-text shadow-[0_30px_80px_-20px_#000] backdrop:bg-black/60 backdrop:backdrop-blur-[2px]">
       <div className="flex flex-col gap-4 p-5">
         <h2 className="text-[15px] font-semibold">{card ? "Sửa thẻ ôn" : "Viết thẻ ôn"}</h2>

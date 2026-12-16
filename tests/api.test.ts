@@ -9,7 +9,7 @@ import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
 import { getStatus } from "../server/status";
 import { CardStore } from "../server/store/cards";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings } from "../server/store/settings";
 import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
@@ -24,7 +24,7 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   const hub = new SessionHub();
   const engine = new FakeEngine(responder);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter: null, now,
   });
   const cards = new CardStore(dir);
@@ -748,7 +748,7 @@ test("a tab that saw a demo server cannot write to a real server started on the 
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })), hub, exporter: null,
   });
   const make = (demo: boolean) => createApp({ orch, dir, hub, staticDir: null, demo, status: async () => ({ claude: { ok: true, version: "x", error: null }, demo }) });
@@ -960,4 +960,19 @@ test("'Báo sai' stores a snapshot of the reported AI content and who wrote it; 
   expect((await t.json("POST", "/api/sessions/s1/reports", { eventId: "ex", note: "x".repeat(2001) })).status).toBe(400);
   expect((await (await t.json("GET", "/api/sessions/s1/reports")).json()).map((x: { eventId: string }) => x.eventId)).toEqual(["ex", "q"]);
   expect(await (await t.json("GET", "/api/sessions/other/reports")).json()).toEqual([]);
+});
+
+test("every response, API or static file, forbids being framed by another page (clickjacking)", async () => {
+  const t = await setup();
+  const web = await mkdtemp(join(tmpdir(), "lh-web-"));
+  await writeFile(join(web, "index.html"), "<!doctype html><title>LH</title>");
+  const app = createApp({ orch: t.orch, dir: t.dir, hub: t.hub, cards: t.cards, staticDir: web, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  for (const path of ["/api/health", "/", "/index.html", "/#/graph"]) {
+    const r = await app.request(path);
+    expect(r.headers.get("content-security-policy"), path).toBe("frame-ancestors 'none'");
+  }
+  // Request bị chặn (host lạ) cũng mang header.
+  const blocked = await app.request("http://evil.example/api/health");
+  expect(blocked.status).toBe(403);
+  expect(blocked.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
 });
