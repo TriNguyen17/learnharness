@@ -95,20 +95,27 @@ function dropTrailingCells(line: string): string {
   }
 }
 
-/** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
 /**
- * Phần thuộc tính của một thẻ, tới ">": chuỗi trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức). Ngoài ngoặc không
- * nhận "<", nên một "<" không đóng (như "a < b") không quét tới cuối trang cho mỗi lần thử.
+ * Phần thuộc tính của một thẻ, tới ">". Ngoặc chỉ mở giá trị khi đứng ngay sau "=" (có thể cách bằng khoảng trắng), như trình
+ * duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn ngoặc thừa ở chỗ khác (width="10"",
+ * title=it's) là ký tự thường, không nuốt chữ sau thẻ. Ngoài ngoặc không nhận "<", nên một "<" không đóng (như "a < b") không
+ * quét tới cuối trang cho mỗi lần thử. Mỗi vòng lặp chỉ một ký tự hay một giá trị, và "=" trước ngoặc chỉ đi được một nhánh,
+ * nên thẻ không khớp không bị thử lại theo cấp số mũ.
  */
-const ATTRS = String.raw`[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>`;
+const ATTRS = String.raw`(?:[^<>"'=]|=(?![ \t\n\r\f]*["'])|=[ \t\n\r\f]*"[^"]*"|=[ \t\n\r\f]*'[^']*'|["'])*>`;
 
-/** Bỏ chú thích <!-- … -->; chú thích không đóng thì để nguyên. Tìm bằng indexOf nên chạy tuyến tính. */
+/**
+ * Bỏ chú thích <!-- … -->; chú thích không đóng thì để nguyên. "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt. Tìm
+ * bằng indexOf nên chạy tuyến tính.
+ */
 function dropComments(h: string): string {
   const out: string[] = [];
   let at = 0;
   for (;;) {
     const s = h.indexOf("<!--", at);
-    const e = s < 0 ? -1 : h.indexOf("-->", s + 4);
+    if (s < 0) break;
+    const empty = h.startsWith(">", s + 4) ? 5 : h.startsWith("->", s + 4) ? 6 : 0;
+    const e = empty ? s + empty - 3 : h.indexOf("-->", s + 4);
     if (e < 0) break;
     out.push(h.slice(at, s));
     at = e + 3;
@@ -117,9 +124,11 @@ function dropComments(h: string): string {
   return out.join("");
 }
 
+/** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
 export function htmlToText(html: string): string {
-  let h = dropComments(squeeze(html));
-  h = replaceBlocks(h, new RegExp(String.raw`<(script|style|head)\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
+  // Bỏ script/style trước chú thích: "<!--" trong một chuỗi của script không mở chú thích.
+  let h = replaceBlocks(squeeze(html), new RegExp(String.raw`<(script|style|head)\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
+  h = dropComments(h);
   // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
   h = replaceBlocks(h, new RegExp(String.raw`<(t[dh])\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
   const text = squeeze(decodeEntities(h

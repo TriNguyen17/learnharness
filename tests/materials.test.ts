@@ -312,6 +312,22 @@ test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and
   expect(Date.now() - t).toBeLessThan(2000);
 });
 
+test("a stray quote in a tag (width=\"10\"\", title=it's) is an ordinary character and does not swallow the text after the tag; a comment marker inside a script and the empty comment <!--> drop nothing else", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<table><tr><td width="10"">A1</td><td width="10"">A2</td></tr><tr><td width="10"">B1</td><td width="10"">B2</td></tr></table>')).toBe("A1 | A2\n\nB1 | B2\n\n");
+  expect(htmlToText('<p class="a"">Noi dung 1</p><p class="b"">Noi dung 2</p><p class="c"">Noi dung 3</p>')).toBe("Noi dung 1\n\nNoi dung 2\n\nNoi dung 3\n\n");
+  expect(htmlToText('<p class="a"">Mot</p><p>Hai</p>')).toBe("Mot\n\nHai\n\n");
+  expect(htmlToText("<p><a title=it's>Don't go</a></p>")).toBe("Don't go\n\n");
+  expect(htmlToText('<p>Đầu</p><script>var s="<!--";</script><p>Giữa</p><!-- c --><p>Cuối</p>')).toBe("Đầu\n\nGiữa\n\nCuối\n\n");
+  expect(htmlToText("<p>Một<!-->Hai<!--->Ba</p><!-- x -->")).toBe("MộtHaiBa\n\n");
+  // Ngoặc sau dấu "=" vẫn là giá trị, chứa được "<" và ">".
+  expect(htmlToText('<p><img alt = "a<b>c" src=x.svg>Sau</p>')).toBe("Sau\n\n");
+  const inputs = ['<x="<" '.repeat(40_000), '<a b="10"" '.repeat(40_000), "<p a=b'c ".repeat(40_000), '<a x= "'.repeat(40_000)];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+});
+
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");
