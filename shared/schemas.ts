@@ -237,6 +237,8 @@ export const TEACH_ACTIONS = {
     method: MethodId.nullable(),
     /** Teacher đề xuất vẽ minh họa cho bài giảng này (vẽ ở nền, không chặn người học); null khi chữ là đủ. */
     illustrate: IllustrateRequest.nullable().default(null),
+    /** Đoạn chép nguyên văn từ tài liệu người học mà bài giảng dựa vào; app kiểm từng đoạn có thật trong tài liệu. */
+    quotes: z.array(z.string()).default([]),
   }),
   advance: z.strictObject({
     kind: z.literal("advance"), completedNodeId: z.string(), feedback: z.string(), nextNodeId: z.string().nullable(),
@@ -317,6 +319,8 @@ export const SessionEvent = z.discriminatedUnion("type", [
     method: MethodId.nullable(),
     /** Kết quả AI soát bài giảng; null nếu không soát (tắt trong Cài đặt, hoặc bài cũ). */
     review: LectureReview.nullable().optional(),
+    /** Đoạn trích từ tài liệu đã được app kiểm là có thật, kèm tên tài liệu chứa nó. */
+    quotes: z.array(z.strictObject({ text: z.string(), material: z.string() })).optional(),
   }),
   ev({ type: z.literal("feedback"), nodeId: z.string().nullable(), text: z.string() }),
   ev({ type: z.literal("plan"), message: z.string(), bigPicture: z.string(), metalearning: Metalearning, nodes: z.array(PlanNode) }),

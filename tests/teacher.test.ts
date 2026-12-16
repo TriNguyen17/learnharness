@@ -22,7 +22,7 @@ const turn = (action: TeachAction, updates: (Omit<QuestionUpdate, "returnNodeId"
   ({ learnerModel: "lm mới", questionUpdates: updates.map((u) => ({ returnNodeId: null, ...u })), action, check, checkAssessment });
 const graded = (verdict: NonNullable<TeachTurn["checkAssessment"]>["verdict"], misconception: string | null = null) => ({ verdict, misconception });
 const explain = (over: Partial<Extract<TeachAction, { kind: "explain" }>> = {}): TeachAction => ({
-  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, ...over,
+  kind: "explain", nodeId: "a", markdown: "Giảng **a**", isRepair: false, stepSummary: "Đã học a", method: "intuition", illustrate: null, quotes: [], ...over,
 });
 const advance = (over: Partial<Extract<TeachAction, { kind: "advance" }>> = {}): TeachAction => ({
   kind: "advance", completedNodeId: "a", feedback: "Tốt", nextNodeId: "b", nextPredict: choiceQ(), ...over,
@@ -435,4 +435,22 @@ test("gaps found by check questions stay in the session after moving on, and the
   expect(p).toContain("Chỗ hổng câu kiểm tra đã ghi");
   expect(p).toContain("Nhầm hệ số của đạo hàm");
   expect(p).toContain("đúng một phần");
+});
+
+test("quotes from the learner's material are checked in code: an invented or too short quote is sent back, a real one is kept with its material", () => {
+  const text = "Định nghĩa 3.1. Đạo hàm của hàm số f tại điểm a là giới hạn\ncủa tỉ số (f(a+h) − f(a))/h khi h tiến về 0, nếu giới hạn đó tồn tại.";
+  const materials = [{ meta: { id: "m1", name: "giao-trinh.pdf", kind: "pdf" as const, chars: text.length, truncated: false, addedAt: at }, text }];
+  const c = ctx(teachSession(), "explain", { materials });
+  // Khác ngắt dòng và chữ hoa vẫn là nguyên văn.
+  const real = "đạo hàm của hàm số f tại điểm a là giới hạn của tỉ số";
+  expect(teacher.check(c, turn(explain({ quotes: [real] })))).toEqual([]);
+  expect(teacher.apply(c, turn(explain({ quotes: [real] }))).session.events.find((e) => e.type === "explanation")).toMatchObject({ quotes: [{ text: real, material: "giao-trinh.pdf" }] });
+  // Đổi một chữ (bịa) thì bị trả lại.
+  expect(teacher.check(c, turn(explain({ quotes: ["Đạo hàm của hàm số f tại điểm a luôn tồn tại"] }))).join()).toContain("không có nguyên văn");
+  expect(teacher.check(c, turn(explain({ quotes: ["giới hạn"] }))).join()).toContain("quá ngắn");
+  expect(teacher.check(c, turn(explain({ quotes: [real, real, real, real] }))).join()).toContain("tối đa 3");
+  // Không có tài liệu: không được trích.
+  expect(teacher.check(ctx(teachSession(), "explain"), turn(explain({ quotes: [real] }))).join()).toContain("chưa tải tài liệu");
+  // Không trích thì không có trường quotes trên bài giảng.
+  expect(teacher.apply(c, turn(explain())).session.events.find((e) => e.type === "explanation")).not.toHaveProperty("quotes");
 });

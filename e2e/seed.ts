@@ -18,6 +18,11 @@ await new SessionStore(dir).save(makeSession({
     message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" },
     nodes: [{ id: "n1", title: "Độ dốc của đường thẳng", summary: "s", dependsOn: [] }, { id: "n2", title: "Độ dốc tại một điểm", summary: "s", dependsOn: ["n1"] }],
   },
+  events: [{
+    id: "e-ex1", at, type: "explanation", nodeId: "n1", isRepair: false, stepSummary: "Độ dốc là tỉ số độ tăng.", method: null, review: null,
+    markdown: "Độ dốc của đường thẳng là tỉ số giữa độ tăng theo trục tung và độ tăng theo trục hoành.",
+    quotes: [{ text: "Độ dốc bằng độ tăng của y chia cho độ tăng của x.", material: "giao-trinh.pdf" }],
+  }],
   openQuestions: [
     { id: "q1", text: "Đạo hàm của sin x là gì?", status: "parked", askedAt: at, returnNodeId: "n2" },
     { id: "q2", text: "Vì sao h tiến về 0?", status: "parked", askedAt: at, returnNodeId: null },
