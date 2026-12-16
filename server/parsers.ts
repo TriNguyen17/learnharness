@@ -88,16 +88,36 @@ function dropTrailingCells(line: string): string {
 }
 
 /** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
+/**
+ * Phần thuộc tính của một thẻ, tới ">": chuỗi trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức). Ngoài ngoặc không
+ * nhận "<", nên một "<" không đóng (như "a < b") không quét tới cuối trang cho mỗi lần thử.
+ */
+const ATTRS = String.raw`[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>`;
+
+/** Bỏ chú thích <!-- … -->; chú thích không đóng thì để nguyên. Tìm bằng indexOf nên chạy tuyến tính. */
+function dropComments(h: string): string {
+  const out: string[] = [];
+  let at = 0;
+  for (;;) {
+    const s = h.indexOf("<!--", at);
+    const e = s < 0 ? -1 : h.indexOf("-->", s + 4);
+    if (e < 0) break;
+    out.push(h.slice(at, s));
+    at = e + 3;
+  }
+  out.push(h.slice(at));
+  return out.join("");
+}
+
 export function htmlToText(html: string): string {
-  let h = squeeze(html);
-  h = replaceBlocks(h, /<(script|style|head)\b[^<>]*>/gi, (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
+  let h = dropComments(squeeze(html));
+  h = replaceBlocks(h, new RegExp(String.raw`<(script|style|head)\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
   // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
-  h = replaceBlocks(h, /<(t[dh])\b[^<>]*>/gi, (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
+  h = replaceBlocks(h, new RegExp(String.raw`<(t[dh])\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
   const text = squeeze(decodeEntities(h
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
-    // [^<>]: một "<" không đóng (như "a < b") không quét tới cuối trang cho mỗi lần thử.
-    .replace(/<[^<>]+>/g, "")))
+    .replace(new RegExp(`<(?=[^<>])${ATTRS}`, "g"), "")))
     .replace(/[ \t]+\| /g, " | ");
   return text.split("\n").map(dropTrailingCells).join("\n")
     .replace(/[ \t]+\n/g, "\n")

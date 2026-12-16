@@ -265,3 +265,24 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect(long.text).not.toContain("\n20001");
   expect((await extractText("bang.xlsx", book(20_000))).truncated).toBe(false);
 }, 60_000);
+
+test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<p>Cho <img alt="{\\displaystyle a<b}" src="x.svg"> đúng</p>')).toBe("Cho  đúng\n\n");
+  expect(htmlToText('<table><tr><td data-x="a<b">Ô 1</td><td>Ô 2</td></tr></table>')).toBe("Ô 1 | Ô 2\n\n");
+  expect(htmlToText('<script data-tpl="<b>x</b>">var k = 1;</script><p>Chữ</p>')).toBe("Chữ\n\n");
+  expect(htmlToText("<p>A<!-- nếu a < b thì bỏ --> B</p>")).toBe("A B\n\n");
+  expect(htmlToText("<p a='x>y'>Chữ</p>")).toBe("Chữ\n\n");
+  const inputs = [
+    '<a "'.repeat(50_000),
+    "<a '".repeat(50_000),
+    '<x"<x"'.repeat(25_000),
+    "<!--".repeat(50_000),
+    '<td x="'.repeat(50_000),
+    '<a href="' + "x".repeat(200_000),
+    '<script a="'.repeat(30_000),
+  ];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+});
