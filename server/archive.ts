@@ -12,6 +12,11 @@ export type ArchiveContents = { entries: ArchiveEntry[]; skipped: string[] };
 export const MAX_ARCHIVE_ENTRIES = 200;
 export const MAX_ENTRY_BYTES = 20 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+/**
+ * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: mỗi MB giải
+ * nén tốn khoảng 2,2 MB RAM khi đọc, 200 MB mất khoảng 2,5 giây.
+ */
+export const MAX_SHEET_BYTES = 200 * 1024 * 1024;
 /** Trần cho từng file bên trong và cho tổng; test truyền trần nhỏ để không phải tạo file hàng GB. */
 export type Limits = { entry: number; total: number };
 const LIMITS: Limits = { entry: MAX_ENTRY_BYTES, total: MAX_ARCHIVE_BYTES };

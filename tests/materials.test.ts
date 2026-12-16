@@ -266,6 +266,20 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect((await extractText("bang.xlsx", book(20_000))).truncated).toBe(false);
 }, 60_000);
 
+test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Ô đầu"]]), "Dữ liệu");
+  const padded = async (mb: number) => {
+    const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+    // Phần đệm nén rất tốt, như bảng tính thật có nhiều hàng giống nhau.
+    z.file("xl/media/dem.bin", new Uint8Array(mb * 1024 * 1024), { compression: "DEFLATE" });
+    return new Uint8Array(await z.generateAsync({ type: "uint8array", compression: "DEFLATE" }));
+  };
+  expect((await extractText("bang.xlsx", await padded(120))).text).toContain("Ô đầu");
+  await expect(extractText("bang.xlsx", await padded(210))).rejects.toThrow("200 MB");
+}, 120_000);
+
 test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText('<p>Cho <img alt="{\\displaystyle a<b}" src="x.svg"> đúng</p>')).toBe("Cho  đúng\n\n");

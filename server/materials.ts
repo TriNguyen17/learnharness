@@ -3,7 +3,7 @@
 import { MAX_MATERIALS_PER_SESSION, codeLang } from "../shared/filetypes";
 import type { MaterialMeta } from "../shared/schemas";
 import { tokenizeVi } from "../shared/graph";
-import { type ArchiveContents, checkZipSize, sevenZipEntries, zipEntries } from "./archive";
+import { type ArchiveContents, checkZipSize, MAX_SHEET_BYTES, sevenZipEntries, zipEntries } from "./archive";
 import { type Detected, MaterialError, decodeText, detectFormat } from "./formats";
 import {
   docText, docxText, epubText, htmlToText, iworkText, mimeText, msgText, notebookText, odfText, pdfText, pptText, pptxText, rtfText,
@@ -82,7 +82,7 @@ async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: Ab
     case "odp": return odfText(bytes, true);
     case "word-xml": return wordXmlText(decodeText(bytes));
     case "xps": return xpsText(bytes);
-    case "sheet": if (bytes[0] === 0x50 && bytes[1] === 0x4b) await checkZipSize(bytes); return sheetText(bytes);
+    case "sheet": if (bytes[0] === 0x50 && bytes[1] === 0x4b) await checkZipSize(bytes, MAX_SHEET_BYTES); return sheetText(bytes);
     case "pptx": return pptxText(bytes);
     case "ppt": return pptText(bytes);
     case "iwork": return iworkText(bytes);
