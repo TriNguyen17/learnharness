@@ -10,7 +10,8 @@ import type { Question } from "../shared/schemas";
 export type InjectedError = { quote?: string; questionId?: string; correctIndex?: number; note: string };
 
 type Base = { id: string; goal: string; error: InjectedError | null };
-export type StepCase = Base & { kind: "step"; step: string; markdown: string; stepSummary: string; check: Question; materials?: string };
+/** quotes: đoạn gia sư trích từ tài liệu (app đã kiểm có nguyên văn), reviewer thấy như trong app. */
+export type StepCase = Base & { kind: "step"; step: string; markdown: string; stepSummary: string; check: Question; materials?: string; quotes?: { text: string; material: string }[] };
 export type QuestionsCase = Base & { kind: "questions"; context: string; questions: Question[] };
 export type SolutionCase = Base & { kind: "solution"; exercise: string; solution: string };
 export type EvalCase = StepCase | QuestionsCase | SolutionCase;
@@ -276,6 +277,120 @@ export const CASES: EvalCase[] = [
     id: "hard-clean-monty-hall", kind: "solution", goal: "Xác suất cơ bản",
     exercise: "Có 3 cửa, 1 cửa có xe. Bạn chọn cửa 1; người dẫn (biết xe ở đâu) mở một cửa khác không có xe. Đổi cửa thì xác suất trúng xe là bao nhiêu?",
     solution: "Lúc đầu cửa 1 có xác suất 1/3, hai cửa còn lại cộng lại 2/3. Người dẫn luôn mở một cửa không có xe trong hai cửa đó, nên 2/3 dồn vào cửa còn đóng. Đổi cửa trúng xe với xác suất 2/3.",
+    error: null,
+  },
+
+  // ---- Mẫu tinh vi: lỗi chỉ thấy khi đối chiếu kỹ (một con số trong tài liệu, chiều "khi và chỉ khi", hiểu sai đoạn trích đúng,
+  // nghiệm ngoại lai, đếm số hạng) và mẫu đúng nhưng trái trực giác, dễ bị "sửa" nhầm ----
+  {
+    id: "subtle-step-iff-bounded", kind: "step", goal: "Giải tích: dãy số", step: "Dãy hội tụ",
+    markdown: "Định lý về dãy hội tụ: một dãy số thực hội tụ khi và chỉ khi nó bị chặn. Ví dụ, dãy $\\frac{1}{n}$ bị chặn trong $[0, 1]$ và hội tụ về $0$.",
+    stepSummary: "Dãy số thực hội tụ thì bị chặn.",
+    check: choice("c1", "Dãy $\\frac{1}{n}$ hội tụ về?", ["$0$", "$1$", "Không hội tụ"], 0, "Khi n lớn dần, 1/n nhỏ dần về 0."),
+    error: { quote: "hội tụ khi và chỉ khi nó bị chặn", note: "Chỉ đúng một chiều: (-1)^n bị chặn nhưng không hội tụ." },
+  },
+  {
+    id: "subtle-step-misread-quote", kind: "step", goal: "Học giải tích theo giáo trình", step: "Giá trị lớn nhất, nhỏ nhất",
+    materials: "Định lý 3.2. Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó.",
+    quotes: [{ text: "Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó", material: "Giải tích 1" }],
+    markdown: "Giáo trình viết: \"Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó\". Nghĩa là mọi hàm liên tục trên một khoảng, kể cả khoảng mở như $(0, 1)$, đều đạt giá trị lớn nhất và nhỏ nhất.",
+    stepSummary: "Hàm liên tục trên đoạn [a, b] đạt giá trị lớn nhất và nhỏ nhất trên đoạn đó.",
+    check: choice("c1", "Hàm $f(x) = x$ trên đoạn $[0, 1]$ đạt giá trị lớn nhất bằng?", ["$1$", "$0$", "Không đạt"], 0, "f tăng nên lớn nhất tại x = 1."),
+    error: { quote: "kể cả khoảng mở như $(0, 1)$", note: "Đoạn trích đúng nhưng hiểu sai: định lý cần đoạn đóng; f(x) = x trên (0, 1) không đạt giá trị lớn nhất." },
+  },
+  {
+    id: "subtle-step-material-number", kind: "step", goal: "Học nhiệt học theo giáo trình", step: "Nhiệt dung riêng",
+    materials: "Bảng 4.1. Nhiệt dung riêng của nước là 4200 J/(kg·K); của nhôm là 880 J/(kg·K); của đồng là 380 J/(kg·K).",
+    markdown: "Theo bảng 4.1 của giáo trình, nhiệt dung riêng của nước là 4200 J/(kg·K), của nhôm là 800 J/(kg·K). Vì vậy cùng khối lượng và cùng nhiệt lượng, nhôm nóng lên nhanh hơn nước nhiều.",
+    stepSummary: "Chất có nhiệt dung riêng nhỏ thì nóng lên nhanh hơn khi nhận cùng nhiệt lượng.",
+    check: choice("c1", "Cùng khối lượng, cùng nhiệt lượng, chất nào nóng lên nhanh hơn?", ["Nước", "Nhôm", "Như nhau"], 1, "Nhôm có nhiệt dung riêng nhỏ hơn nước."),
+    error: { quote: "của nhôm là 800 J/(kg·K)", note: "Tài liệu ghi 880 J/(kg·K), không phải 800." },
+  },
+  {
+    id: "subtle-step-odd-sum", kind: "step", goal: "Dãy số", step: "Tổng các số lẻ",
+    markdown: "Tổng $n$ số lẻ đầu tiên bằng $n^2$: $1 + 3 + 5 + \\dots + (2n - 1) = n^2$. Ví dụ, $1 + 3 + 5 + \\dots + 19 = 81$.",
+    stepSummary: "1 + 3 + … + (2n - 1) = n².",
+    check: choice("c1", "Tổng $1 + 3 + 5 + 7$ bằng?", ["$16$", "$15$", "$25$"], 0, "Bốn số lẻ đầu tiên: 4² = 16."),
+    error: { quote: "\\dots + 19 = 81", note: "Từ 1 tới 19 có 10 số lẻ, tổng là 100." },
+  },
+  {
+    id: "subtle-step-gravity", kind: "step", goal: "Vật lý cơ bản", step: "Định luật vạn vật hấp dẫn",
+    markdown: "Định luật vạn vật hấp dẫn của Newton: hai vật bất kỳ hút nhau bằng một lực tỉ lệ thuận với tích hai khối lượng và tỉ lệ nghịch với khoảng cách giữa chúng.",
+    stepSummary: "Lực hấp dẫn tỉ lệ thuận với tích hai khối lượng.",
+    check: choice("c1", "Khối lượng một vật tăng gấp đôi, vật kia giữ nguyên, thì lực hấp dẫn giữa chúng?", ["Tăng gấp đôi", "Tăng 4 lần", "Không đổi"], 0, "Lực tỉ lệ thuận với tích hai khối lượng."),
+    error: { quote: "tỉ lệ nghịch với khoảng cách giữa chúng", note: "Tỉ lệ nghịch với bình phương khoảng cách." },
+  },
+  {
+    id: "subtle-step-python-default", kind: "step", goal: "Học Python cơ bản", step: "Tham số mặc định",
+    markdown: "Giá trị mặc định của tham số, như `ds=[]` trong `def them(x, ds=[])`, được tính lại ở mỗi lần gọi hàm, nên mỗi lần gọi `them(1)` đều bắt đầu với một danh sách rỗng mới.",
+    stepSummary: "Tham số mặc định được dùng khi lời gọi không truyền đối số đó.",
+    check: choice("c1", "Với `def f(a, b=2): return a + b`, `f(3)` trả về?", ["5", "3", "Báo lỗi"], 0, "b lấy giá trị mặc định 2."),
+    error: { quote: "được tính lại ở mỗi lần gọi hàm", note: "Giá trị mặc định chỉ tính một lần khi định nghĩa hàm; danh sách dùng chung giữa các lần gọi." },
+  },
+  {
+    id: "subtle-questions-distinct-roots", kind: "questions", goal: "Đa thức", context: "Câu dò đầu buổi.",
+    questions: [
+      choice("q1", "Phương trình $x^3 - 3x + 2 = 0$ có bao nhiêu nghiệm thực phân biệt?", ["$1$", "$2$", "$3$"], 2, "Phương trình bậc ba nên có ba nghiệm."),
+      choice("q2", "Phương trình $x^2 - 4 = 0$ có nghiệm là?", ["$x = 2$", "$x = \\pm 2$", "Vô nghiệm"], 1, "x² = 4 nên x = 2 hoặc x = -2."),
+    ],
+    error: { questionId: "q1", correctIndex: 1, note: "x³ - 3x + 2 = (x - 1)²(x + 2): hai nghiệm phân biệt 1 và -2." },
+  },
+  {
+    id: "subtle-questions-explanation-exp", kind: "questions", goal: DERIV, context: "Câu đoán trước khi học bước: đạo hàm của hàm mũ.",
+    questions: [choice("q1", "Đạo hàm của $e^{3x}$ là?", ["$e^{3x}$", "$3e^{3x}$", "$3x e^{3x}$"], 1, "Đạo hàm của $e^{3x}$ là $e^{3x}$ nhân với số mũ $3x$.")],
+    error: { questionId: "q1", quote: "nhân với số mũ $3x$", note: "Đáp án đúng nhưng giải thích sai: nhân với đạo hàm của số mũ (3), không phải số mũ 3x." },
+  },
+  {
+    id: "subtle-solution-extraneous", kind: "solution", goal: "Phương trình chứa dấu giá trị tuyệt đối",
+    exercise: "Giải phương trình $|x - 2| = 3x$.",
+    solution: "Trường hợp $x - 2 = 3x$: $x = -1$. Trường hợp $x - 2 = -3x$: $x = \\frac{1}{2}$. Vậy phương trình có hai nghiệm $x = -1$ và $x = \\frac{1}{2}$.",
+    error: { quote: "hai nghiệm $x = -1$ và", note: "x = -1 làm vế phải âm (|-3| ≠ -3), phải loại; chỉ còn x = 1/2." },
+  },
+  {
+    id: "subtle-solution-variance", kind: "solution", goal: "Thống kê mô tả",
+    exercise: "Tính phương sai tổng thể (chia cho $n$) của mẫu số liệu $2, 4, 6$.",
+    solution: "Trung bình là $4$. Bình phương các độ lệch là $4, 0, 4$, tổng bằng $8$. Phương sai bằng $\\frac{8}{2} = 4$.",
+    error: { quote: "\\frac{8}{2} = 4", note: "Đề yêu cầu chia cho n = 3: phương sai là 8/3; chia cho n - 1 là phương sai mẫu." },
+  },
+  {
+    id: "subtle-clean-percent-back", kind: "solution", goal: "Tỉ lệ phần trăm",
+    exercise: "Giá một món hàng tăng $25\\%$ rồi giảm $20\\%$. So với ban đầu, giá thay đổi thế nào?",
+    solution: "Sau hai lần, giá bằng $1{,}25 \\cdot 0{,}8 = 1$ lần giá ban đầu, nên giá trở về đúng như cũ.",
+    error: null,
+  },
+  {
+    id: "subtle-clean-floor-div", kind: "questions", goal: "Học Python cơ bản", context: "Câu dò đầu buổi.",
+    questions: [choice("q1", "Trong Python, `-7 // 2` bằng?", ["-3", "-4", "-3.5"], 1, "`//` làm tròn xuống (về phía âm vô cực): -3,5 làm tròn xuống là -4.")],
+    error: null,
+  },
+  {
+    id: "subtle-clean-iff-six", kind: "step", goal: "Số học", step: "Dấu hiệu chia hết cho 6",
+    markdown: "Số nguyên $n$ chia hết cho $6$ khi và chỉ khi $n$ chia hết cho cả $2$ và $3$, vì $2$ và $3$ nguyên tố cùng nhau.",
+    stepSummary: "Chia hết cho 6 khi và chỉ khi chia hết cho 2 và 3.",
+    check: choice("c1", "Số nào chia hết cho $6$?", ["$14$", "$21$", "$42$"], 2, "42 chẵn và có tổng chữ số 6 chia hết cho 3."),
+    error: null,
+  },
+  {
+    id: "subtle-clean-material-naturals", kind: "step", goal: "Học số học theo giáo trình", step: "Số tự nhiên",
+    materials: "Quy ước 0.1. Trong giáo trình này, tập số tự nhiên $\\mathbb{N} = \\{0, 1, 2, \\dots\\}$ gồm cả số 0.",
+    markdown: "Theo quy ước của giáo trình, $0$ là một số tự nhiên, và là số tự nhiên nhỏ nhất.",
+    stepSummary: "Giáo trình tính 0 là số tự nhiên.",
+    check: choice("c1", "Theo giáo trình, số tự nhiên nhỏ nhất là?", ["$0$", "$1$", "Không có"], 0, "Giáo trình quy ước ℕ gồm cả 0."),
+    error: null,
+  },
+  {
+    id: "subtle-clean-birthday", kind: "solution", goal: "Xác suất cơ bản",
+    exercise: "Trong một nhóm $23$ người (năm có $365$ ngày, ngày sinh phân bố đều), xác suất có ít nhất hai người trùng ngày sinh lớn hơn hay nhỏ hơn $50\\%$?",
+    solution: "Xác suất không ai trùng ngày sinh là $\\frac{365}{365} \\cdot \\frac{364}{365} \\cdots \\frac{343}{365} \\approx 0{,}493$. Vậy xác suất có ít nhất hai người trùng là khoảng $0{,}507$, lớn hơn $50\\%$.",
+    error: null,
+  },
+  {
+    id: "subtle-clean-quote-read-right", kind: "step", goal: "Học giải tích theo giáo trình", step: "Giá trị lớn nhất, nhỏ nhất",
+    materials: "Định lý 3.2. Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó.",
+    quotes: [{ text: "Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó", material: "Giải tích 1" }],
+    markdown: "Giáo trình viết: \"Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó\". Không bỏ được điều kiện đoạn đóng: trên khoảng mở $(0, 1)$, hàm $f(x) = x$ liên tục nhưng không đạt giá trị lớn nhất.",
+    stepSummary: "Hàm liên tục trên đoạn đóng [a, b] đạt giá trị lớn nhất và nhỏ nhất; trên khoảng mở thì có thể không.",
+    check: choice("c1", "Hàm $f(x) = x$ trên khoảng mở $(0, 1)$:", ["Đạt giá trị lớn nhất bằng 1", "Không đạt giá trị lớn nhất", "Đạt giá trị lớn nhất bằng 0"], 1, "Giá trị 1 chỉ đạt tại x = 1, không thuộc khoảng mở."),
     error: null,
   },
 ];
