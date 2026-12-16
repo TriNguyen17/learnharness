@@ -80,6 +80,27 @@ for (const width of [1300, 760]) {
   });
 }
 
+for (const width of [1300, 1000]) {
+  test(`the deleted-notes box stays clickable while a claim's detail panel is open (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const at = "2026-12-10T00:00:00.000Z";
+    const claim = { id: "c9", text: "Độ dốc tại một điểm là giới hạn", kind: "concept", subjectId: null, sources: [], evidence: { correct: 0, total: 0 }, createdAt: at, updatedAt: at };
+    await page.route("**/api/graph", (r) => r.fulfill({ json: { version: 1, claims: [claim], edges: [] } }));
+    const pending = { enabled: true, lastSync: null, waitingSessions: 0, pendingDeletes: [{ id: "c1", text: "Đạo hàm là giới hạn của tỉ số" }], errors: [] };
+    const asked: unknown[] = [];
+    await page.route("**/api/obsidian/sync", (r) => r.fulfill({ json: pending }));
+    await page.route("**/api/obsidian/deletions", async (r) => {
+      asked.push(r.request().postDataJSON());
+      await r.fulfill({ json: { ...pending, actionErrors: [], done: 1 } });
+    });
+    await page.goto("/#/graph?c=c9");
+    await expect(page.getByRole("complementary")).toBeVisible();
+    await page.getByRole("button", { name: "Khôi phục tất cả" }).click({ timeout: 3000 });
+    await page.getByRole("button", { name: "Xóa tất cả" }).click({ timeout: 3000 });
+    await expect.poll(() => asked).toEqual([{ ids: ["c1"], action: "restore" }, { ids: ["c1"], action: "delete" }]);
+  });
+}
+
 test("a card's late AI feedback or late save never lands in the card opened after it", async ({ page }) => {
   await page.route("**/api/cards/feedback", async (r) => {
     await new Promise((x) => setTimeout(x, 1500));

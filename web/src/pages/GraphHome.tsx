@@ -202,7 +202,10 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
             </PopoverContent>
           </Popover>
         </div>
-        <PendingDeletes onChanged={() => { void loadGraph(); }} />
+        {/* Khung chi tiết (360px, cùng z-10, nằm sau trong DOM) đè lên phần bên phải: chừa chỗ cho nó khi đang mở. */}
+        <div style={{ marginRight: selected && g ? 372 : 0 }}>
+          <PendingDeletes onChanged={() => { void loadGraph(); }} />
+        </div>
       </div>
 
       <ImportNotes open={importing} subjects={subjects} onClose={() => setImporting(false)} onDone={() => { void loadGraph(); }} />
