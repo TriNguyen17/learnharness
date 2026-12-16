@@ -48,6 +48,9 @@ export function notesHeading(text: string): { start: number; end: number } | nul
   const m = NOTES_EXACT.exec(text) ?? (loose.length === 1 ? loose[0] : null);
   return m ? { start: m.index, end: m.index + m[0].length } : null;
 }
+/** Không có dòng tiêu đề đúng hẳn mà có nhiều dòng gần giống: lý do notesHeading trả null, để báo cho rõ. */
+export const notesHeadingMany = (text: string): boolean =>
+  !NOTES_EXACT.test(text) && [...text.matchAll(new RegExp(NOTES_LOOSE.source, "gimu"))].length > 1;
 /** Vị trí phần người học tự viết trong một note do app tạo, -1 nếu không có. */
 export const notesStart = (text: string): number => notesHeading(text)?.start ?? -1;
 

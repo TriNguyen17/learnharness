@@ -1244,6 +1244,15 @@ test("the missing-heading warning stays on every later sync until the heading is
   expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("ghi chú viết tiếp");
 });
 
+test("a note with several lines that look like the notes heading (and none exact) gets its own warning, not 'heading not found'", async () => {
+  const t = await setup();
+  await t.sync.pull();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi:\nghi chú\n### Ghi chú của tôi\nthêm\n"));
+  const errors = (await t.sync.pull()).errors;
+  expect(errors.filter((e) => e.includes("nhiều dòng giống tiêu đề"))).toHaveLength(1);
+  expect(errors.filter((e) => e.includes("không thấy tiêu đề"))).toHaveLength(0);
+});
+
 test("a note deleted while it was missing its notes heading is no longer reported as missing the heading", async () => {
   const t = await setup();
   const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });

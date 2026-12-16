@@ -5,12 +5,12 @@
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, type Claim, type Edge } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
-  DIR, KNOWLEDGE, NoteChanged, SESSIONS, claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderSessionNote,
+  DIR, KNOWLEDGE, NoteChanged, SESSIONS, claimFileName, isManaged, noteFileName, notesHeadingMany, readOrNull, renderClaimNote, renderSessionNote,
 } from "./obsidian";
 import { applyClaimNote, claimResolver, frontmatterId, notesHeadingGone, noteStructure, parseClaimNote, userNotesOf, type ParsedClaimNote } from "./obsidian-notes";
 import { MARKER, scanNotes, vaultMarker, writeProfile, writeRenamed } from "./obsidian-files";
@@ -27,7 +27,7 @@ const Entry = z.strictObject({
   file: z.string(), hash: z.string(), mtime: z.number(), pre: z.array(z.string()).default([]), post: z.array(z.string()).default([]),
   steps: z.array(z.string()).optional(),
   /** Lần đọc gần nhất không thấy tiêu đề "Ghi chú của tôi": mỗi lượt quét đều báo lại, tới khi note có lại tiêu đề. */
-  headingGone: z.literal(true).optional(),
+  headingGone: z.union([z.literal(true), z.literal("many")]).optional(),
 });
 const StateFile = z.strictObject({
   version: z.literal(1),
@@ -319,10 +319,10 @@ export class ObsidianSync implements Exporter {
       // Note mất tiêu đề ghi chú: báo ở mọi lượt (không chỉ lượt note vừa đổi), để người học không viết tiếp mà app không đọc.
       // Note đã bị xóa khỏi vault thì thôi báo: không còn gì để thêm tiêu đề vào.
       const flagged = [
-        ...Object.values(st.claims).filter((e) => e.headingGone).map((e) => join(vault, DIR, KNOWLEDGE, e.file)),
-        ...Object.values(st.sessions).filter((e) => e.headingGone).map((e) => join(vault, DIR, SESSIONS, e.file)),
+        ...Object.values(st.claims).filter((e) => e.headingGone).map((e) => ({ e, path: join(vault, DIR, KNOWLEDGE, e.file) })),
+        ...Object.values(st.sessions).filter((e) => e.headingGone).map((e) => ({ e, path: join(vault, DIR, SESSIONS, e.file) })),
       ];
-      for (const p of flagged) if (await stat(p).then(() => true, () => false)) errors.push(notesHeadingGone(basename(p)));
+      for (const { e, path } of flagged) if (await stat(path).then(() => true, () => false)) errors.push(notesHeadingGone(e.file, e.headingGone === "many"));
       st.lastSync = this.now();
       st.errors = errors;
       await this.save(st);
@@ -500,7 +500,7 @@ export class ObsidianSync implements Exporter {
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post, steps: prev.steps } });
       updates[parsed.id] = {
         file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [], ...(prev?.steps ? { steps: prev.steps } : {}),
-        ...(parsed.note === null ? { headingGone: true as const } : {}),
+        ...(parsed.note === null ? { headingGone: notesHeadingMany(raw) ? "many" as const : true as const } : {}),
       };
     }
     const files = Object.fromEntries([...Object.entries(st.claims), ...Object.entries(updates)].map(([id, e]) => [id, e.file]));
@@ -632,7 +632,7 @@ export class ObsidianSync implements Exporter {
       const note = userNotesOf(pick.raw);
       if (note) st.sessionNotes[id] = note;
       else if (note === "") delete st.sessionNotes[id];
-      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [], ...(note === null ? { headingGone: true as const } : {}) };
+      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [], ...(note === null ? { headingGone: notesHeadingMany(pick.raw) ? "many" as const : true as const } : {}) };
       confirmed.add(id);
       await this.sessionRenamed(st, id, prev?.file, pick.file);
     }

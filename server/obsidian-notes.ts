@@ -66,8 +66,9 @@ export function userNotesOf(raw: string): string | null {
 }
 
 /** Báo lỗi đồng bộ khi một note mất tiêu đề ghi chú (ghi chú cũ được giữ, note không bị ghi đè). */
-export const notesHeadingGone = (file: string): string =>
-  `Note "${file}": không thấy tiêu đề "${NOTES}"; giữ ghi chú cũ và không ghi đè note. Thêm lại dòng đó phía trên phần ghi chú của bạn.`;
+export const notesHeadingGone = (file: string, many = false): string => many
+  ? `Note "${file}": có nhiều dòng giống tiêu đề "${NOTES}" nên không biết dòng nào mở phần ghi chú của bạn; giữ ghi chú cũ và không ghi đè note. Sửa dòng mở phần ghi chú thành đúng "${NOTES}".`
+  : `Note "${file}": không thấy tiêu đề "${NOTES}"; giữ ghi chú cũ và không ghi đè note. Thêm lại dòng đó phía trên phần ghi chú của bạn.`;
 
 /** Tìm id mệnh đề từ đích wikilink: ưu tiên hậu tố "(6 ký tự id)", rồi tới tên file đầy đủ. */
 export function claimResolver(g: GraphData, files: Record<string, string> = {}): (target: string) => string | null {
