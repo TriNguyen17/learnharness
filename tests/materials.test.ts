@@ -304,7 +304,7 @@ test("a table row with a wide gap of empty cells before its last cell is read in
   const word = `<?xml version="1.0"?><?mso-application progid="Word.Document"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:body><w:tbl>${row.repeat(10)}</w:tbl></w:body></w:wordDocument>`;
   const gap = " | ".repeat(16_382);
   const t = Date.now();
-  expect((await extractText("rong.xlsx", xlsx)).text.split("\n")[1]).toBe(`Hàng 1${gap} | cuối`);
+  expect((await extractText("rong.xlsx", xlsx)).text.split("\n")[1]).toBe("Hàng 1 | … | cuối");
   expect((await extractText("rong.xml", enc(word))).text.split("\n")[0]).toBe(`đầu${gap} | cuối`);
   expect(Date.now() - t).toBeLessThan(2000);
 }, 120_000);
@@ -336,7 +336,24 @@ test("a sheet with one row filled across all 16,384 columns, or one stray cell i
   t = Date.now();
   const lines = (await extractText("lac.xlsx", xlsx)).text.split("\n");
   expect(Date.now() - t).toBeLessThan(2000);
-  expect([lines[1], lines[2], lines.length]).toEqual([`Hàng 0${" | ".repeat(16_383)}lạc`, "Hàng 1", 4001]);
+  expect([lines[1], lines[2], lines.length]).toEqual(["Hàng 0 | … | lạc", "Hàng 1", 4001]);
+}, 120_000);
+
+test("stray cells in column XFD on many rows do not fill the text limit with empty cells; a short gap keeps every cell", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: 20_000 }, (_, i) => [`Hàng ${i}`])), "Lạc");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  // Ô lạc ở XFD trên mỗi hàng thứ 100 (200 hàng), và ô ở cột E trên hàng 2: khoảng trống 3 ô giữ nguyên.
+  let n = 0;
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A20000"', 'ref="A1:XFD20000"').replace(/<\/row>/g, (m) => {
+    n++;
+    return n === 2 ? '<c r="E2" t="inlineStr"><is><t>e</t></is></c></row>' : n % 100 === 1 ? `<c r="XFD${n}" t="inlineStr"><is><t>lạc</t></is></c></row>` : m;
+  }));
+  const r = await extractText("lac-nhieu.xlsx", await z.generateAsync({ type: "uint8array" }));
+  const lines = r.text.split("\n");
+  expect([r.truncated, lines.length, lines[1], lines[2], lines[20_000]]).toEqual([false, 20_001, "Hàng 0 | … | lạc", "Hàng 1 |  |  |  | e", "Hàng 19999"]);
 }, 120_000);
 
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
