@@ -287,3 +287,13 @@ test("leaving Settings twice in a row with unsaved changes asks once, not with t
   await expect(page).toHaveURL(/#\/settings$/);
   await expect(page.getByText("Cài đặt có thay đổi chưa lưu", { exact: false })).toHaveCount(0);
 });
+
+test("Profile does not report unsaved changes when an adjustment the AI wrote has trailing spaces or blank lines", async ({ page }) => {
+  const profile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "Học bằng ví dụ.", traits: [], teachingAdjustments: ["Dùng ví dụ cụ thể ", "Hỏi lại\n\nsau mỗi bước"], experiments: [], adaptedAt: null };
+  await page.route("**/api/profile", (r) => r.fulfill({ json: { profile, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } } }));
+  await page.goto("/#/profile");
+  await expect(page.getByRole("button", { name: "Phỏng vấn lại" })).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/cards"; });
+  await expect(page).toHaveURL(/#\/cards$/);
+  await expect(page.getByText("Hồ sơ có thay đổi chưa lưu", { exact: false })).toHaveCount(0);
+});
