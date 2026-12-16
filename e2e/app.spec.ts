@@ -58,3 +58,24 @@ test("the voice window fits the small Chrome window the desktop app opens (460×
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(460);
   await expect(page.getByRole("button", { name: "Gửi" })).toBeInViewport({ ratio: 1 });
 });
+
+for (const width of [1300, 760]) {
+  test(`the box of claims whose Obsidian note was deleted takes clicks above the graph (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const pending = { enabled: true, lastSync: null, waitingSessions: 0, pendingDeletes: [{ id: "c1", text: "Đạo hàm là giới hạn của tỉ số" }], errors: [] };
+    const asked: unknown[] = [];
+    await page.route("**/api/obsidian/sync", (r) => r.fulfill({ json: pending }));
+    await page.route("**/api/obsidian/deletions", async (r) => {
+      asked.push(r.request().postDataJSON());
+      await r.fulfill({ json: { ...pending, actionErrors: [], done: 1 } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Chọn từng mệnh đề" }).click({ timeout: 3000 });
+    await page.getByRole("button", { name: "Khôi phục note: Đạo hàm là giới hạn của tỉ số" }).click({ timeout: 3000 });
+    await page.getByRole("button", { name: "Xóa tất cả" }).click({ timeout: 3000 });
+    await expect.poll(() => asked).toEqual([{ ids: ["c1"], action: "restore" }, { ids: ["c1"], action: "delete" }]);
+    // Thanh công cụ của đồ thị vẫn bấm được.
+    await page.getByRole("button", { name: "Tùy chọn đồ thị" }).click({ timeout: 3000 });
+    await expect(page.getByRole("button", { name: "Nhập ghi chú" })).toBeVisible();
+  });
+}

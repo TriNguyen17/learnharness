@@ -141,66 +141,70 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
         )}
       </div>
 
-      <div className="absolute top-3 right-3 left-3 z-10 flex flex-wrap items-center justify-end gap-1.5">
-        <ErrorNote message={error} />
-        <div className="relative w-52">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
-          <Input aria-label="Tìm mệnh đề" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm nút…" className="h-7 bg-surface/80 pl-7 font-mono text-[11px] backdrop-blur" />
-        </div>
-        <Tabs value={tab} onValueChange={(v) => setTab(v as "map" | "chains")}>
-          <TabsList aria-label="Chế độ xem" className="group-data-[orientation=horizontal]/tabs:h-7 border border-line bg-surface/80 p-0.5 backdrop-blur">
-            <TabsTrigger value="map" className="h-full px-2 font-mono text-[11px]"><Network />Bản đồ</TabsTrigger>
-            <TabsTrigger value="chains" className="h-full px-2 font-mono text-[11px]"><ListTree />Chuỗi</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className={cn(TOOL, subject && "border-line-strong text-bright")}>
-              <Filter />Bộ lọc
-              {subject && <span className="max-w-24 truncate">{subject === "_none" ? "Chưa xếp môn" : subjectNames.get(subject)}</span>}
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56 border-line-strong bg-surface">
-            <DropdownMenuLabel>Lọc theo môn</DropdownMenuLabel>
-            <DropdownMenuRadioGroup aria-label="Lọc theo môn" value={subject} onValueChange={setSubject}>
-              <DropdownMenuRadioItem value="">Mọi môn</DropdownMenuRadioItem>
-              {subjects.map((s) => <DropdownMenuRadioItem key={s.id} value={s.id} className="break-all">{s.name}</DropdownMenuRadioItem>)}
-              <DropdownMenuRadioItem value="_none">Chưa xếp môn</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Popover open={more} onOpenChange={setMore}>
-          <PopoverTrigger asChild><button type="button" aria-label="Tùy chọn đồ thị" className={TOOL}><Ellipsis /></button></PopoverTrigger>
-          <PopoverContent align="end" aria-label="Tùy chọn đồ thị" className="max-h-(--radix-popover-content-available-height) overflow-y-auto border-line-strong bg-surface p-2">
-            <div className="flex flex-col [&>button]:justify-start">
-              <Button variant="ghost" onClick={() => { setMore(false); setImporting([]); }}><NotebookPen />Nhập ghi chú</Button>
-              <Button variant="ghost" onClick={() => { setMore(false); setOwnOpen(true); }} title="Luyện một bài bạn tự đưa (dán đề hoặc chọn file)"><FileQuestion />Bài của tôi</Button>
-              <Button variant="ghost" title={subject && subject !== "_none" ? "Luyện bài trộn các mệnh đề yếu của môn đang lọc" : "Luyện bài trộn các mệnh đề yếu từ nhiều môn"}
-                onClick={async () => {
-                  setMore(false);
-                  try { go(`/s/${(await api.practice({ interleave: true, ...(subject && subject !== "_none" ? { subjectId: subject } : {}) })).id}`); }
-                  catch (e) { setError((e as Error).message); }
-                }}><Shuffle />Xen kẽ</Button>
-            </div>
-            {tab === "map" && (
-              <div className="mt-2 flex flex-col gap-2 border-t border-line px-2 pt-3 pb-1 text-xs text-muted">
-                <div className="flex items-center justify-between">Sắp xếp
-                  <Seg label="Cách sắp xếp" value={mode} onChange={setMode} options={[["free", "Tự do"], ["depth", "Độ sâu"]]} />
-                </div>
-                <div className="flex items-center justify-between">Tô màu cụm
-                  <Seg label="Tô màu theo" value={colorBy} onChange={setColorBy} options={[["session", "Buổi học"], ["subject", "Môn"]]} />
-                </div>
-                <details>
-                  <summary className="cursor-pointer py-1 hover:text-text"><SlidersHorizontal className="mr-1 inline size-3.5" />Lực và hiển thị</summary>
-                  <PhysicsPanel p={physics} set={setPhysics} />
-                </details>
+      {/* Thanh công cụ và khung "note bị xóa" cùng một cột phủ trên đồ thị: khung nằm dưới thanh công cụ, không chồng lên nó,
+          và nhận được cú bấm (để trong luồng thường thì lớp đồ thị absolute che mất). */}
+      <div className="absolute top-3 right-3 left-3 z-10 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <ErrorNote message={error} />
+          <div className="relative w-52">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+            <Input aria-label="Tìm mệnh đề" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm nút…" className="h-7 bg-surface/80 pl-7 font-mono text-[11px] backdrop-blur" />
+          </div>
+          <Tabs value={tab} onValueChange={(v) => setTab(v as "map" | "chains")}>
+            <TabsList aria-label="Chế độ xem" className="group-data-[orientation=horizontal]/tabs:h-7 border border-line bg-surface/80 p-0.5 backdrop-blur">
+              <TabsTrigger value="map" className="h-full px-2 font-mono text-[11px]"><Network />Bản đồ</TabsTrigger>
+              <TabsTrigger value="chains" className="h-full px-2 font-mono text-[11px]"><ListTree />Chuỗi</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={cn(TOOL, subject && "border-line-strong text-bright")}>
+                <Filter />Bộ lọc
+                {subject && <span className="max-w-24 truncate">{subject === "_none" ? "Chưa xếp môn" : subjectNames.get(subject)}</span>}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56 border-line-strong bg-surface">
+              <DropdownMenuLabel>Lọc theo môn</DropdownMenuLabel>
+              <DropdownMenuRadioGroup aria-label="Lọc theo môn" value={subject} onValueChange={setSubject}>
+                <DropdownMenuRadioItem value="">Mọi môn</DropdownMenuRadioItem>
+                {subjects.map((s) => <DropdownMenuRadioItem key={s.id} value={s.id} className="break-all">{s.name}</DropdownMenuRadioItem>)}
+                <DropdownMenuRadioItem value="_none">Chưa xếp môn</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Popover open={more} onOpenChange={setMore}>
+            <PopoverTrigger asChild><button type="button" aria-label="Tùy chọn đồ thị" className={TOOL}><Ellipsis /></button></PopoverTrigger>
+            <PopoverContent align="end" aria-label="Tùy chọn đồ thị" className="max-h-(--radix-popover-content-available-height) overflow-y-auto border-line-strong bg-surface p-2">
+              <div className="flex flex-col [&>button]:justify-start">
+                <Button variant="ghost" onClick={() => { setMore(false); setImporting([]); }}><NotebookPen />Nhập ghi chú</Button>
+                <Button variant="ghost" onClick={() => { setMore(false); setOwnOpen(true); }} title="Luyện một bài bạn tự đưa (dán đề hoặc chọn file)"><FileQuestion />Bài của tôi</Button>
+                <Button variant="ghost" title={subject && subject !== "_none" ? "Luyện bài trộn các mệnh đề yếu của môn đang lọc" : "Luyện bài trộn các mệnh đề yếu từ nhiều môn"}
+                  onClick={async () => {
+                    setMore(false);
+                    try { go(`/s/${(await api.practice({ interleave: true, ...(subject && subject !== "_none" ? { subjectId: subject } : {}) })).id}`); }
+                    catch (e) { setError((e as Error).message); }
+                  }}><Shuffle />Xen kẽ</Button>
               </div>
-            )}
-          </PopoverContent>
-        </Popover>
+              {tab === "map" && (
+                <div className="mt-2 flex flex-col gap-2 border-t border-line px-2 pt-3 pb-1 text-xs text-muted">
+                  <div className="flex items-center justify-between">Sắp xếp
+                    <Seg label="Cách sắp xếp" value={mode} onChange={setMode} options={[["free", "Tự do"], ["depth", "Độ sâu"]]} />
+                  </div>
+                  <div className="flex items-center justify-between">Tô màu cụm
+                    <Seg label="Tô màu theo" value={colorBy} onChange={setColorBy} options={[["session", "Buổi học"], ["subject", "Môn"]]} />
+                  </div>
+                  <details>
+                    <summary className="cursor-pointer py-1 hover:text-text"><SlidersHorizontal className="mr-1 inline size-3.5" />Lực và hiển thị</summary>
+                    <PhysicsPanel p={physics} set={setPhysics} />
+                  </details>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+        </div>
+        <PendingDeletes onChanged={() => { void loadGraph(); }} />
       </div>
 
-      <PendingDeletes onChanged={() => { void loadGraph(); }} />
       <ImportNotes open={importing !== null} files={importing ?? []} subjects={subjects} onClose={() => setImporting(null)} onDone={() => { void loadGraph(); }} />
       <OwnProblemDialog open={ownOpen} onClose={() => setOwnOpen(false)} claimIds={[...picked].slice(0, MAX_PICK)} />
 
