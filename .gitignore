@@ -6,4 +6,4 @@ dist/
 test-results/
 playwright-report/
 evals/results/
-review-report.md
+review-report*.md

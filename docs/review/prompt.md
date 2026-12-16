@@ -28,7 +28,7 @@ không commit, không push.
 - Chạy `npm run typecheck && npm test` một lần ở đầu để biết nền đang xanh.
 - Không gọi model thật (`npm run eval`, `npm run smoke`): tốn lượt dùng.
 
-**Báo cáo** ghi vào `review-report.md` ở gốc repo (file này không commit), mỗi phát hiện một mục:
+**Báo cáo** ghi vào `review-report-<ngày>.md` ở gốc repo, ngày theo dạng YYYY-MM-DD (ví dụ `review-report-2026-12-16.md`), để lần review sau không ghi đè báo cáo cũ. Hôm đó đã có file thì thêm `-2`, `-3`. File này không commit. Mỗi phát hiện một mục:
 
 - Mức: nghiêm trọng / trung bình / nhỏ
 - Chỗ: `file:dòng`
