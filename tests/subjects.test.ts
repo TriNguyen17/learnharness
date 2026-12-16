@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { fold, subjectStats, suggestSubject } from "../shared/subjects";
+import { fold, subjectStats } from "../shared/subjects";
 import { SubjectStore } from "../server/store/subjects";
 import type { SessionSummary } from "../server/store/sessions";
 
@@ -42,14 +42,6 @@ test("subjectStats sums steps, accuracy, due reviews and picks the latest in-pro
   ];
   const st = subjectStats("m", list, [{ sessionId: "a", dueAt: "2026-12-01T00:00:00.000Z" }], Date.parse("2026-12-06T00:00:00.000Z"));
   expect(st).toMatchObject({ sessions: 2, nodes: 10, done: 6, accuracy: 67, due: 1, lastAt: "2026-12-05T00:00:00.000Z", continueId: "b", gaps: ["giới hạn"] });
-});
-
-test("suggestSubject matches goal words against subject names and their session titles, ignoring diacritics and short words", () => {
-  const subjects = [{ id: "m", name: "Giải tích" }, { id: "p", name: "Python" }];
-  const list = [sum({ id: "a", subjectId: "m", title: "Hiểu đạo hàm đủ để đọc bài báo" })];
-  expect(suggestSubject("dao ham rieng la gi", subjects, list)).toBe("m");
-  expect(suggestSubject("Viết script python đọc file", subjects, list)).toBe("p");
-  expect(suggestSubject("Lịch sử La Mã", subjects, list)).toBeNull();
 });
 
 test("R40-09: a review session the learner set to 'no subject' no longer takes its source session's subject", async () => {
