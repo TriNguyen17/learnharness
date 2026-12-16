@@ -78,7 +78,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
   const [vaultName, setVaultName] = useState<string | null>(null);
   useEffect(() => { api.settings().then((s) => setVaultName(s.vaultPath ? s.vaultPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? null : null)).catch(() => {}); }, []);
   // Thả file ở màn chính là đính tài liệu cho buổi học mới (thanh nhập); nhập ghi chú vào đồ thị qua nút "Nhập ghi chú".
-  const [importing, setImporting] = useState<File[] | null>(null);
+  const [importing, setImporting] = useState(false);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -176,7 +176,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
             <PopoverTrigger asChild><button type="button" aria-label="Tùy chọn đồ thị" className={TOOL}><Ellipsis /></button></PopoverTrigger>
             <PopoverContent align="end" aria-label="Tùy chọn đồ thị" className="max-h-(--radix-popover-content-available-height) overflow-y-auto border-line-strong bg-surface p-2">
               <div className="flex flex-col [&>button]:justify-start">
-                <Button variant="ghost" onClick={() => { setMore(false); setImporting([]); }}><NotebookPen />Nhập ghi chú</Button>
+                <Button variant="ghost" onClick={() => { setMore(false); setImporting(true); }}><NotebookPen />Nhập ghi chú</Button>
                 <Button variant="ghost" onClick={() => { setMore(false); setOwnOpen(true); }} title="Luyện một bài bạn tự đưa (dán đề hoặc chọn file)"><FileQuestion />Bài của tôi</Button>
                 <Button variant="ghost" title={subject && subject !== "_none" ? "Luyện bài trộn các mệnh đề yếu của môn đang lọc" : "Luyện bài trộn các mệnh đề yếu từ nhiều môn"}
                   onClick={async () => {
@@ -205,7 +205,7 @@ export function GraphHome({ subjectId, claimId }: { subjectId: string | null; cl
         <PendingDeletes onChanged={() => { void loadGraph(); }} />
       </div>
 
-      <ImportNotes open={importing !== null} files={importing ?? []} subjects={subjects} onClose={() => setImporting(null)} onDone={() => { void loadGraph(); }} />
+      <ImportNotes open={importing} subjects={subjects} onClose={() => setImporting(false)} onDone={() => { void loadGraph(); }} />
       <OwnProblemDialog open={ownOpen} onClose={() => setOwnOpen(false)} claimIds={[...picked].slice(0, MAX_PICK)} />
 
       {tab === "map" && hovered && <HoverCard claim={hovered} x={mouse.x} y={mouse.y} places={clustersOf(hovered).map(labelOf)} boxW={size.w} boxH={size.h} />}

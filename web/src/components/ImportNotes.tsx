@@ -21,9 +21,12 @@ export function pickedAfter(cur: { vault: string | null; picked: Set<string> }, 
   return { vault: listVault, picked: new Set(), notice: cur.picked.size ? "Vault Obsidian vừa được đổi trong Cài đặt; đã bỏ các ghi chú đã chọn ở vault cũ. Hãy chọn lại." : null };
 }
 
-/** Nhập ghi chú tự viết vào đồ thị: chọn note trong vault Obsidian, hoặc file .md/.txt thả vào. */
-export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: boolean; files: File[]; subjects: Subject[]; onClose: () => void; onDone: () => void }) {
+/** Nhập ghi chú tự viết vào đồ thị: chọn note trong vault Obsidian, hoặc chọn file .md/.txt trên máy (không cần Obsidian). */
+export function ImportNotes({ open, subjects, onClose, onDone }: { open: boolean; subjects: Subject[]; onClose: () => void; onDone: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // File chọn trên máy; có file thì nhập các file này thay cho note trong vault.
+  const [files, setFiles] = useState<File[]>([]);
   const [list, setList] = useState<Awaited<ReturnType<typeof api.vaultNotes>> | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [subjectId, setSubjectId] = useState("");
@@ -65,21 +68,20 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
       setPicked(new Set());
       setList(null);
       setQ("");
+      setFiles([]);
       shownQ.current = "";
-      if (!files.length) {
-        api.vaultNotes().then((l) => {
-          if (my !== gen.current) return;
-          setList(l);
-          vault.current = l.vault;
-          setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path)));
-        }).catch((e) => { if (my === gen.current) setError((e as Error).message); });
-      }
+      api.vaultNotes().then((l) => {
+        if (my !== gen.current) return;
+        setList(l);
+        vault.current = l.vault;
+        setPicked(new Set(l.notes.filter((n) => n.status !== "imported").slice(0, 5).map((n) => n.path)));
+      }).catch((e) => { if (my === gen.current) setError((e as Error).message); });
       d.showModal();
     } else if (!open && d.open) {
       gen.current++;
       d.close();
     }
-  }, [open, files.length]);
+  }, [open]);
 
   const toggle = (p: string) => setPicked((s) => {
     const n = new Set(s);
@@ -111,7 +113,7 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
             {files.slice(0, MAX).map((f) => <li key={f.name} className="flex items-center gap-2 text-[13px]"><FileText className="size-3.5 text-muted" />{f.name}</li>)}
           </ul>
         ) : !list ? <p className="flex items-center gap-2 text-[13px] text-muted"><Loader2 className="size-4 animate-spin" />Đang đọc vault…</p>
-          : !list.vault ? <p className="rounded-lg border border-line px-4 py-3 text-[13px] text-muted">Chưa đặt vault Obsidian trong Cài đặt. Bạn vẫn có thể thả file .md hoặc .txt vào màn đồ thị để nhập.</p>
+          : !list.vault ? <p className="rounded-lg border border-line px-4 py-3 text-[13px] text-muted">Chưa đặt vault Obsidian trong Cài đặt. Bấm "Chọn file .md/.txt" bên dưới để nhập ghi chú có trên máy.</p>
           : (
             <div>
               <p className="mb-1.5 text-xs text-faint">Vault: {list.vault} · đã chọn <span className="tabular">{picked.size}/{MAX}</span></p>
@@ -146,7 +148,12 @@ export function ImportNotes({ open, files, subjects, onClose, onDone }: { open: 
         </div>
         {result && <p className="rounded-lg border border-good/30 px-4 py-3 text-[13px] text-good">{result}</p>}
         <ErrorNote message={error} />
-        <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <div className="flex items-center justify-end gap-2 border-t border-line pt-4">
+          <input ref={fileInput} type="file" multiple accept=".md,.markdown,.txt" aria-label="Chọn file ghi chú" className="hidden"
+            onChange={(e) => { setFiles([...(e.target.files ?? [])]); setResult(null); setError(null); e.target.value = ""; }} />
+          <Button variant="ghost" size="sm" onClick={() => fileInput.current?.click()}><FileText />Chọn file .md/.txt</Button>
+          {files.length > 0 && <Button variant="ghost" size="sm" onClick={() => setFiles([])}>Bỏ file đã chọn</Button>}
+          <span className="flex-1" />
           <Button variant="ghost" onClick={onClose}>{result ? "Đóng" : "Hủy"}</Button>
           <Button variant="primary" disabled={busy || (!files.length && !picked.size)} onClick={run}>
             {busy ? <Loader2 className="animate-spin" /> : <NotebookPen />}{busy ? "AI đang đọc ghi chú…" : "Nhập vào đồ thị"}

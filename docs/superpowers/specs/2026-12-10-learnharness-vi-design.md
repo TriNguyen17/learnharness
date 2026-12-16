@@ -482,7 +482,7 @@ Người dùng muốn giao diện hoành tráng hơn, nền đen là chủ đạ
   - Trạng thái mỗi buổi: đã học / đang học / sẵn sàng / cần học buổi trước.
   - "Học buổi này" tạo buổi học có sẵn mục tiêu. Planner biết vị trí của buổi trong lộ trình để không dạy tràn sang buổi khác.
 - **Nhập ghi chú vào đồ thị:**
-  - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc thả file .md/.txt; tối đa 20 note mỗi lần.
+  - Chọn note trong vault (bỏ thư mục `LearnHarness/` và thư mục ẩn; đánh dấu note mới / đã sửa / đã nhập), hoặc chọn file .md/.txt trên máy ngay trong hộp; tối đa 20 note mỗi lần.
   - Extractor chạy ở chế độ `notes`, mỗi lượt khoảng 24.000 ký tự. Nguồn của mệnh đề là note, mở được bằng `obsidian://`.
 
 ## Phần cuối: phương pháp còn thiếu, minh họa, phiên tập trung, thử nghiệm cách học

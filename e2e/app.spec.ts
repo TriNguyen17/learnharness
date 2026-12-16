@@ -193,3 +193,22 @@ test("text read from a dropped photo of handwritten work lands in the practice d
   await page.evaluate(() => { location.hash = "#/s/e2e-practice"; });
   await expect(box).toHaveValue("Thử quy tắc lũy thừa\n\n3x² là đạo hàm");
 });
+
+test("without an Obsidian vault, notes are imported by choosing .md/.txt files in the import dialog", async ({ page }) => {
+  let sent = "";
+  await page.route("**/api/notes/import", async (r) => {
+    sent = r.request().postDataBuffer()?.toString("latin1") ?? "";
+    await r.fulfill({ json: { added: 2, touched: 3, notes: 1 } });
+  });
+  await page.goto("/#/graph");
+  await page.getByRole("button", { name: "Tùy chọn đồ thị" }).click();
+  await page.getByRole("button", { name: "Nhập ghi chú" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Chưa đặt vault Obsidian", { exact: false })).toBeVisible();
+  await expect(dialog.getByText("thả file", { exact: false })).toHaveCount(0);
+  await dialog.getByLabel("Chọn file ghi chú").setInputFiles({ name: "dao-ham.md", mimeType: "text/markdown", buffer: Buffer.from("# Đạo hàm\nĐộ dốc tại một điểm.") });
+  await expect(dialog.getByText("dao-ham.md")).toBeVisible();
+  await dialog.getByRole("button", { name: "Nhập vào đồ thị" }).click();
+  await expect(dialog.getByText("Đã đọc 1 ghi chú", { exact: false })).toBeVisible();
+  expect(sent).toContain('filename="dao-ham.md"');
+});
