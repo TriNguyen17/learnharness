@@ -343,3 +343,14 @@ test("reviewStep tells the reviewer a transfer question must stay a transfer que
   expect(engine.calls[0].prompt).toContain("câu vận dụng");
   expect(engine.calls[1].prompt).not.toContain("câu vận dụng");
 });
+
+test("reviewStep shows the reviewer the quotes the teacher took from the material, and nothing when there are none", async () => {
+  const engine = new FakeEngine(() => ({ ok: true, issues: [], corrected: null }));
+  const step = { markdown: "m", stepSummary: "s", check: openQ(), illustrateIdea: null, goal: "g", step: "b" };
+  const deps = { settings: DEFAULT_SETTINGS, engineFor: () => engine, signal: new AbortController().signal, sessionId: "x", now: () => "t", author: { engine: "fake", model: null } };
+  await reviewStep({ ...step, quotes: [{ text: "Đạo hàm là giới hạn của tỉ số.", material: "giao-trinh.pdf" }] }, deps);
+  await reviewStep(step, deps);
+  expect(engine.calls[0].prompt).toContain('# Đoạn gia sư trích từ tài liệu');
+  expect(engine.calls[0].prompt).toContain('- "Đạo hàm là giới hạn của tỉ số." (giao-trinh.pdf)');
+  expect(engine.calls[1].prompt).not.toContain("Đoạn gia sư trích");
+});

@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import type { RoleContext } from "../server/agents/role";
-import { teacher, transferDue } from "../server/agents/teacher";
+import { findQuote, teacher, transferDue } from "../server/agents/teacher";
 import { toEngineSchema } from "../server/engines/schema";
 import { DEFAULT_SETTINGS } from "../server/store/settings";
 import { METHOD_IDS, type MethodId, type PlanNode, type Question, type QuestionUpdate, type Session, type SessionEvent, type TeachAction, type TeachTurn } from "../shared/schemas";
@@ -437,20 +437,36 @@ test("gaps found by check questions stay in the session after moving on, and the
   expect(p).toContain("đúng một phần");
 });
 
-test("quotes from the learner's material are checked in code: an invented or too short quote is sent back, a real one is kept with its material", () => {
+test("quotes from the learner's material are checked in code: only real quotes reach the learner, and a bad quote never sends the turn back", () => {
   const text = "Định nghĩa 3.1. Đạo hàm của hàm số f tại điểm a là giới hạn\ncủa tỉ số (f(a+h) − f(a))/h khi h tiến về 0, nếu giới hạn đó tồn tại.";
   const materials = [{ meta: { id: "m1", name: "giao-trinh.pdf", kind: "pdf" as const, chars: text.length, truncated: false, addedAt: at }, text }];
   const c = ctx(teachSession(), "explain", { materials });
+  const quotesOf = (cx: RoleContext, quotes: string[]) => teacher.apply(cx, turn(explain({ quotes }))).session.events.find((e) => e.type === "explanation");
   // Khác ngắt dòng và chữ hoa vẫn là nguyên văn.
   const real = "đạo hàm của hàm số f tại điểm a là giới hạn của tỉ số";
-  expect(teacher.check(c, turn(explain({ quotes: [real] })))).toEqual([]);
-  expect(teacher.apply(c, turn(explain({ quotes: [real] }))).session.events.find((e) => e.type === "explanation")).toMatchObject({ quotes: [{ text: real, material: "giao-trinh.pdf" }] });
-  // Đổi một chữ (bịa) thì bị trả lại.
-  expect(teacher.check(c, turn(explain({ quotes: ["Đạo hàm của hàm số f tại điểm a luôn tồn tại"] }))).join()).toContain("không có nguyên văn");
-  expect(teacher.check(c, turn(explain({ quotes: ["giới hạn"] }))).join()).toContain("quá ngắn");
-  expect(teacher.check(c, turn(explain({ quotes: [real, real, real, real] }))).join()).toContain("tối đa 3");
-  // Không có tài liệu: không được trích.
-  expect(teacher.check(ctx(teachSession(), "explain"), turn(explain({ quotes: [real] }))).join()).toContain("chưa tải tài liệu");
-  // Không trích thì không có trường quotes trên bài giảng.
-  expect(teacher.apply(c, turn(explain())).session.events.find((e) => e.type === "explanation")).not.toHaveProperty("quotes");
+  // Trích dẫn là phần phụ: không bao giờ làm lượt giảng bị trả lại (model chỉ có hai lần thử).
+  for (const q of [[real], ["Đạo hàm luôn tồn tại tại mọi điểm a"], ["giới hạn"], [real, real, real, real]]) expect(teacher.check(c, turn(explain({ quotes: q })))).toEqual([]);
+  expect(quotesOf(c, [real])).toMatchObject({ quotes: [{ text: real, material: "giao-trinh.pdf" }] });
+  // Bịa, quá ngắn: bị bỏ; quá 3 đoạn: giữ 3; chưa có tài liệu: không có trích dẫn nào.
+  expect(quotesOf(c, ["Đạo hàm của hàm số f tại điểm a luôn tồn tại", real])!).toMatchObject({ quotes: [{ text: real }] });
+  expect(quotesOf(c, ["giới hạn"])).not.toHaveProperty("quotes");
+  expect((quotesOf(c, [real, real, real, real]) as { quotes: unknown[] }).quotes).toHaveLength(3);
+  expect(quotesOf(ctx(teachSession(), "explain"), [real])).not.toHaveProperty("quotes");
+  expect(quotesOf(c, [])).not.toHaveProperty("quotes");
+});
+
+test("quote matching survives what PDF text does: ligatures, words hyphenated across lines, dash and ellipsis variants", () => {
+  const m = (text: string) => [{ meta: { id: "m", name: "sach.pdf", kind: "pdf" as const, chars: text.length, truncated: false, addedAt: at }, text }];
+  expect(findQuote(m("The ﬁrst deﬁnition of the derivative"), "the first definition of the derivative")).toBe("sach.pdf");
+  expect(findQuote(m("the deriva-\ntive of a function at a point"), "the derivative of a function at a point")).toBe("sach.pdf");
+  expect(findQuote(m("giá trị từ 1–10 và hơn thế…"), "giá trị từ 1-10 và hơn thế...")).toBe("sach.pdf");
+  // Đổi một chữ số vẫn là trích sai.
+  expect(findQuote(m("giá trị từ 1–10 và hơn thế"), "giá trị từ 1-11 và hơn thế")).toBeNull();
+  // Model chép chỗ xuống dòng thành dấu cách: vẫn khớp.
+  expect(findQuote(m("the deriva-\ntive of a function at a point"), "the deriva- tive of a function at a point")).toBe("sach.pdf");
+  // Dấu trừ thật ở cuối dòng không bị xóa.
+  expect(findQuote(m("the difference f(a+h) -\nf(a) over h"), "the difference f(a+h) - f(a) over h")).toBe("sach.pdf");
+  // Chữ số mũ không thành chữ số thường: "102" không phải "10²".
+  expect(findQuote(m("giá trị bằng 10² đơn vị diện tích"), "giá trị bằng 102 đơn vị diện tích")).toBeNull();
+  expect(findQuote(m("giá trị bằng 10² đơn vị diện tích"), "giá trị bằng 10² đơn vị diện tích")).toBe("sach.pdf");
 });

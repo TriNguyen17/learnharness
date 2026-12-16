@@ -105,7 +105,8 @@ export function renderSessionNote(s: Session, existing: string | null, savedNote
     if (e.type === "question" && e.role !== "profile") {
       log.push(`### ${ROLE[e.role]}${e.nodeId ? ` · ${e.nodeId}` : ""}\n${e.question.prompt}\n\n${answerLine(e.question, s)}`);
     } else if (e.type === "explanation") {
-      log.push(`### Bài giảng · ${e.nodeId}${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}`);
+      const quotes = e.quotes?.length ? `\n\n**Trích từ tài liệu:**\n${e.quotes.map((q) => `> ${q.text}\n> — _${q.material}_`).join("\n\n")}` : "";
+      log.push(`### Bài giảng · ${e.nodeId}${e.isRepair ? " (sửa hiểu sai)" : ""}\n${e.markdown}${quotes}`);
     } else if (e.type === "feedback") {
       log.push(`> ${e.text}`);
     } else if (e.type === "learner_message") {

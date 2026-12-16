@@ -751,6 +751,23 @@ test("a review session's extractor sees the original session's claims first, so 
   expect(related.map((c) => c.id)).not.toContain("c2");
 });
 
+test("a long session's own claims are never cut from the extractor's list, so a step that has claims is not written again", async () => {
+  const t = await setup();
+  const claim = (id: string, sessionId: string, nodeId: string | null) => ({
+    id, text: `Mệnh đề đạo hàm ${id}`, kind: "concept" as const, subjectId: null, sources: [{ sessionId, nodeId, eventId: null, note: null }],
+    evidence: { correct: 0, total: 0 }, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", userNote: null,
+  });
+  // 75 mệnh đề của chính buổi (ghi giữa buổi nhiều lần) và 10 mệnh đề liên quan của buổi khác.
+  const own = Array.from({ length: 75 }, (_, i) => claim(`own${i}`, "s1", `n${i % 5}`));
+  const others = Array.from({ length: 10 }, (_, i) => claim(`x${i}`, "other", null));
+  await new GraphStore(t.dir).change((g) => ({ graph: { ...g, claims: [...others, ...own] }, out: null }));
+  const s = makeSessionForTest({ id: "s1", goal: "Hiểu đạo hàm", graphedThrough: "e0" });
+  const related = await (t.orch as unknown as { context: { relatedFor(s: Session): Promise<{ id: string }[]> } }).context.relatedFor(s);
+  const ids = related.map((c) => c.id);
+  expect(own.every((c) => ids.includes(c.id))).toBe(true);
+  expect(ids.filter((id) => id.startsWith("x"))).toHaveLength(0);
+});
+
 test("part of a session can be written to the graph mid-lesson; the final write only sends what came after, and counts each check once", async () => {
   const t = await setup();
   t.queues.prober.push(probeDone());

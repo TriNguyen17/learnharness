@@ -45,7 +45,7 @@ export async function reviewNew(d: ReviewDeps, role: RoleName, author: Author, b
     let usage: UsageEntry | null = null;
     try {
       const r = await reviewStep({
-        markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer,
+        markdown: e.markdown, stepSummary: e.stepSummary, check: q.question, illustrateIdea: idea, transfer: !!q.transfer, quotes: e.quotes,
         goal, step: node ? `${node.title}: ${node.summary}` : e.nodeId,
         materials: e.nodeId === before.currentNodeId ? writer : await excerpts(node ? `${node.title} ${node.summary}` : after.goal),
       }, deps);

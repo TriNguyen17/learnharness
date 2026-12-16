@@ -65,14 +65,20 @@ function evidenceByNode(s: Session): Map<string, { correct: number; total: numbe
   return m;
 }
 
+/** Các bước có bài giảng trong phần ghi lần này, hoặc (lần ghi đầu) đã học xong. */
+function lecturedSteps(s: Session): Set<string> {
+  const ids = new Set(freshEvents(s).events.filter((e) => e.type === "explanation").map((e) => e.nodeId));
+  if (!s.graphedThrough) for (const id of s.completedNodeIds) ids.add(id);
+  return ids;
+}
+
 /**
  * Các bước được ghi ở lần này: có bài giảng trong phần ghi, hoặc (lần ghi đầu) đã học xong, hoặc có câu kiểm tra mới chấm mà
  * chưa có mệnh đề nào của buổi (buổi bản cũ có mốc ghi nằm giữa bước: bài giảng trước mốc, câu trả lời sau mốc), để kết quả
  * kiểm tra có chỗ ghi. related: mệnh đề đã có, gồm mọi mệnh đề đã ghi của buổi này.
  */
 function stepsInWindow(s: Session, related: Claim[] = []): Set<string> {
-  const ids = new Set(freshEvents(s).events.filter((e) => e.type === "explanation").map((e) => e.nodeId));
-  if (!s.graphedThrough) for (const id of s.completedNodeIds) ids.add(id);
+  const ids = lecturedSteps(s);
   for (const [id, e] of evidenceByNode(s)) {
     if (e.total && !related.some((c) => c.sources.some((x) => x.sessionId === s.id && x.nodeId === id))) ids.add(id);
   }
@@ -125,8 +131,10 @@ export const extractor: Role<ExtractTurn> = {
     const fresh = freshEvents(ctx.session).events;
     // Phần đang ghi còn bài giảng chưa rút: phải có ít nhất một mệnh đề của một bước trong phần này (chỉ mệnh đề tổng kết thì
     // bài giảng mới coi như đã ghi mà không có gì trong đồ thị). Hết bài giảng mới (đã ghi hết từ giữa buổi) thì rỗng cũng được.
-    if (fresh.some((e) => e.type === "explanation") && !out.claims.some((c) => c.nodeId !== null && allowed.has(c.nodeId))) {
-      errs.push(`Cần ít nhất 1 mệnh đề của một bước trong phần đang ghi (${[...allowed].join(", ") || "không có"}): phần này còn bài giảng chưa rút.`);
+    // Chỉ bước có bài giảng mới: mệnh đề của bước chỉ có câu trả lời (bài giảng trước mốc) không thay được cho bài giảng mới.
+    const lectured = lecturedSteps(ctx.session);
+    if (fresh.some((e) => e.type === "explanation") && !out.claims.some((c) => c.nodeId !== null && lectured.has(c.nodeId))) {
+      errs.push(`Cần ít nhất 1 mệnh đề của một bước có bài giảng trong phần đang ghi (${[...lectured].join(", ") || "không có"}): phần này còn bài giảng chưa rút.`);
     }
     // Bước có câu kiểm tra đã chấm mà không có mệnh đề nào (mới, hay trùng ghi vào same) thì kết quả kiểm tra của bước, kể cả
     // chỗ hiểu sai, không vào được mệnh đề nào. Mệnh đề của bước đã ghi từ trước (cùng buổi) thì nhận kết quả qua nodeEvidence.
