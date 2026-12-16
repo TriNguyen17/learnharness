@@ -52,7 +52,8 @@ export function PromptEditor() {
       void refresh();
       if (opening.current !== sent.gen) return;
       setCur(p);
-      setText((t) => afterSave(sent, opening.current, t, p)!.text);
+      // Hàm cập nhật chạy lúc render: người học có thể đã mở prompt khác sau dòng kiểm ở trên, khi đó giữ chữ đang có.
+      setText((t) => afterSave(sent, opening.current, t, p)?.text ?? t);
       setSaved(true);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
