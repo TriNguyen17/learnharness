@@ -172,3 +172,24 @@ test("leaving Settings with unsaved changes asks first; cancelling keeps the pag
   await page.getByRole("button", { name: "Rời trang" }).click();
   await expect(page).toHaveURL(/#\/cards$/);
 });
+
+test("text read from a dropped photo of handwritten work lands in the practice draft even if the page was left while it was being read", async ({ page }) => {
+  await page.route("**/api/transcribe", async (r) => {
+    await new Promise((x) => setTimeout(x, 1500));
+    await r.fulfill({ json: { text: "3x² là đạo hàm" } });
+  });
+  await page.goto("/#/s/e2e-practice");
+  const box = page.getByPlaceholder("Làm ở đây", { exact: false });
+  await box.fill("Thử quy tắc lũy thừa");
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "bai-lam.png", { type: "image/png" }));
+    window.dispatchEvent(new DragEvent("dragenter", { dataTransfer: dt, bubbles: true }));
+    window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByText("đang chép bài làm", { exact: false })).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/overview"; });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => { location.hash = "#/s/e2e-practice"; });
+  await expect(box).toHaveValue("Thử quy tắc lũy thừa\n\n3x² là đạo hàm");
+});

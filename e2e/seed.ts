@@ -38,3 +38,10 @@ await new SessionStore(dir).save(makeSession({
   },
   createdAt: at, updatedAt: at,
 }));
+// Buổi luyện đang làm dở một bài: ô suy nghĩ nhận ảnh bài làm.
+await new SessionStore(dir).save(makeSession({
+  id: "e2e-practice", title: "Luyện đạo hàm (e2e)", kind: "practice", phase: "practice", planAccepted: true,
+  practice: { claimIds: [], level: 2, solved: 0, attempts: 0, hintsUsed: 0, exHints: 0, exOffTrack: 0, interleave: false, focus: null, ownProblem: null, ownShown: false },
+  events: [{ id: "e-px1", at, type: "exercise", exerciseKind: "apply", level: 2, markdown: "Tính đạo hàm của x³.", claimIds: [] }],
+  createdAt: at, updatedAt: at,
+}));
