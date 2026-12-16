@@ -33,7 +33,7 @@ import { coach } from "./agents/coach";
 import { research } from "./researcher";
 import { buildRoadmap, sameItem, startedOn } from "./curriculum";
 import { formatMaterials, formatProfile } from "./agents/context";
-import { selectExcerpts } from "./materials";
+import { excerptsWithOutline } from "./materials";
 import { MAX_IMPORT, MAX_NOTE_CHARS, cleanNote, extractNotes, historyOf, importKey, migrateImportHistory, readVaultNote, vaultKey } from "./importer";
 import { z } from "zod";
 import { MAX_ILLUSTRATION, sanitizeSvg, wrapInteractive } from "./sanitize-svg";
@@ -566,7 +566,7 @@ export class Orchestrator {
       formatProfile(profile, computeCalibration(all)),
       formatSubjectMemory(sub, peers, await this.context.sessionNotes()) ?? "",
       claims.length ? `# Đồ thị tri thức liên quan\n${claims.map((c) => claimLine(c)).join("\n")}` : "",
-      formatMaterials(selectExcerpts(lib, `${sub.name} ${goal}`, 16_000)),
+      formatMaterials(excerptsWithOutline(lib, `${sub.name} ${goal}`, 16_000)),
     ].filter(Boolean);
     const { roadmap, usage } = await buildRoadmap({ subject: `${sub.name}${sub.field ? ` (${sub.field})` : ""}`, goal: goal.trim(), feedback: feedback?.trim() || null, previous: sub.roadmap, context }, { settings, engineFor: this.d.engineFor, signal });
     console.log(`Lộ trình dài hạn cho ${sub.name}: ${usage.input + usage.output} token.`);

@@ -1,12 +1,15 @@
 import JSZip from "jszip";
 import { expect, test } from "vitest";
-import { extractText, MaterialError, selectExcerpts } from "../server/materials";
+import { excerptsWithOutline, extractText, MaterialError, selectExcerpts } from "../server/materials";
+import { splitOutline, withOutline } from "../server/outline";
 import type { MaterialMeta } from "../shared/schemas";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
 /** PDF một trang, font Helvetica; lines rỗng → trang không có chữ. */
-function makePdf(lines: string[]): Uint8Array {
+type Bookmark = { title: string; kids?: Bookmark[] };
+
+function makePdf(lines: string[], bookmarks: Bookmark[] = []): Uint8Array {
   const content = lines.length
     ? `BT /F1 12 Tf 72 720 Td ${lines.map((l, i) => `${i ? "0 -16 Td " : ""}(${l}) Tj`).join(" ")} ET`
     : "";
@@ -17,6 +20,22 @@ function makePdf(lines: string[]): Uint8Array {
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
+  if (bookmarks.length) {
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>";
+    objs.push("");
+    // Dấu trang: mỗi mục một đối tượng, nối anh em bằng /Prev /Next, con qua /First /Last.
+    const add = (items: Bookmark[], parent: number): number[] => {
+      const ids = items.map(() => objs.push("") );
+      items.forEach((b, i) => {
+        const kids = b.kids?.length ? add(b.kids, ids[i]) : [];
+        objs[ids[i] - 1] = `<< /Title (${b.title}) /Parent ${parent} 0 R${i ? ` /Prev ${ids[i - 1]} 0 R` : ""}${i < ids.length - 1 ? ` /Next ${ids[i + 1]} 0 R` : ""}`
+          + `${kids.length ? ` /First ${kids[0]} 0 R /Last ${kids[kids.length - 1]} 0 R /Count ${kids.length}` : ""} /Dest [3 0 R /Fit] >>`;
+      });
+      return ids;
+    };
+    const top = add(bookmarks, 6);
+    objs[5] = `<< /Type /Outlines /First ${top[0]} 0 R /Last ${top[top.length - 1]} 0 R /Count ${top.length} >>`;
+  }
   let out = "%PDF-1.4\n";
   const offsets: number[] = [];
   objs.forEach((o, i) => {
@@ -65,10 +84,33 @@ test("extractText leaves images to the reader and rejects an empty pdf and unrec
   expect((await extractText("thuc-ra-la-chu.pdf", enc("Ghi chú về đạo hàm"))).kind).toBe("text");
 });
 
-test("extractText truncates at 400000 chars and sets truncated", async () => {
-  const r = await extractText("dai.txt", enc("a".repeat(400_010)));
-  expect(r.text.length).toBe(400_000);
+test("extractText keeps a thousand-page book (1.7 million chars) whole and truncates past 2 million", async () => {
+  const book = await extractText("sach.txt", enc("a".repeat(1_700_000)));
+  expect(book.text.length).toBe(1_700_000);
+  expect(book.truncated).toBe(false);
+  const r = await extractText("dai.txt", enc("a".repeat(2_000_010)));
+  expect(r.text.length).toBe(2_000_000);
   expect(r.truncated).toBe(true);
+});
+
+test("a PDF's bookmarks become an indented outline ahead of its text; a PDF without bookmarks has none", async () => {
+  const r = await extractText("sach.pdf", makePdf(["Chapter one text"], [
+    { title: "Part I Code patterns", kids: [{ title: "Stack", kids: [{ title: "Push and pop", kids: [{ title: "Too deep" }] }] }, { title: "switch()/case" }] },
+    { title: "Part II Fundamentals" },
+  ]));
+  const { outline, body } = splitOutline(r.text);
+  expect(outline).toBe("- Part I Code patterns\n  - Stack\n    - Push and pop\n  - switch()/case\n- Part II Fundamentals");
+  expect(body).toContain("Chapter one text");
+  expect(body).not.toContain("Part II");
+  const plain = await extractText("ghi-chu.pdf", makePdf(["Chapter one text"]));
+  expect(splitOutline(plain.text)).toEqual({ outline: null, body: plain.text });
+});
+
+test("splitOutline leaves text that only looks like an outline start alone", () => {
+  const text = withOutline("- A", "body");
+  expect(splitOutline(text)).toEqual({ outline: "- A", body: "body" });
+  const broken = text.replace("[Hết mục lục]", "");
+  expect(splitOutline(broken)).toEqual({ outline: null, body: broken });
 });
 
 test("selectExcerpts returns everything when under budget, '' for no materials", () => {
@@ -89,6 +131,54 @@ test("selectExcerpts picks the chunk that mentions the query terms, stays within
   expect(out.indexOf("Tích phân")).toBeLessThan(out.indexOf("Đạo hàm là độ dốc"));
   expect(out).not.toContain("Đoạn sáu");
   expect(out).toContain("[…]");
+});
+
+test("selectExcerpts lets a rare query word outweigh one that is on every page", () => {
+  // Sách hợp ngữ: "register" có ở mọi đoạn, có đoạn lặp nó hàng chục lần; "jumptable" chỉ có ở một đoạn.
+  const common = (i: number) => `Đoạn ${i}: ${"the register holds the value, mov to register. ".repeat(20)}`;
+  const paras = Array.from({ length: 30 }, (_, i) => common(i));
+  paras[17] = `Đoạn 17: the compiler builds a jumptable for switch; one register indexes it. ${"Other words here. ".repeat(40)}`;
+  const text = paras.join("\n\n");
+  const out = selectExcerpts([{ meta: meta("re4b", text.length), text }], "switch jumptable register", 1300);
+  expect(out).toContain("builds a jumptable");
+});
+
+test("selectExcerpts never returns the outline as an excerpt; excerptsWithOutline puts it first within budget", () => {
+  const outline = Array.from({ length: 60 }, (_, i) => `- Chapter ${i}: derivative rules ${i}`).join("\n");
+  const paras = Array.from({ length: 40 }, (_, i) => i === 25 ? "Derivative rules: the chain rule says (f∘g)' = f'(g)·g'. ".repeat(10) : `Paragraph ${i} about history. `.repeat(30));
+  const text = withOutline(outline, paras.join("\n\n"));
+  const lib = [{ meta: meta("sach", text.length), text }];
+  const plain = selectExcerpts(lib, "derivative rules chain", 3000);
+  expect(plain).toContain("chain rule");
+  expect(plain).not.toContain("Chapter 0");
+  const planned = excerptsWithOutline(lib, "derivative rules chain", 3000);
+  expect(planned.length).toBeLessThanOrEqual(3000);
+  expect(planned.startsWith("### Mục lục: sach.md\n- Chapter 0")).toBe(true);
+  expect(planned).toContain("\n…");
+  expect(planned).not.toContain("Chapter 59");
+  expect(planned).toContain("chain rule");
+  // Vừa ngân sách thì trả nguyên tài liệu như selectExcerpts.
+  expect(excerptsWithOutline(lib, "x", 1_000_000)).toBe(selectExcerpts(lib, "x", 1_000_000));
+});
+
+test("excerptsWithOutline drops the deepest outline level first, so the plan still sees the whole book", () => {
+  const outline = Array.from({ length: 30 }, (_, i) => `- Part ${i}\n${Array.from({ length: 8 }, (_, j) => `  - Section ${i}.${j} with a fairly long title`).join("\n")}`).join("\n");
+  const text = withOutline(outline, Array.from({ length: 40 }, (_, i) => `Paragraph ${i}. `.repeat(80)).join("\n\n"));
+  const out = excerptsWithOutline([{ meta: meta("sach", text.length), text }], "paragraph", 9000);
+  expect(out.length).toBeLessThanOrEqual(9000);
+  expect(out).toContain("- Part 0\n- Part 1\n");
+  expect(out).toContain("- Part 29");
+  expect(out).not.toContain("Section");
+});
+
+test("selectExcerpts skips a printed table of contents (dot leaders to page numbers)", () => {
+  const toc = Array.from({ length: 12 }, (_, i) => `${30 + i} Hash functions part ${i} . . . . . . . . . . . . ${470 + i}`).join("\n");
+  const paras = [toc, ...Array.from({ length: 20 }, (_, i) => `Paragraph ${i} about other things. `.repeat(30))];
+  paras[15] = "A hash function maps data to a fixed size value; one-way hash functions are hard to invert. ".repeat(8);
+  const text = paras.join("\n\n");
+  const out = selectExcerpts([{ meta: meta("sach", text.length), text }], "hash functions", 1300);
+  expect(out).toContain("one-way hash");
+  expect(out).not.toContain(". . . .");
 });
 
 // Không đo giờ: bản trước 5826093 (dựng lại chuỗi cho mỗi đoạn) chạy dữ liệu này 179 ms, bản hiện tại 169 ms, nên ngưỡng

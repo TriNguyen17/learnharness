@@ -9,9 +9,11 @@ import {
   docText, docxText, epubText, htmlToText, iworkText, mimeText, msgText, notebookText, odfText, pdfText, pptText, pptxText, rtfText,
   sheetText, wordXmlText, xpsText,
 } from "./parsers";
+import { fitOutline, splitOutline } from "./outline";
 
 export { MaterialError, decodeText, detectFormat, htmlToText };
-export const MAX_MATERIAL_CHARS = 400_000;
+// Sách dày cả nghìn trang (khoảng 1,7 triệu ký tự) vẫn vào trọn: prompt chỉ nhận các đoạn được chọn, không nhận cả cuốn.
+export const MAX_MATERIAL_CHARS = 2_000_000;
 export const MAX_MATERIAL_BYTES = 20 * 1024 * 1024;
 export { MAX_MATERIALS_PER_SESSION };
 
@@ -118,6 +120,8 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
 }
 
 const CHUNK = 1200;
+/** Dòng mục lục có chấm dẫn tới số trang: "34 Hash functions . . . . . 470". */
+const LEADER = /(?:\. ?){6,}\s*\d+/g;
 const tokens = tokenizeVi;
 
 type Chunk = { mat: number; idx: number; text: string; score: number };
@@ -162,11 +166,22 @@ export function selectExcerpts(materials: { meta: MaterialMeta; text: string }[]
 
   const terms = new Set(tokens(query));
   const all: Chunk[] = [];
-  usable.forEach((m, mat) => chunksOf(m.text).forEach((text, idx) => {
-    let score = 0;
-    for (const t of tokens(text)) if (terms.has(t)) score++;
-    all.push({ mat, idx, text, score });
+  const counts: Map<string, number>[] = [];
+  const df = new Map<string, number>();
+  usable.forEach((m, mat) => chunksOf(splitOutline(m.text).body).forEach((text, idx) => {
+    const tf = new Map<string, number>();
+    // Trang mục lục in trong sách khớp tên mọi chương nhưng không dạy gì: không chấm điểm.
+    if ((text.match(LEADER) ?? []).length < 3) for (const t of tokens(text)) if (terms.has(t)) tf.set(t, (tf.get(t) ?? 0) + 1);
+    for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
+    counts.push(tf);
+    all.push({ mat, idx, text, score: 0 });
   }));
+  // Kiểu BM25: từ có ở hầu hết các đoạn (như "register" trong sách hợp ngữ) gần như không được điểm, từ hiếm quyết định;
+  // một từ lặp nhiều lần trong đoạn được thêm điểm nhưng có trần, để không lấn các từ khác của truy vấn.
+  const idf = (t: string) => Math.log(1 + all.length / df.get(t)!);
+  all.forEach((c, i) => {
+    for (const [t, n] of counts[i]) c.score += idf(t) * (n * 2.2) / (n + 1.2);
+  });
   const anyScore = all.some((c) => c.score > 0);
   const order = (anyScore ? all.filter((c) => c.score > 0) : all)
     .slice()
@@ -186,4 +201,27 @@ export function selectExcerpts(materials: { meta: MaterialMeta; text: string }[]
     picked.push(c);
   }
   return render(usable, picked);
+}
+
+/**
+ * Như selectExcerpts, thêm mục lục của từng tài liệu (tối đa một phần ba ngân sách) để việc lập lộ trình thấy cả cuốn,
+ * không chỉ các đoạn khớp mục tiêu.
+ */
+export function excerptsWithOutline(materials: { meta: MaterialMeta; text: string }[], query: string, budget: number): string {
+  const usable = materials.filter((m) => m.text.trim());
+  if (usable.reduce((n, m) => n + m.meta.name.length + m.text.length + 6, 0) <= budget) return selectExcerpts(usable, query, budget);
+  const outlines: string[] = [];
+  let left = Math.floor(budget / 3);
+  for (const m of usable) {
+    const { outline } = splitOutline(m.text);
+    if (!outline) continue;
+    const head = `### Mục lục: ${m.meta.name}\n`;
+    const body = fitOutline(outline, left - head.length);
+    if (!body) break;
+    outlines.push(head + body);
+    left -= head.length + body.length + 2;
+  }
+  const toc = outlines.join("\n\n");
+  const rest = selectExcerpts(usable, query, budget - toc.length - (toc ? 2 : 0));
+  return [toc, rest].filter(Boolean).join("\n\n");
 }
