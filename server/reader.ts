@@ -93,7 +93,7 @@ export async function readMaterial(name: string, bytes: Uint8Array, d: ReaderDep
     return { name, kind: "image", text: r.text.slice(0, MAX_MATERIAL_CHARS), truncated: false, usage: r.usage };
   }
   try {
-    const r = await extractText(name, bytes, { signal: d.signal, detected: det });
+    const r = await extractText(name, bytes, { signal: d.signal, detected: det, ocr: true });
     return { name, ...r, usage: null };
   } catch (e) {
     if (det.format !== "pdf" || !(e instanceof MaterialError) || !/Không lấy được chữ/.test(e.message)) throw e;

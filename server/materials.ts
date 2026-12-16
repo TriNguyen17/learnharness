@@ -20,7 +20,8 @@ export { MAX_MATERIALS_PER_SESSION };
 /** File nén lồng trong file nén (như .tar trong .gz) chỉ mở thêm một tầng. */
 const MAX_ARCHIVE_DEPTH = 1;
 
-export type ExtractOptions = { signal?: AbortSignal; detected?: Detected };
+/** ocr: nơi gọi cho AI đọc ảnh trang được (reader.ts): PDF gần như chỉ có ảnh thì trả "không lấy được chữ" để nó đọc như bản scan. */
+export type ExtractOptions = { signal?: AbortSignal; detected?: Detected; ocr?: boolean };
 type Extracted = { kind: MaterialMeta["kind"]; text: string; truncated: boolean };
 type Part = { name: string; text: string };
 
@@ -75,9 +76,9 @@ async function archiveText(name: string, bytes: Uint8Array, det: Detected, signa
 }
 
 /** Chữ lấy được; cut: trình đọc đã tự bỏ bớt phần sau (bảng tính quá số hàng đọc). */
-async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string | { text: string; cut: boolean }> {
+async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal, ocr = false): Promise<string | { text: string; cut: boolean }> {
   switch (det.format) {
-    case "pdf": return pdfText(bytes);
+    case "pdf": return pdfText(bytes, ocr);
     // mammoth và SheetJS tự giải nén trọn mọi phần vào bộ nhớ: kiểm cỡ giải nén thật trước (chống bom nén).
     case "docx": await checkZipSize(bytes); return docxText(bytes);
     case "doc": return docText(bytes);
@@ -114,7 +115,7 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
   let raw: string;
   let cut = false;
   try {
-    const out = await parse(name, bytes, det, opts.signal);
+    const out = await parse(name, bytes, det, opts.signal, opts.ocr);
     if (typeof out === "string") raw = out;
     else ({ text: raw, cut } = out);
   } catch (e) {

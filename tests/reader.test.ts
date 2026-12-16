@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { expect, test, vi } from "vitest";
 import { FakeEngine } from "../server/engines/fake";
@@ -79,6 +80,22 @@ test("a long scan whose last pages have real text keeps that text after the tran
   for (const p of [46, 50]) expect(m.text).toContain(`Loi giai bai ${p} viet bang may`);
   // Trang 21–45 chỉ có ảnh và không được đọc: tài liệu vẫn là bị cắt.
   expect(m.truncated).toBe(true);
+});
+
+test("a mostly-picture PDF inside a zip keeps the text of its text pages (marked truncated), since no AI reads the pictures there", async () => {
+  const pdf = await stampedPdf(8, (i) => (i === 2 || i === 5 ? `De thi trang ${i + 1} co chu` : ""));
+  const zip = new JSZip();
+  zip.file("de-thi.pdf", pdf);
+  zip.file("ghi-chu.txt", "Ghi chú.");
+  const seen: EngineRequest[] = [];
+  const m = await readMaterial("de.zip", new Uint8Array(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })), deps(seen));
+  expect(m.text).toContain("De thi trang 3 co chu");
+  expect(m.text).toContain("De thi trang 6 co chu");
+  expect(m.text).not.toContain("Không đọc");
+  expect(m.truncated).toBe(true);
+  expect(seen).toHaveLength(0);
+  // Thả thẳng PDF đó: vẫn là bản scan, AI đọc ảnh.
+  expect((await readMaterial("de-thi.pdf", pdf, deps(seen))).kind).toBe("scan");
 });
 
 test("a short PDF with real text on each page is read locally, not as a scan", async () => {

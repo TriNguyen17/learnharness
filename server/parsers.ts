@@ -147,11 +147,15 @@ const tidyRows = (s: string) =>
 
 // ——— PDF, Word ———
 
-export async function pdfText(bytes: Uint8Array): Promise<string> {
+/**
+ * Chữ của PDF. Gần hết các trang chỉ có ảnh (hay dấu chìm, số trang): ocr thì trả rỗng để nơi gọi cho AI đọc ảnh trang như bản
+ * scan; không có AI đọc ảnh (PDF trong file nén, bản xem trước của iWork) thì giữ chữ của các trang có chữ, đánh dấu bị cắt.
+ */
+export async function pdfText(bytes: Uint8Array, ocr = false): Promise<string | { text: string; cut: boolean }> {
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
   const pages = (await unpdfText(pdf, { mergePages: false })).text;
-  // Gần hết các trang chỉ có dấu chìm của app scan hay số trang: coi như không có chữ, để nơi gọi đọc ảnh trang như bản scan.
-  if (looksScanned(ownPageTexts(pages))) return "";
+  const own = ownPageTexts(pages);
+  if (looksScanned(own)) return ocr ? "" : { text: own.filter(Boolean).join("\n\n"), cut: true };
   // Gộp các trang như unpdf (mergePages: true).
   const text = pages.join("\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n");
   const outline = await pdfOutline(pdf).catch(() => "");
@@ -621,7 +625,7 @@ export async function xpsText(bytes: Uint8Array): Promise<string> {
 }
 
 /** Pages/Keynote: app đọc được bản xem trước PDF đi kèm (nếu file có); bản mới chỉ có ảnh xem trước thì báo cách xuất. */
-export async function iworkText(bytes: Uint8Array): Promise<string> {
+export async function iworkText(bytes: Uint8Array): Promise<string | { text: string; cut: boolean }> {
   const preview = await (await openZip(bytes)).bytes("QuickLook/Preview.pdf");
   if (preview) return pdfText(preview);
   throw new Error("file Pages/Keynote đời mới lưu nội dung ở dạng riêng của Apple. Hãy mở file rồi xuất sang PDF hoặc Word/PowerPoint");
