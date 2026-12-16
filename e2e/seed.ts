@@ -22,6 +22,12 @@ await new SessionStore(dir).save(makeSession({
     id: "e-ex1", at, type: "explanation", nodeId: "n1", isRepair: false, stepSummary: "Độ dốc là tỉ số độ tăng.", method: null, review: null,
     markdown: "Độ dốc của đường thẳng là tỉ số giữa độ tăng theo trục tung và độ tăng theo trục hoành.",
     quotes: [{ text: "Độ dốc bằng độ tăng của y chia cho độ tăng của x.", material: "giao-trinh.pdf" }],
+  }, {
+    id: "e-ill1", at, type: "illustration", forEventId: "e-ex1", kind: "svg", title: "Hình độ dốc", caption: "",
+    content: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><text x="5" y="30" fill="white">Hinh SVG hien</text></svg>',
+  }, {
+    id: "e-ill2", at, type: "illustration", forEventId: "e-ex1", kind: "interactive", title: "Kéo điểm", caption: "",
+    content: "<!doctype html><body><p id=\"t\">chua chay</p><script>document.getElementById('t').textContent = 'Script tuong tac da chay';</script></body>",
   }],
   openQuestions: [
     { id: "q1", text: "Đạo hàm của sin x là gì?", status: "parked", askedAt: at, returnNodeId: "n2" },

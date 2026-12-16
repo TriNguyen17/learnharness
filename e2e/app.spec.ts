@@ -212,3 +212,10 @@ test("without an Obsidian vault, notes are imported by choosing .md/.txt files i
   await expect(dialog.getByText("Đã đọc 1 ghi chú", { exact: false })).toBeVisible();
   expect(sent).toContain('filename="dao-ham.md"');
 });
+
+test("with framing forbidden for the app, lesson illustrations (SVG and interactive) still render in their sandboxed frames", async ({ page }) => {
+  const res = await page.goto("/#/s/e2e-parked");
+  expect(res?.headers()["content-security-policy"]).toBe("frame-ancestors 'none'");
+  await expect(page.frameLocator('iframe[title="Hình độ dốc"]').getByText("Hinh SVG hien")).toBeVisible();
+  await expect(page.frameLocator('iframe[title="Kéo điểm"]').getByText("Script tuong tac da chay")).toBeVisible();
+});

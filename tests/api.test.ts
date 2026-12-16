@@ -961,3 +961,18 @@ test("'Báo sai' stores a snapshot of the reported AI content and who wrote it; 
   expect((await (await t.json("GET", "/api/sessions/s1/reports")).json()).map((x: { eventId: string }) => x.eventId)).toEqual(["ex", "q"]);
   expect(await (await t.json("GET", "/api/sessions/other/reports")).json()).toEqual([]);
 });
+
+test("every response, API or static file, forbids being framed by another page (clickjacking)", async () => {
+  const t = await setup();
+  const web = await mkdtemp(join(tmpdir(), "lh-web-"));
+  await writeFile(join(web, "index.html"), "<!doctype html><title>LH</title>");
+  const app = createApp({ orch: t.orch, dir: t.dir, hub: t.hub, cards: t.cards, staticDir: web, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
+  for (const path of ["/api/health", "/", "/index.html", "/#/graph"]) {
+    const r = await app.request(path);
+    expect(r.headers.get("content-security-policy"), path).toBe("frame-ancestors 'none'");
+  }
+  // Request bị chặn (host lạ) cũng mang header.
+  const blocked = await app.request("http://evil.example/api/health");
+  expect(blocked.status).toBe(403);
+  expect(blocked.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+});
