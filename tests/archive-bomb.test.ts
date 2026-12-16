@@ -51,3 +51,15 @@ test("7-Zip that runs past its time limit is stopped", async () => {
   const bytes = new Uint8Array(await readFile(new URL("./fixtures/zeros-1g.bz2", import.meta.url)));
   await expect(sevenZipEntries(bytes, "zeros-1g.txt.bz2", { entry: 2 ** 31, total: 2 ** 31 }, 50)).rejects.toThrow("quá lâu");
 });
+
+test("a 7-Zip child process that cannot be started fails that archive instead of crashing the server with a second, unhandled error", async () => {
+  const real = process.execPath;
+  process.execPath = "/khong/co/node";
+  try {
+    await expect(sevenZipEntries(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]), "a.7z")).rejects.toThrow();
+    // Lỗi thứ hai (ghi vào kênh IPC đã đóng) đến sau một nhịp: chờ để vitest kịp bắt nếu nó không có ai nhận.
+    await new Promise((r) => setTimeout(r, 200));
+  } finally {
+    process.execPath = real;
+  }
+});

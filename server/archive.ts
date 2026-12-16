@@ -170,7 +170,9 @@ export function sevenZipEntries(bytes: Uint8Array, name: string, l: Limits = LIM
   return new Promise<ArchiveContents>((resolve, reject) => {
     timer = setTimeout(() => reject(new Error("giải nén quá lâu, đã dừng")), ms);
     proc.once("message", (m: WorkerReply) => (m.ok ? resolve(m.result) : reject(new Error(m.error))));
-    proc.once("error", reject);
+    // "on", không phải "once": không tạo được tiến trình con thì Node phát hai lỗi (spawn ENOENT, rồi write EPIPE của lệnh send);
+    // lỗi thứ hai không ai nhận thì làm sập server.
+    proc.on("error", reject);
     proc.once("exit", (code, sig) => reject(new Error(`7-Zip dừng bất thường (${sig ?? `mã ${code}`})`)));
     proc.send({ bytes, name, limits: l });
   }).finally(() => {
