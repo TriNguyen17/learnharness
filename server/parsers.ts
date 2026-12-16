@@ -4,6 +4,7 @@ import { posix } from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText as unpdfText, getDocumentProxy } from "unpdf";
+import { fitOutline, withOutline } from "./outline";
 import WordExtractor from "word-extractor";
 import * as XLSX from "xlsx";
 import * as cptable from "xlsx/dist/cpexcel.full.mjs";
@@ -46,7 +47,27 @@ const tidyRows = (s: string) =>
 // ——— PDF, Word ———
 
 export async function pdfText(bytes: Uint8Array): Promise<string> {
-  return (await unpdfText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true })).text as string;
+  const pdf = await getDocumentProxy(new Uint8Array(bytes));
+  const text = (await unpdfText(pdf, { mergePages: true })).text as string;
+  const outline = await pdfOutline(pdf).catch(() => "");
+  return outline && text.trim() ? withOutline(outline, text) : text;
+}
+
+type OutlineItem = { title: string; items?: OutlineItem[] };
+const OUTLINE_DEPTH = 3;
+const OUTLINE_CHARS = 8000;
+
+/** Dấu trang của PDF (tới ba cấp, thụt lề theo cấp), gọn trong 8000 ký tự: mục lục để lập lộ trình cả cuốn. */
+async function pdfOutline(pdf: { getOutline(): Promise<OutlineItem[] | null> }): Promise<string> {
+  const lines: string[] = [];
+  const walk = (items: OutlineItem[] | undefined, depth: number) => {
+    for (const it of items ?? []) {
+      lines.push(`${"  ".repeat(depth)}- ${it.title.replace(/\s+/g, " ").trim()}`);
+      if (depth + 1 < OUTLINE_DEPTH) walk(it.items, depth + 1);
+    }
+  };
+  walk((await pdf.getOutline()) ?? [], 0);
+  return fitOutline(lines.join("\n"), OUTLINE_CHARS) ?? "";
 }
 
 /** Word (.docx): qua HTML của mammoth để giữ bảng (ô cách " | "); bỏ dữ liệu ảnh và mũi tên quay lại ở chú thích. */
