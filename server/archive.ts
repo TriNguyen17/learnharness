@@ -13,10 +13,13 @@ export const MAX_ARCHIVE_ENTRIES = 200;
 export const MAX_ENTRY_BYTES = 20 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 /**
- * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: mỗi MB giải
- * nén tốn khoảng 2,2 MB RAM khi đọc, 200 MB mất khoảng 2,5 giây.
+ * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: bảng
+ * số tốn khoảng 4–5 MB RAM mỗi MB giải nén (160 MB: 0,7 GB, 2,2 giây). Bảng nhiều chữ tốn hơn nhiều, vì SheetJS đọc trọn bảng
+ * chuỗi dùng chung (sharedStrings.xml) dù chỉ lấy 20.000 hàng: khoảng 14 MB RAM mỗi MB (95 MB: 1,4 GB, 6 giây), nên phần đó có
+ * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây).
  */
 export const MAX_SHEET_BYTES = 200 * 1024 * 1024;
+export const MAX_SHARED_STRINGS_BYTES = 50 * 1024 * 1024;
 /** Trần cho từng file bên trong và cho tổng; test truyền trần nhỏ để không phải tạo file hàng GB. */
 export type Limits = { entry: number; total: number };
 const LIMITS: Limits = { entry: MAX_ENTRY_BYTES, total: MAX_ARCHIVE_BYTES };
@@ -111,12 +114,15 @@ export async function openZip(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES): Pro
  * Kiểm cỡ giải nén thật của cả zip (đếm, không giữ dữ liệu) trước khi đưa cho thư viện tự mở zip (mammoth, SheetJS): các
  * thư viện đó giải nén trọn mọi phần vào bộ nhớ.
  */
-export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES): Promise<void> {
+export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES, part?: { name: RegExp; max: number }): Promise<void> {
   const zip = await JSZip.loadAsync(bytes);
   let used = 0;
   for (const f of Object.values(zip.files)) {
     if (f.dir) continue;
-    used += (await inflate(f, total - used, false).catch((e) => { throw e instanceof TooBig ? new TooBig("file", total) : e; })).size;
+    // Phần có trần riêng (part): báo tên phần đó, để biết vì sao file bị từ chối.
+    const own = part?.name.test(f.name) ? part.max : Infinity;
+    const max = Math.min(total - used, own);
+    used += (await inflate(f, max, false).catch((e) => { throw e instanceof TooBig ? (max === own ? new TooBig(f.name.replace(/^.*\//, ""), own) : new TooBig("file", total)) : e; })).size;
   }
 }
 

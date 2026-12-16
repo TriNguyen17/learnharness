@@ -302,6 +302,11 @@ test("a real spreadsheet that unpacks past the 100 MB archive limit is still rea
   };
   expect((await extractText("bang.xlsx", await padded(120))).text).toContain("Ô đầu");
   await expect(extractText("bang.xlsx", await padded(210))).rejects.toThrow("200 MB");
+  // Bảng chuỗi dùng chung (sharedStrings) tốn RAM gấp nhiều lần cỡ của nó khi đọc: trần riêng 50 MB.
+  const strings = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sst = Object.keys(strings.files).find((n) => /sharedStrings\.xml$/i.test(n)) ?? "xl/sharedStrings.xml";
+  strings.file(sst, `${await strings.file(sst)?.async("string") ?? ""}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
+  await expect(extractText("chu.xlsx", new Uint8Array(await strings.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("sharedStrings");
 }, 120_000);
 
 test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
