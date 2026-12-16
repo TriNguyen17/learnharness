@@ -221,3 +221,25 @@ test("R40-04: a material text that fails to read (not missing) is an error, not 
   await expect(loadMaterialTexts(dir, "s1", [meta])).rejects.toThrow();
   expect((await loadMaterialTexts(dir, "s2", [meta]))[0].text).toBe("");
 });
+
+test("htmlToText stays linear on long space runs, unclosed style/script, table cells and '<' without '>', and keeps short indentation", async () => {
+  const { htmlToText } = await import("../server/materials");
+  // Trước đây mỗi đầu vào mất 2–9 giây (regex chạy theo bình phương độ dài); giờ cả loạt dưới vài trăm ms.
+  const inputs = [
+    "a" + " ".repeat(100_000) + "b",
+    "a" + "&#32;".repeat(50_000) + "b",
+    "<style>".repeat(50_000),
+    "<td>x".repeat(50_000),
+    "<td ".repeat(50_000),
+    "a < b ".repeat(50_000),
+    "<tr>" + "<td></td>".repeat(30_000) + "<td>x</td></tr>",
+  ];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect(htmlToText("a" + " ".repeat(100_000) + "b")).toBe("a b");
+  expect(htmlToText("<pre>def f():\n    return 1</pre>")).toBe("def f():\n    return 1\n\n");
+  expect(htmlToText("<head><title>t</title></head><style>p{}</style><p>Chữ</p><script>x()</script>")).toBe("Chữ\n\n");
+  expect(htmlToText("<table><tr><td>a</td><td></td></tr></table>")).toBe("a\n\n");
+  expect(htmlToText("<p>Mở <style>không đóng</p>")).toBe("Mở không đóng\n\n");
+});

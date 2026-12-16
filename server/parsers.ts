@@ -25,17 +25,67 @@ export function decodeEntities(s: string): string {
   });
 }
 
+/**
+ * Chuỗi dấu cách rất dài (từ 100 ký tự) thành một dấu cách. Các regex sau như /[ \t]+\| / thử lại từ mỗi dấu cách nên chạy
+ * theo bình phương độ dài chuỗi (100.000 dấu cách mất 9 giây). Chuỗi ngắn giữ nguyên, kẻo mất thụt dòng của code trong <pre>.
+ */
+const squeeze = (s: string) => s.replace(/[ \t]{100,}/g, " ");
+
+/**
+ * Thay từng khối mở bằng `open` tới thẻ đóng gần nhất `close(tên thẻ)` bằng `fn`. Thẻ mở không có thẻ đóng phía sau thì giữ
+ * nguyên (HTML được bỏ thẻ đóng </head>, </td>). Chỗ thẻ đóng kế tiếp được nhớ theo tên thẻ, nên hàng vạn thẻ mở không đóng
+ * vẫn chạy theo độ dài, không theo bình phương như regex [\s\S]*?<\/thẻ>.
+ */
+function replaceBlocks(html: string, open: RegExp, close: (tag: string) => RegExp, fn: (inner: string, tag: string) => string): string {
+  const next = new Map<string, number>();
+  const out: string[] = [];
+  let at = 0;
+  open.lastIndex = 0;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const tag = m[1].toLowerCase();
+    let c = next.get(tag);
+    if (c === undefined || (c >= 0 && c < open.lastIndex)) {
+      const re = close(tag);
+      re.lastIndex = open.lastIndex;
+      const found = re.exec(html);
+      c = found ? found.index : -1;
+      next.set(tag, c);
+    }
+    if (c < 0) continue;
+    const re = close(tag);
+    re.lastIndex = c;
+    const end = c + re.exec(html)![0].length;
+    out.push(html.slice(at, m.index), fn(html.slice(open.lastIndex, c), tag));
+    at = end;
+    open.lastIndex = end;
+  }
+  out.push(html.slice(at));
+  return out.join("");
+}
+
+/** Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô (regex /( \| ?)+$/ chạy theo bình phương với dòng có hàng vạn ô trống). */
+function dropTrailingCells(line: string): string {
+  let end = line.length;
+  for (;;) {
+    if (end >= 3 && line.startsWith(" | ", end - 3)) end -= 3;
+    else if (end >= 2 && line.startsWith(" |", end - 2)) end -= 2;
+    else return line.slice(0, end);
+  }
+}
+
 /** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
 export function htmlToText(html: string): string {
-  return decodeEntities(html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
-    // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
-    .replace(/<t([dh])\b[^>]*>([\s\S]*?)<\/t\1>/gi, (_, _t: string, c: string) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `)
+  let h = squeeze(html);
+  h = replaceBlocks(h, /<(script|style|head)\b[^<>]*>/gi, (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
+  // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
+  h = replaceBlocks(h, /<(t[dh])\b[^<>]*>/gi, (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
+  const text = squeeze(decodeEntities(h
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
-    .replace(/<[^>]+>/g, ""))
-    .replace(/[ \t]+\| /g, " | ")
-    .replace(/( \| ?)+(?=\n|$)/g, "")
+    // [^<>]: một "<" không đóng (như "a < b") không quét tới cuối trang cho mỗi lần thử.
+    .replace(/<[^<>]+>/g, "")))
+    .replace(/[ \t]+\| /g, " | ");
+  return text.split("\n").map(dropTrailingCells).join("\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\u00a0/g, " ");
 }
