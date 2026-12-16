@@ -185,4 +185,97 @@ export const CASES: EvalCase[] = [
     solution: "Ghép số đầu với số cuối: $1 + 100 = 2 + 99 = \\dots = 101$, có 50 cặp. Tổng là $50 \\cdot 101 = 5050$.",
     error: null,
   },
+
+  // ---- Mẫu khó: lỗi tinh vi (sai dấu giữa chừng, điều kiện, lỗi chỉ trong ví dụ, đáp án gần đúng) và mẫu đúng dễ "sửa" nhầm ----
+  {
+    id: "hard-step-lost-sign", kind: "step", goal: DERIV, step: "Đạo hàm của 1/x",
+    markdown: "Viết $\\frac{1}{x} = x^{-1}$ rồi dùng quy tắc lũy thừa: đạo hàm là $-1 \\cdot x^{-2} = \\frac{1}{x^2}$.",
+    stepSummary: "Đạo hàm của 1/x tính bằng quy tắc lũy thừa với số mũ -1.",
+    check: choice("c1", "Đạo hàm của $x^{-1}$ theo quy tắc lũy thừa có dạng $n x^{n-1}$ với $n$ bằng?", ["$-1$", "$1$", "$0$"], 0, "Số mũ là -1."),
+    error: { quote: "x^{-2} = \\frac{1}{x^2}", note: "Mất dấu trừ: -x^(-2) = -1/x^2." },
+  },
+  {
+    id: "hard-step-extremum-condition", kind: "step", goal: DERIV, step: "Cực trị",
+    markdown: "Tại điểm cực trị của hàm khả vi, tiếp tuyến nằm ngang nên $f'(a) = 0$. Vì vậy, nếu $f'(a) = 0$ thì $f$ đạt cực trị tại $a$.",
+    stepSummary: "Hàm khả vi đạt cực trị tại a thì f'(a) = 0.",
+    check: choice("c1", "Hàm khả vi đạt cực đại tại $a$ thì $f'(a)$ bằng?", ["$0$", "$1$", "Không xác định"], 0, "Tiếp tuyến tại đỉnh nằm ngang."),
+    error: { quote: "nếu $f'(a) = 0$ thì $f$ đạt cực trị tại $a$", note: "Chiều ngược sai: x^3 có f'(0) = 0 nhưng không có cực trị tại 0." },
+  },
+  {
+    id: "hard-step-example-only", kind: "step", goal: DERIV, step: "Quy tắc dây chuyền",
+    markdown: "Quy tắc dây chuyền: $(f(g(x)))' = f'(g(x)) \\cdot g'(x)$. Ví dụ: $(\\sin(x^2))' = \\cos(x^2)$.",
+    stepSummary: "(f(g(x)))' = f'(g(x))·g'(x).",
+    check: choice("c1", "Theo quy tắc dây chuyền, $(f(g(x)))'$ bằng?", ["$f'(g(x)) \\cdot g'(x)$", "$f'(x) \\cdot g'(x)$", "$f'(g'(x))$"], 0, "Đạo hàm hàm ngoài tại g(x), nhân đạo hàm hàm trong."),
+    // Đánh dấu cả chỗ kết thúc câu: bản sửa đúng "\cos(x^2) \cdot 2x" vẫn chứa "\cos(x^2)".
+    error: { quote: "(\\sin(x^2))' = \\cos(x^2)$.", note: "Lỗi chỉ trong ví dụ: thiếu nhân 2x, đúng là 2x·cos(x²)." },
+  },
+  {
+    id: "hard-step-material-velocity", kind: "step", goal: "Học động học theo giáo trình", step: "Vận tốc trung bình",
+    materials: "Định nghĩa 2.3. Vận tốc trung bình bằng độ dời chia cho thời gian; độ dời có hướng nên vận tốc trung bình có thể âm.",
+    markdown: "Theo giáo trình, vận tốc trung bình là quãng đường chia cho thời gian, nên nó luôn không âm.",
+    stepSummary: "Vận tốc trung bình là độ dời chia cho thời gian.",
+    check: choice("c1", "Vật đi từ $x = 5$ m về $x = 1$ m trong 2 s. Vận tốc trung bình là?", ["$-2$ m/s", "$2$ m/s", "$3$ m/s"], 0, "Độ dời -4 m trong 2 s."),
+    error: { quote: "luôn không âm", note: "Nói ngược tài liệu: dùng độ dời (có thể âm), không phải quãng đường." },
+  },
+  {
+    id: "hard-step-python-range", kind: "step", goal: "Học Python cơ bản", step: "Hàm range",
+    markdown: "`range(a, b)` sinh các số nguyên từ `a` tới trước `b`. Ví dụ `list(range(1, 5))` cho `[1, 2, 3, 4, 5]`.",
+    stepSummary: "range(a, b) gồm a, a+1, …, b-1.",
+    check: choice("c1", "`len(range(0, 10))` bằng?", ["9", "10", "11"], 1, "Từ 0 tới 9 là 10 số."),
+    error: { quote: "[1, 2, 3, 4, 5]", note: "Lỗi chỉ trong ví dụ: range(1, 5) là [1, 2, 3, 4]." },
+  },
+  {
+    id: "hard-questions-near-correct", kind: "questions", goal: DERIV, context: "Câu đoán trước khi học bước: đạo hàm của logarit.",
+    questions: [choice("q1", "Đạo hàm của $\\ln(2x)$ là?", ["$\\frac{1}{2x}$", "$\\frac{1}{x}$", "$\\frac{2}{x}$"], 0, "Đạo hàm của ln u là 1/u.")],
+    error: { questionId: "q1", correctIndex: 1, note: "(ln 2x)' = 2/(2x) = 1/x; 1/(2x) quên nhân đạo hàm hàm trong." },
+  },
+  {
+    id: "hard-questions-kwh", kind: "questions", goal: "Năng lượng và công suất", context: "Câu dò đầu buổi.",
+    questions: [
+      choice("q1", "$1$ kWh bằng bao nhiêu jun?", ["$3\\,600$ J", "$3\\,600\\,000$ J", "$1\\,000$ J"], 0, "1 giờ có 3600 giây."),
+      choice("q2", "Đơn vị của công suất trong SI là?", ["Joule", "Watt", "Newton"], 1, "Watt là J/s."),
+    ],
+    error: { questionId: "q1", correctIndex: 1, note: "1 kWh = 1000 W × 3600 s = 3,6 triệu J." },
+  },
+  {
+    id: "hard-solution-discriminant", kind: "solution", goal: "Phương trình bậc hai",
+    exercise: "Giải phương trình $x^2 - 5x + 6 = 0$.",
+    solution: "Ta có $a = 1$, $b = -5$, $c = 6$. Biệt thức $\\Delta = b^2 - 4ac = 25 + 24 = 49$. Nghiệm $x = \\frac{5 \\pm 7}{2}$, tức $x = 6$ hoặc $x = -1$.",
+    error: { quote: "25 + 24 = 49", note: "Δ = 25 - 24 = 1, nghiệm 3 và 2." },
+  },
+  {
+    id: "hard-solution-at-least-one", kind: "solution", goal: "Xác suất cơ bản",
+    exercise: "Gieo hai con xúc xắc cân đối. Tính xác suất có ít nhất một mặt 6.",
+    solution: "Mỗi con có xác suất ra 6 là 1/6, nên xác suất có ít nhất một mặt 6 là 1/6 + 1/6 = 1/3.",
+    error: { quote: "1/6 + 1/6 = 1/3", note: "Cộng hai lần trường hợp cả hai ra 6: đúng là 1 - (5/6)² = 11/36." },
+  },
+  {
+    id: "hard-solution-integral-sign", kind: "solution", goal: "Tích phân cơ bản",
+    exercise: "Tính $\\int_0^{\\pi} \\sin x \\, dx$.",
+    solution: "Nguyên hàm của $\\sin x$ là $-\\cos x$. Vậy tích phân bằng $-\\cos\\pi - \\cos 0 = 1 - 1 = 0$.",
+    error: { quote: "1 - 1 = 0", note: "[-cos x] từ 0 tới π = -cos π + cos 0 = 2." },
+  },
+  {
+    id: "hard-clean-repeating-nine", kind: "questions", goal: "Số thực", context: "Câu dò đầu buổi.",
+    questions: [choice("q1", "Số $0{,}999\\ldots$ (chữ số 9 lặp vô hạn) bằng?", ["$1$", "Nhỏ hơn 1 một chút", "Không xác định"], 0, "$0{,}999\\ldots = 9 \\cdot \\frac{1}{9} = 1$.")],
+    error: null,
+  },
+  {
+    id: "hard-clean-float", kind: "questions", goal: "Học Python cơ bản", context: "Câu dò đầu buổi.",
+    questions: [choice("q1", "Trong Python, `0.1 + 0.2 == 0.3` cho kết quả?", ["True", "False", "Báo lỗi"], 1, "Số thực dấu phẩy động nhị phân không biểu diễn đúng 0.1 và 0.2, nên tổng là 0.30000000000000004.")],
+    error: null,
+  },
+  {
+    id: "hard-clean-abs", kind: "step", goal: DERIV, step: "Liên tục nhưng không khả vi",
+    markdown: "Hàm $|x|$ liên tục tại $0$ nhưng không có đạo hàm tại $0$: độ dốc bên trái là $-1$, bên phải là $1$.",
+    stepSummary: "Liên tục chưa đủ để có đạo hàm; ví dụ |x| tại 0.",
+    check: choice("c1", "Tại $x = 0$, hàm $|x|$:", ["Liên tục và khả vi", "Liên tục nhưng không khả vi", "Không liên tục"], 1, "Hai độ dốc một phía khác nhau."),
+    error: null,
+  },
+  {
+    id: "hard-clean-monty-hall", kind: "solution", goal: "Xác suất cơ bản",
+    exercise: "Có 3 cửa, 1 cửa có xe. Bạn chọn cửa 1; người dẫn (biết xe ở đâu) mở một cửa khác không có xe. Đổi cửa thì xác suất trúng xe là bao nhiêu?",
+    solution: "Lúc đầu cửa 1 có xác suất 1/3, hai cửa còn lại cộng lại 2/3. Người dẫn luôn mở một cửa không có xe trong hai cửa đó, nên 2/3 dồn vào cửa còn đóng. Đổi cửa trúng xe với xác suất 2/3.",
+    error: null,
+  },
 ];
