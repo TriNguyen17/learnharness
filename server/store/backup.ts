@@ -9,7 +9,7 @@ export const BACKUP_FILES = ["graph.json", "cards.json", "subjects.json", "profi
 
 /**
  * Chép các file trên vào <dir>/backups/<YYYY-MM-DD>/ nếu hôm nay chưa chép, rồi chỉ giữ `keep` ngày gần nhất (cộng ngày còn bản
- * tốt gần nhất của file đang hỏng). Trả tên thư mục vừa tạo, hoặc null nếu hôm nay đã có bản sao. Có file hỏng thì ném lỗi
+ * tốt gần nhất của file không có bản tốt nào trong các ngày đó). Trả tên thư mục vừa tạo, hoặc null nếu hôm nay đã có bản sao. Có file hỏng thì ném lỗi
  * kể tên file, sau khi đã sao lưu và dọn xong.
  */
 export async function backupDaily(dir: string, keep = 7, now = new Date()): Promise<string | null> {
@@ -50,11 +50,12 @@ export async function backupDaily(dir: string, keep = 7, now = new Date()): Prom
   const names = await readdir(root);
   for (const n of names.filter((n) => n.startsWith(TMP_PREFIX))) await rm(join(root, n), { recursive: true, force: true });
   const days = names.filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort();
-  // File đang hỏng: giữ ngày cũ gần nhất còn bản tốt của nó (bản sao từ nay không chứa file hỏng), dù ngày đó đã quá `keep`.
+  // File không có bản tốt nào trong `keep` ngày gần nhất (đang hỏng, hay hỏng rồi bị người dùng dời đi): giữ ngày cũ gần nhất
+  // còn bản tốt của nó, dù ngày đó đã quá `keep`. Xét mọi file chứ không chỉ file đang hỏng: file hỏng đã dời đi không còn hỏng.
   const bad = await badFiles(dir);
   const recent = days.slice(-keep);
   const spare = new Set<string>();
-  for (const f of bad) {
+  for (const f of BACKUP_FILES) {
     // Ngày gần nhất còn bản tốt: nằm trong `keep` ngày thì không cần giữ thêm ngày nào.
     for (const d of [...days].reverse()) {
       if (!(await hasGoodCopy(root, d, f))) continue;

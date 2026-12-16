@@ -202,6 +202,11 @@ test("a corrupt data file is never backed up, the other files still are, and the
   // Lần chạy sau trong ngày (đã có bản sao) cũng không xóa bản focus.json tốt đó.
   await expect(backupDaily(dir, 7, day(10))).rejects.toThrow("focus.json");
   expect(await readdir(join(dir, "backups"))).toContain("2026-12-01");
+  // Người dùng dời focus.json hỏng đi để dùng lại app: bản tốt cuối cùng của nó vẫn được giữ.
+  await rm(join(dir, "focus.json"));
+  for (let d = 11; d <= 13; d++) expect(await backupDaily(dir, 7, day(d))).toBe(`2026-12-${d}`);
+  expect(await readdir(join(dir, "backups"))).toContain("2026-12-01");
+  expect(await readFile(join(dir, "backups", "2026-12-01", "focus.json"), "utf8")).toBe('{"version":1,"entries":[]}');
 });
 
 test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR says otherwise", () => {
