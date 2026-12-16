@@ -292,7 +292,7 @@ export function Settings() {
           </Section>
         </div>
       </div>
-      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
+      <div className={cn("fixed right-0 bottom-0 left-[220px] z-10 max-[1100px]:left-0 border-t border-line bg-[#090a0dee] backdrop-blur transition-transform duration-200", dirty || saved ? "translate-y-0" : "translate-y-full")}>
         <div className="mx-auto flex max-w-[1240px] items-center justify-end gap-4 px-10 py-3">
           {saved ? <span className="flex items-center gap-1.5 text-[13px] text-good"><CheckCircle2 className="size-4" />Đã lưu</span> : <span className="text-[13px] text-muted">Có thay đổi chưa lưu</span>}
           <Button variant="primary" onClick={save} disabled={saving || !dirty}>{saving && <Loader2 className="animate-spin" />}Lưu cài đặt</Button>

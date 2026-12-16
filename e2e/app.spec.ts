@@ -219,3 +219,13 @@ test("with framing forbidden for the app, lesson illustrations (SVG and interact
   await expect(page.frameLocator('iframe[title="Hình độ dốc"]').getByText("Hinh SVG hien")).toBeVisible();
   await expect(page.frameLocator('iframe[title="Kéo điểm"]').getByText("Script tuong tac da chay")).toBeVisible();
 });
+
+test("in a window narrower than 1100px the Settings save bar spans the full width, since the sidebar no longer takes room", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto("/#/settings");
+  await page.getByRole("spinbutton", { name: "Số phút học" }).fill("45");
+  const save = page.getByRole("button", { name: "Lưu cài đặt" });
+  await expect(save).toBeVisible();
+  const bar = save.locator("xpath=ancestor::div[contains(@class,'fixed')][1]");
+  await expect.poll(async () => (await bar.boundingBox())?.x).toBe(0);
+});
