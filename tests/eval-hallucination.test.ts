@@ -66,3 +66,10 @@ test("scoring: a caught error is checked for quote and fix; a missed error, a fa
   expect(by["solution-clean-gauss"]).toMatchObject({ status: "failed" });
   expect(summarize(rs)).toMatchObject({ failed: 1, recall: 50, located: 100, fixed: 50, falsePositive: 100, counts: { withError: 4, caught: 2, clean: 1, falsePositives: 1 } });
 });
+
+test("a step case's material and the tutor's quotes reach the reviewer, as they do in the app", async () => {
+  const prompts: string[] = [];
+  await run(pick("subtle-step-misread-quote"), (_, req) => { prompts.push(req.prompt); return ok; });
+  expect(prompts[0]).toContain("Định lý 3.2.");
+  expect(prompts[0]).toContain('- "Nếu $f$ liên tục trên đoạn $[a, b]$');
+});

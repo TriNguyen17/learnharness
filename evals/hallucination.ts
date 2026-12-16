@@ -27,7 +27,7 @@ type Outcome = { review: LectureReview; text: string; question?: Question; flagg
 async function review(c: EvalCase, d: Omit<ReviewDeps, "sessionId"> & { author: { engine: string; model: string | null } }): Promise<Outcome> {
   const deps = { ...d, sessionId: `eval:${c.id}` };
   if (c.kind === "step") {
-    const r = await reviewStep({ markdown: c.markdown, stepSummary: c.stepSummary, check: c.check, illustrateIdea: null, goal: c.goal, step: c.step, materials: c.materials }, deps);
+    const r = await reviewStep({ markdown: c.markdown, stepSummary: c.stepSummary, check: c.check, illustrateIdea: null, goal: c.goal, step: c.step, materials: c.materials, quotes: c.quotes }, deps);
     return { review: r.review, text: [r.step.markdown, r.step.stepSummary, questionText(r.step.check)].join("\n"), question: r.step.check };
   }
   if (c.kind === "solution") {
