@@ -1181,3 +1181,54 @@ test("R40b-23: resolving deletions reports how many claims were really deleted o
   expect((await t.sync.resolveDeletes([A.id, "khong-co"], "restore")).done).toBe(1);
   expect((await t.sync.resolveDeletes([A.id], "restore")).done).toBe(0);
 });
+
+test("a notes heading the learner reworded (level, case, trailing colon) still holds their notes, for claim and session notes", async () => {
+  const t = await setup();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "### ghi chú của tôi:\nvẽ cát tuyến xoay dần\n"));
+  await t.sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("vẽ cát tuyến xoay dần");
+  await t.sync.exportClaims([A.id]);
+  expect(await readFile(await t.pathOf(A.id), "utf8")).toContain("### ghi chú của tôi:\nvẽ cát tuyến xoay dần");
+  const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
+  await t.sync.exportSession(s);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const spath = join(sdir, (await readdir(sdir))[0]);
+  await edit(spath, (x) => x.replace("## Ghi chú của tôi\n", "# Ghi chú của tôi!\nCòn mơ hồ chỗ giới hạn.\n"));
+  await t.sync.pull();
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Còn mơ hồ chỗ giới hạn." });
+  await t.sync.exportSession(s);
+  expect(await readFile(spath, "utf8")).toContain("Còn mơ hồ chỗ giới hạn.");
+});
+
+test("a note whose notes heading is gone keeps its notes: nothing is overwritten and the sync reports it", async () => {
+  const t = await setup();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nvẽ cát tuyến xoay dần\n"));
+  await t.sync.pull();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ý riêng\n"));
+  const st = await t.sync.pull();
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("vẽ cát tuyến xoay dần");
+  expect(st.errors.join("\n")).toContain("Ghi chú của tôi");
+  await t.sync.exportClaims([A.id]);
+  expect(await readFile(await t.pathOf(A.id), "utf8")).toContain("## Ý riêng\nvẽ cát tuyến xoay dần");
+  const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
+  await t.sync.exportSession(s);
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const spath = join(sdir, (await readdir(sdir))[0]);
+  await edit(spath, (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nCòn mơ hồ.\n"));
+  await t.sync.pull();
+  await edit(spath, (x) => x.replace("## Ghi chú của tôi\n", "Ghi chú:\n"));
+  const st2 = await t.sync.pull();
+  expect(await t.sync.sessionNotes()).toEqual({ sess01: "Còn mơ hồ." });
+  expect(st2.errors.join("\n")).toContain("Ghi chú của tôi");
+  await expect(t.sync.exportSession(s)).rejects.toThrow("Ghi chú của tôi");
+  expect(await readFile(spath, "utf8")).toContain("Ghi chú:\nCòn mơ hồ.");
+});
+
+test("emptying the part under the notes heading still deletes the notes", async () => {
+  const t = await setup();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nvẽ cát tuyến\n"));
+  await t.sync.pull();
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\nvẽ cát tuyến\n", "## Ghi chú của tôi\n"));
+  expect((await t.sync.pull()).errors).toEqual([]);
+  expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBeNull();
+});

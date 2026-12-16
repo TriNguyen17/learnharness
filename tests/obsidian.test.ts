@@ -55,11 +55,12 @@ test("renderSessionNote of a check session has '## Kết quả kiểm tra' with 
   expect(n).not.toContain("review_of");
 });
 
-test("re-render keeps everything from '## Ghi chú của tôi' down; appends an empty one when missing", () => {
+test("re-render keeps everything from '## Ghi chú của tôi' down; refuses a note that lost the heading", () => {
   const old = `${renderSessionNote(full(), null).split("## Ghi chú của tôi")[0]}## Ghi chú của tôi\n\nGhi chú tay [[Link]]\n`;
   const again = renderSessionNote({ ...full(), title: "Mới" }, old);
   expect(again.endsWith("## Ghi chú của tôi\n\nGhi chú tay [[Link]]\n")).toBe(true);
-  expect(renderSessionNote(full(), "---\nlh_managed: true\n---\nkhông có mục ghi chú").trimEnd().endsWith("## Ghi chú của tôi")).toBe(true);
+  // Không biết chữ nào là của người học: ghi lại thì mất (trước đây app thêm một mục rỗng và bỏ phần cũ).
+  expect(() => renderSessionNote(full(), "---\nlh_managed: true\n---\nkhông có mục ghi chú")).toThrow("Ghi chú của tôi");
 });
 
 test("a lesson that contains the '## Ghi chú của tôi' heading does not make the note grow on each export, and the learner's notes stay theirs", () => {

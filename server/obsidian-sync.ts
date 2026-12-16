@@ -12,7 +12,7 @@ import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
 import {
   DIR, KNOWLEDGE, NoteChanged, SESSIONS, claimFileName, isManaged, noteFileName, readOrNull, renderClaimNote, renderSessionNote,
 } from "./obsidian";
-import { applyClaimNote, claimResolver, frontmatterId, noteStructure, parseClaimNote, userNotesOf, type ParsedClaimNote } from "./obsidian-notes";
+import { applyClaimNote, claimResolver, frontmatterId, notesHeadingGone, noteStructure, parseClaimNote, userNotesOf, type ParsedClaimNote } from "./obsidian-notes";
 import { MARKER, scanNotes, vaultMarker, writeProfile, writeRenamed } from "./obsidian-files";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
@@ -251,7 +251,7 @@ export class ObsidianSync implements Exporter {
     if (wait) return;
     const file = noteFileName(s.title, s.createdAt, s.id);
     const w = await writeRenamed(dir, file, st.sessions[s.id]?.file, (ex) => renderSessionNote(s, ex, st.sessionNotes[s.id]), s.id);
-    const note = userNotesOf(w.text);
+    const note = userNotesOf(w.text) ?? "";
     if (note) st.sessionNotes[s.id] = note;
     else delete st.sessionNotes[s.id];
     const before = st.sessions[s.id]?.file;
@@ -513,10 +513,11 @@ export class ObsidianSync implements Exporter {
         r.touched.forEach((x) => out.add(x));
         errors.push(...r.errors);
         // Phần sửa không áp được (câu trống, link tạo vòng…) thì ghi lại note về đúng đồ thị, để note và đồ thị không lệch nhau.
-        if (r.errors.length && parsed.id) out.add(parsed.id);
+        // Note mất tiêu đề ghi chú thì không ghi lại được (sẽ bị từ chối), nên không thử.
+        if (r.errors.length && parsed.id && parsed.note !== null) out.add(parsed.id);
       }
       // Note có từ trước khi bật đồng bộ: chỉ lấy phần ghi chú, không coi phần còn lại là sửa đổi.
-      for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note || null } : c)) };
+      for (const p of firstSeen) graph = { ...graph, claims: graph.claims.map((c) => (c.id === p.id ? { ...c, userNote: p.note === null ? c.userNote : p.note || null } : c)) };
       return { graph, out: [...out] };
     });
 
@@ -622,7 +623,8 @@ export class ObsidianSync implements Exporter {
       }
       const pick = own || notes[0];
       const note = userNotesOf(pick.raw);
-      if (note) st.sessionNotes[id] = note;
+      if (note === null) errors.push(notesHeadingGone(pick.file));
+      else if (note) st.sessionNotes[id] = note;
       else delete st.sessionNotes[id];
       st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
       confirmed.add(id);
