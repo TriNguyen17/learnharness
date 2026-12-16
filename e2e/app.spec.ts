@@ -21,3 +21,12 @@ test("an edited prompt whose original changed is marked and shows the new origin
   await note.getByText("Xem bản gốc mới").click();
   await expect(note.locator("pre")).toContainText("# Vai trò của bạn");
 });
+
+test("a lecture shows the quotes the app checked against the learner's material, with the material's name", async ({ page }) => {
+  await page.goto("/#/s/e2e-parked");
+  // Vào buổi học thì app mời bắt đầu phiên tập trung; bỏ qua như người học.
+  await page.getByRole("button", { name: "Bỏ qua" }).click();
+  await page.getByText("Trích từ tài liệu (1)").click();
+  await expect(page.getByText("Độ dốc bằng độ tăng của y chia cho độ tăng của x.")).toBeVisible();
+  await expect(page.getByText("giao-trinh.pdf")).toBeVisible();
+});

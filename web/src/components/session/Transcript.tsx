@@ -317,6 +317,20 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
               <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
+            {e.quotes?.length ? (
+              // App đã kiểm từng đoạn có nguyên văn trong tài liệu: người học tự đối chiếu được chỗ bài giảng dựa vào.
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs text-faint">Trích từ tài liệu ({e.quotes.length})</summary>
+                <ul className="mt-2 flex flex-col gap-2">
+                  {e.quotes.map((q, i) => (
+                    <li key={i}>
+                      <blockquote className="border-l-2 border-star/50 pl-3 font-serif text-[14px] text-text/90">{q.text}</blockquote>
+                      <p className="mt-0.5 pl-3 text-[11.5px] text-faint">{q.material}</p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
             <Illustrations items={pics.get(e.id) ?? []} drawing={drawing.includes(e.id)} />
           </article>
         );
