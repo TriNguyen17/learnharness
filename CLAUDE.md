@@ -22,7 +22,7 @@ App học cá nhân chạy trên laptop (Windows + WSL). AI dò hiểu biết, l
 | `server/media/*` | Chép lời video/âm thanh bằng Whisper trên máy, đọc slide |
 | `server/obsidian*.ts`, `importer.ts` | Đồng bộ hai chiều với vault Obsidian, nhập ghi chú |
 | `server/store/*` | Lưu file: ghi nguyên tử, khóa thư mục dữ liệu (`lock.ts`), sao lưu hằng ngày |
-| `shared/*` | Kiểu và hàm thuần dùng chung server + web (`schemas.ts`: model trả về dùng `z.strictObject`; web không nạp zod) |
+| `shared/*` | Kiểu và hàm thuần dùng chung server + web (`schemas.ts`: model trả về dùng `z.strictObject`). Web có nạp zod qua `shared/roadmap.ts` (`RoadmapCard.tsx`) |
 | `web/src/pages`, `web/src/components` | Giao diện |
 | `evals/`, `scripts/eval-hallucination.ts` | Đo reviewer bắt ảo giác (gọi model thật, không chạy trong CI) |
 | `tests/` (vitest), `e2e/` (Playwright trên app demo) | Test |
@@ -32,7 +32,7 @@ App học cá nhân chạy trên laptop (Windows + WSL). AI dò hiểu biết, l
 ```bash
 npm run typecheck && npm run lint && npm run knip && npm test   # trước mỗi commit
 npm run e2e                     # giao diện, trên app demo
-LH_ENGINE=fake LH_PORT=4399 LH_DATA_DIR=$(mktemp -d) npx tsx server/main.ts   # app demo, không tốn lượt AI
+LH_ENGINE=fake LH_PORT=4399 LH_DATA_DIR=$(mktemp -d) npm run dev   # app demo, không tốn lượt AI; mở http://localhost:5173
 ```
 
 `npm run lint:install` một lần trước (ESLint nằm riêng ở `tools/lint`, dùng TypeScript 6). CI: `.github/workflows/ci.yml`.
