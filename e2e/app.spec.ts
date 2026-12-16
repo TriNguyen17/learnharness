@@ -30,3 +30,15 @@ test("a lecture shows the quotes the app checked against the learner's material,
   await expect(page.getByText("Độ dốc bằng độ tăng của y chia cho độ tăng của x.")).toBeVisible();
   await expect(page.getByText("giao-trinh.pdf")).toBeVisible();
 });
+
+test("'Báo sai' on a lecture is sent with a note, shown as reported, and still shown after a reload", async ({ page }) => {
+  await page.goto("/#/s/e2e-parked");
+  await page.getByRole("button", { name: "Bỏ qua" }).click();
+  const lecture = page.locator("article").filter({ hasText: "Độ dốc của đường thẳng là tỉ số" });
+  await lecture.getByRole("button", { name: "Báo sai" }).click();
+  await page.getByRole("textbox", { name: "Sai ở đâu?" }).fill("Nhầm trục tung và trục hoành");
+  await lecture.getByRole("button", { name: "Gửi", exact: true }).click();
+  await expect(lecture.getByText("Đã báo sai")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("article").filter({ hasText: "Độ dốc của đường thẳng là tỉ số" }).getByText("Đã báo sai")).toBeVisible();
+});

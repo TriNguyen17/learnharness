@@ -5,9 +5,9 @@ import { cn } from "../../lib/cn";
 import { InlineMarkdown, Markdown } from "../Markdown";
 import { ReportCard } from "./ReportCard";
 import { ROLE_LABEL } from "./QuestionDock";
-import { Contrast, Dumbbell, Eye, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
+import { Contrast, Dumbbell, Eye, Flag as FlagIcon, ImageIcon, Lightbulb, Loader2, ShieldCheck } from "lucide-react";
 import { api } from "../../api";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { LectureReview } from "../../../../shared/schemas";
 import { EXERCISE_KIND } from "./Practice";
 import { SpeakButton } from "./Voice";
@@ -72,7 +72,7 @@ function Divider({ icon, children, tone = "muted" }: { icon: React.ReactNode; ch
 
 const VERDICT_LABEL = { correct: "Đúng", partial: "Đúng một phần", incorrect: "Chưa đúng", unclear: "Chưa rõ ý" } as const;
 
-function QA({ q, label, a, methods, review = null }: { q: Question; label: string; a: AnswerEv | null; methods: Methods; review?: LectureReview | null }) {
+function QA({ q, label, a, methods, review = null, action }: { q: Question; label: string; a: AnswerEv | null; methods: Methods; review?: LectureReview | null; action?: ReactNode }) {
   const ans = a?.answer;
   return (
     <div className="rounded-lg border border-line bg-surface p-5">
@@ -80,6 +80,7 @@ function QA({ q, label, a, methods, review = null }: { q: Question; label: strin
         <span className="label-caption">{label}</span>
         <MethodBadge id={q.method} methods={methods} />
         <ReviewBadge review={review} />
+        {action && <span className="ml-auto">{action}</span>}
       </div>
       <p className="font-medium leading-relaxed"><InlineMarkdown>{q.prompt}</InlineMarkdown></p>
       {!ans && <p className="mt-2 text-xs text-muted">Đã bỏ qua</p>}
@@ -171,6 +172,48 @@ function Illustrations({ items, drawing }: { items: Extract<Session["events"][nu
 }
 
 /** Nút nhờ AI vẽ minh họa cho đoạn này. */
+/**
+ * "Báo sai": người học thấy nội dung AI viết sai (lọt qua lớp soát). Lưu kèm bản chụp nội dung, để thành mẫu mới cho bộ đo
+ * ảo giác (npm run reports). reported: nội dung này đã được báo.
+ */
+function ReportButton({ sessionId, eventId, reported, onReported }: { sessionId: string; eventId: string; reported: boolean; onReported: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (reported) return <span className="flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-bad/80"><FlagIcon className="size-3.5" />Đã báo sai</span>;
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.reportError(sessionId, eventId, note.trim());
+      setOpen(false);
+      onReported(eventId);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <span className="relative flex items-center gap-1.5">
+      <button type="button" title="Báo nội dung này sai (công thức, sự kiện, đáp án…)" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted hover:bg-raised hover:text-text">
+        <FlagIcon className="size-3.5" />Báo sai
+      </button>
+      {open && (
+        <span className="absolute top-full right-0 z-20 mt-1 flex w-80 flex-col gap-2 rounded-lg border border-line-strong bg-surface p-3 shadow-[0_20px_50px_-20px_#000]">
+          <textarea autoFocus rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Sai ở đâu?"
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send(); if (e.key === "Escape") setOpen(false); }}
+            placeholder="Sai ở đâu, đúng phải là gì? (có thể để trống)"
+            className="w-full resize-none rounded-md border border-line bg-void/60 px-2 py-1.5 text-[12.5px] text-text outline-none focus:border-star/50" />
+          {error && <span className="text-[11px] text-bad">{error}</span>}
+          <span className="flex items-center gap-1">
+            <button type="button" onClick={() => setOpen(false)} className="cursor-pointer rounded px-2 py-0.5 text-[11px] text-muted hover:text-text">Hủy</button>
+            <button type="button" disabled={busy} onClick={() => void send()} className="ml-auto cursor-pointer rounded bg-star px-2.5 py-1 text-[11px] font-medium text-void hover:brightness-110 disabled:opacity-50">{busy ? "Đang gửi…" : "Gửi"}</button>
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function IllustrateButton({ sessionId, eventId, disabled }: { sessionId: string; eventId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,6 +306,16 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
   const pendingIds = new Set(s.pending?.questions.map((q) => q.id) ?? []);
   const title = (id: string) => s.plan?.nodes.find((n) => n.id === id)?.title ?? id;
   const claimTexts = useClaimTexts(s);
+  // Nội dung đã báo sai trong buổi này (giữ khi tải lại trang).
+  const [reported, setReported] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    api.reports(s.id).then((rs) => { if (live) setReported(new Set(rs.map((r) => r.eventId))); }, () => {});
+    return () => { live = false; };
+  }, [s.id]);
+  const report = (eventId: string) => (
+    <ReportButton sessionId={s.id} eventId={eventId} reported={reported.has(eventId)} onReported={(id) => setReported((r) => new Set([...r, id]))} />
+  );
 
   // Minh họa hiện ngay dưới đoạn được minh họa, không theo thứ tự thời gian.
   const pics = new Map<string, Extract<Session["events"][number], { type: "illustration" }>[]>();
@@ -279,7 +332,7 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
         return <Divider key={e.id} icon={<Paperclip />}>Đã đính kèm {e.material.name}</Divider>;
       case "question":
         if (pendingIds.has(e.question.id) && !answers.has(e.question.id)) return null;
-        return <QA key={e.id} q={e.question} label={e.transfer ? "Câu vận dụng" : ROLE_LABEL[e.role]} a={answers.get(e.question.id) ?? null} methods={methods} review={e.review ?? null} />;
+        return <QA key={e.id} q={e.question} label={e.transfer ? "Câu vận dụng" : ROLE_LABEL[e.role]} a={answers.get(e.question.id) ?? null} methods={methods} review={e.review ?? null} action={answers.has(e.question.id) ? report(e.id) : undefined} />;
       case "agent_note":
         // Suy nghĩ của AI về người học sau lượt này (như "AGENT'S THINKING" trong video): đóng sẵn, mở khi cần.
         return (
@@ -301,7 +354,7 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
           <article key={e.id} className="rounded-lg border border-line bg-surface/60 p-5">
             <div className="mb-2 flex items-center gap-2">
               <span className="label-caption text-muted">Trả lời</span>
-              <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
+              <span className="ml-auto flex items-center gap-1">{report(e.id)}<IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
             <Illustrations items={pics.get(e.id) ?? []} drawing={drawing.includes(e.id)} />
@@ -314,7 +367,7 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
               <span className="label-caption text-muted">{e.isRepair ? "Giảng lại từ góc khác" : `Bài giảng · ${title(e.nodeId)}`}</span>
               <MethodBadge id={e.method} methods={methods} />
               <ReviewBadge review={e.review ?? null} />
-              <span className="ml-auto flex items-center gap-1"><IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
+              <span className="ml-auto flex items-center gap-1">{report(e.id)}<IllustrateButton sessionId={s.id} eventId={e.id} disabled={s.turn.status === "running"} /><SpeakButton markdown={e.markdown} /></span>
             </div>
             <Markdown>{e.markdown}</Markdown>
             {e.quotes?.length ? (
@@ -390,9 +443,12 @@ export function Transcript({ s, methods, highlight, draft, drawing = [] }: { s: 
       case "coach":
         return (
           <div key={e.id} className={cn("rounded-xl border p-5", e.verdict === "solved" ? "border-good/40" : e.verdict === "off_track" ? "border-bad/30" : "border-line")}>
-            <p className={cn("mb-1.5 text-xs", e.verdict === "solved" ? "text-good" : e.verdict === "off_track" ? "text-bad" : "text-muted")}>
-              {{ solved: "Giải được", progress: "Đang đi đúng hướng", off_track: "Hướng này đang kẹt", gave_up: "Lời giải" }[e.verdict]}
-            </p>
+            <div className="mb-1.5 flex items-center">
+              <p className={cn("text-xs", e.verdict === "solved" ? "text-good" : e.verdict === "off_track" ? "text-bad" : "text-muted")}>
+                {{ solved: "Giải được", progress: "Đang đi đúng hướng", off_track: "Hướng này đang kẹt", gave_up: "Lời giải" }[e.verdict]}
+              </p>
+              <span className="ml-auto">{report(e.id)}</span>
+            </div>
             <p className="font-serif text-[15px] leading-relaxed"><InlineMarkdown>{e.feedback}</InlineMarkdown></p>
             {e.hint && <p className="mt-3 flex gap-2 rounded-lg bg-star-dim px-3 py-2 text-[13.5px]"><Lightbulb className="mt-0.5 size-4 shrink-0 text-star" /><span><InlineMarkdown>{e.hint}</InlineMarkdown></span></p>}
             {e.solution && <div className="mt-3 border-t border-line pt-3"><div className="mb-1.5 flex"><ReviewBadge review={e.review ?? null} /></div><Markdown className="prose-lesson">{e.solution}</Markdown></div>}

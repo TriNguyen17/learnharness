@@ -157,6 +157,8 @@ export const api = {
   cardFeedback: (c: CardDraft) => call<{ ok: boolean; issues: string[]; front: string; back: string }>("POST", "/cards/feedback", c),
   planRoadmap: (id: string, goal: string, feedback: string | null) => call<Subject>("POST", `/subjects/${id}/roadmap`, { goal, feedback }),
   startRoadmapItem: (id: string, item: string) => call<Session>("POST", `/subjects/${id}/roadmap/${item}/start`),
+  reportError: (id: string, eventId: string, note: string) => call<{ id: string }>("POST", `/sessions/${id}/reports`, { eventId, note }),
+  reports: (id: string) => call<{ eventId: string; at: string }[]>("GET", `/sessions/${id}/reports`),
   illustrate: (id: string, eventId: string, request?: { kind: "svg" | "demo" | null; idea: string }) =>
     call<Session>("POST", `/sessions/${id}/illustrate`, { eventId, ...(request ? { request } : {}) }),
   research: (id: string) => call<Session>("POST", `/sessions/${id}/research`),
