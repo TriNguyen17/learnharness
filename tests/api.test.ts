@@ -930,3 +930,34 @@ test("R40b-02: saving a new vault path in Settings creates the folder; saving ot
   expect((await t.json("PUT", "/api/settings", { ...s, vaultPath: vault, reviewLectures: !s.reviewLectures })).status).toBe(200);
   await expect(rd(vault)).rejects.toThrow();
 });
+
+test("'Báo sai' stores a snapshot of the reported AI content and who wrote it; only AI content can be reported", async () => {
+  const t = await setup();
+  const at = "2026-12-10T08:05:00.000Z";
+  await t.sessions.save(makeSession({
+    events: [
+      { id: "ex", at, type: "explanation", nodeId: "a", markdown: "Đạo hàm của $x^n$ là $n x^{n+1}$.", isRepair: false, stepSummary: "Quy tắc lũy thừa.", method: null, review: null },
+      { id: "q", at, type: "question", role: "check", nodeId: "a", dimension: null, question: choiceQ({ id: "c1", prompt: "Thủ đô của Úc?", options: ["Sydney", "Canberra"], correctIndex: 0, explanation: "Sydney." }) },
+      { id: "me", at, type: "learner_message", text: "Em hỏi chút" },
+    ] as Session["events"],
+    usage: [
+      { at: "2026-12-10T08:00:00.000Z", role: "planner", engine: "claude", model: "opus", effort: "high", durationMs: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+      { at: "2026-12-10T08:04:00.000Z", role: "teacher", engine: "claude", model: "opus", effort: "high", durationMs: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+      { at: "2026-12-10T08:04:30.000Z", role: "reviewer", engine: "claude", model: "sonnet", effort: "medium", durationMs: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    ],
+  }));
+  const r = await t.json("POST", "/api/sessions/s1/reports", { eventId: "ex", note: "  Số mũ phải là n-1  " });
+  expect(r.status).toBe(201);
+  expect(await r.json()).toMatchObject({
+    sessionId: "s1", eventId: "ex", eventType: "explanation", note: "Số mũ phải là n-1",
+    content: "Đạo hàm của $x^n$ là $n x^{n+1}$.\n\nTóm tắt: Quy tắc lũy thừa.",
+    author: { role: "teacher", engine: "claude", model: "opus" },
+  });
+  expect((await (await t.json("POST", "/api/sessions/s1/reports", { eventId: "q", note: "" })).json()).content).toBe("Thủ đô của Úc?\n0. Sydney (đáp án)\n1. Canberra\nGiải thích: Sydney.");
+  expect((await t.json("POST", "/api/sessions/s1/reports", { eventId: "me", note: "" })).status).toBe(400);
+  expect((await t.json("POST", "/api/sessions/s1/reports", { eventId: "khong-co", note: "" })).status).toBe(400);
+  expect((await t.json("POST", "/api/sessions/nope/reports", { eventId: "ex", note: "" })).status).toBe(404);
+  expect((await t.json("POST", "/api/sessions/s1/reports", { eventId: "ex", note: "x".repeat(2001) })).status).toBe(400);
+  expect((await (await t.json("GET", "/api/sessions/s1/reports")).json()).map((x: { eventId: string }) => x.eventId)).toEqual(["ex", "q"]);
+  expect(await (await t.json("GET", "/api/sessions/other/reports")).json()).toEqual([]);
+});

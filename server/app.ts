@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
@@ -29,6 +30,7 @@ import { KeyProvider, KeyStore } from "./store/keys";
 
 import { CardInput, CardNotFound, CardStore, ReviewConflict, type Card } from "./store/cards";
 import { FocusInput, FocusStore } from "./store/focus";
+import { MAX_REPORT_NOTE, ReportStore, snapshot } from "./store/reports";
 import { AdaptProposal, applyAdaptation, behaviorStats, progressOf, proposeAdaptation } from "./adapt";
 import { cardFeedback } from "./carder";
 import { isDue, previewIntervals } from "./srs";
@@ -114,6 +116,7 @@ export function createApp(d: AppDeps): Hono {
   const cards = d.cards ?? new CardStore(d.dir);
   const keys = d.keys ?? new KeyStore(d.dir);
   const focus = new FocusStore(d.dir);
+  const reports = new ReportStore(d.dir);
 
   app.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
@@ -584,6 +587,19 @@ export function createApp(d: AppDeps): Hono {
     const s = await store.load(c.req.param("id"));
     if (!s) throw new NotFoundError();
     return c.json(s);
+  });
+  // "Báo sai": người học báo một nội dung AI viết là sai. Lưu bản chụp nội dung lúc báo, để thành mẫu cho bộ đo ảo giác.
+  app.post("/api/sessions/:id/reports", async (c) => {
+    const { eventId, note } = await body(c, z.strictObject({ eventId: z.string().min(1), note: z.string().max(MAX_REPORT_NOTE, `Ghi chú tối đa ${MAX_REPORT_NOTE} ký tự.`) }));
+    const s = await store.load(c.req.param("id"));
+    if (!s) throw new NotFoundError();
+    const snap = snapshot(s, eventId);
+    if (!snap) throw new InputError("Chỉ báo sai được bài giảng, câu trả lời, câu hỏi hay lời giải do AI viết.");
+    return c.json(await reports.add({ id: randomUUID(), at: new Date().toISOString(), sessionId: s.id, goal: s.goal, eventId, note: note.trim(), ...snap }), 201);
+  });
+  app.get("/api/sessions/:id/reports", async (c) => {
+    const id = c.req.param("id");
+    return c.json((await reports.all()).filter((r) => r.sessionId === id).map((r) => ({ eventId: r.eventId, at: r.at })));
   });
   // Âm thanh/video: tải lên dạng luồng (tới 2 GB, không giữ trong RAM), chép lời chạy nền, giao diện hỏi tiến độ.
   app.post("/api/media", async (c) => {

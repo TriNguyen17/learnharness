@@ -60,6 +60,7 @@ npm run knip                # file, export, dependency không còn dùng
 npm run e2e                 # test giao diện bằng Playwright trên app demo (lần đầu: npx playwright install chromium)
 act -j check -P ubuntu-latest=catthehacker/ubuntu:act-latest  # chạy CI (.github/workflows/ci.yml) trên máy; cần Docker
 npm run eval                # đo reviewer bắt ảo giác trên evals/cases.ts (gọi model thật, tốn lượt dùng)
+npm run reports             # các lần người học bấm "Báo sai", in thành mẫu nháp cho evals/cases.ts
 npm run smoke               # gọi thử Claude một lần
 ```
 
