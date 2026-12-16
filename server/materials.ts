@@ -88,7 +88,9 @@ async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: Ab
     case "word-xml": return wordXmlText(decodeText(bytes));
     case "xps": return xpsText(bytes);
     case "sheet":
-      if (bytes[0] === 0x50 && bytes[1] === 0x4b) await checkZipSize(bytes, MAX_SHEET_BYTES, { name: /(^|\/)sharedStrings\.xml$/i, max: MAX_SHARED_STRINGS_BYTES });
+      if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+        await checkZipSize(bytes, MAX_SHEET_BYTES, { except: /^xl\/(worksheets|chartsheets|media|embeddings|pivotCache|pivotTables|drawings|charts|printerSettings)\//i, max: MAX_SHARED_STRINGS_BYTES, why: "bảng tính có quá nhiều chữ, hãy tách nhỏ file" });
+      }
       return sheetText(bytes);
     case "pptx": return pptxText(bytes);
     case "ppt": return pptText(bytes);

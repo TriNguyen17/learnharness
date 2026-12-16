@@ -306,7 +306,18 @@ test("a real spreadsheet that unpacks past the 100 MB archive limit is still rea
   const strings = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
   const sst = Object.keys(strings.files).find((n) => /sharedStrings\.xml$/i.test(n)) ?? "xl/sharedStrings.xml";
   strings.file(sst, `${await strings.file(sst)?.async("string") ?? ""}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
-  await expect(extractText("chu.xlsx", new Uint8Array(await strings.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("sharedStrings");
+  await expect(extractText("chu.xlsx", new Uint8Array(await strings.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("quá nhiều chữ");
+  // .xlsb (sharedStrings.bin) và phần đặt tên lạ cũng chịu trần đó: chỉ trang tính và hình được lớn hơn.
+  const bin = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsb" }) as Buffer);
+  bin.file("xl/sharedStrings.bin", new Uint8Array(60 * 1024 * 1024), { compression: "DEFLATE" });
+  await expect(extractText("chu.xlsb", new Uint8Array(await bin.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("quá nhiều chữ");
+  const odd = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  odd.file("xl/chuoi.xml", " ".repeat(60 * 1024 * 1024), { compression: "DEFLATE" });
+  await expect(extractText("chu.xlsx", new Uint8Array(await odd.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("quá nhiều chữ");
+  // Bảng tổng hợp (pivot) lớn: SheetJS không đọc phần đó, nên không bị từ chối.
+  const pivot = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  pivot.file("xl/pivotCache/pivotCacheRecords1.xml", " ".repeat(60 * 1024 * 1024), { compression: "DEFLATE" });
+  expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
 }, 120_000);
 
 test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
@@ -345,6 +356,21 @@ test("a stray quote in a tag (width=\"10\"\", title=it's) is an ordinary charact
   for (const x of inputs) htmlToText(x);
   expect(Date.now() - t).toBeLessThan(2000);
 });
+
+test("a comment that mentions <script> or <style> without closing it drops nothing after it, and odd tags never make htmlToText slow or overflow the stack", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<p>Dau</p><!-- <script src="a.js"> --><p>Noi dung</p><script>x()</script><p>Cuoi</p>')).toBe("Dau\n\nNoi dung\n\nCuoi\n\n");
+  expect(htmlToText("<p>Dau</p><!-- phan <style> rieng --><p>Noi dung chinh</p><style>p{}</style><p>Cuoi</p>")).toBe("Dau\n\nNoi dung chinh\n\nCuoi\n\n");
+  expect(htmlToText('<script>var s="<!--";</script><p>Sau</p><!-- c --><p>Cuoi</p>')).toBe("Sau\n\nCuoi\n\n");
+  // Chữ "<" thường và thẻ không đóng ở cuối trang vẫn giữ chữ.
+  expect(htmlToText("<p>a < b và c <= d</p><b")).toBe("a < b và c <= d\n\n<b");
+  expect(htmlToText("<p>&lt;tag&gt; viết sẵn</p>")).toBe("<tag> viết sẵn\n\n");
+  const inputs = ['<a x="" y="'.repeat(40_000), '<td x="" y="'.repeat(40_000), '</script x="'.repeat(40_000), "<script></scriptx".repeat(40_000), "<!--<script>".repeat(40_000)];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect(htmlToText(`<a ${"b".repeat(9_000_000)}`).length).toBeGreaterThan(8_000_000);
+}, 30_000);
 
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");

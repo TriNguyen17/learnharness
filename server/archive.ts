@@ -16,7 +16,8 @@ export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
  * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: bảng
  * số tốn khoảng 4–5 MB RAM mỗi MB giải nén (160 MB: 0,7 GB, 2,2 giây). Bảng nhiều chữ tốn hơn nhiều, vì SheetJS đọc trọn bảng
  * chuỗi dùng chung (sharedStrings.xml) dù chỉ lấy 20.000 hàng: khoảng 14 MB RAM mỗi MB (95 MB: 1,4 GB, 6 giây), nên phần đó có
- * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây).
+ * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây). Trần đó áp cho mọi phần trừ trang tính, hình và những phần SheetJS không đọc (pivot, đối tượng nhúng, biểu đồ): .xlsb để bảng
+ * chuỗi ở sharedStrings.bin, và file có thể đặt tên phần khác (SheetJS tìm theo kiểu nội dung, không theo tên).
  */
 export const MAX_SHEET_BYTES = 200 * 1024 * 1024;
 export const MAX_SHARED_STRINGS_BYTES = 50 * 1024 * 1024;
@@ -114,15 +115,18 @@ export async function openZip(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES): Pro
  * Kiểm cỡ giải nén thật của cả zip (đếm, không giữ dữ liệu) trước khi đưa cho thư viện tự mở zip (mammoth, SheetJS): các
  * thư viện đó giải nén trọn mọi phần vào bộ nhớ.
  */
-export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES, part?: { name: RegExp; max: number }): Promise<void> {
+export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES, part?: { except: RegExp; max: number; why: string }): Promise<void> {
   const zip = await JSZip.loadAsync(bytes);
   let used = 0;
   for (const f of Object.values(zip.files)) {
     if (f.dir) continue;
-    // Phần có trần riêng (part): báo tên phần đó, để biết vì sao file bị từ chối.
-    const own = part?.name.test(f.name) ? part.max : Infinity;
+    // Trần riêng (part) cho mọi phần trừ `except`; vượt thì báo lý do dễ hiểu (why) kèm tên phần.
+    const own = part && !part.except.test(f.name) ? part.max : Infinity;
     const max = Math.min(total - used, own);
-    used += (await inflate(f, max, false).catch((e) => { throw e instanceof TooBig ? (max === own ? new TooBig(f.name.replace(/^.*\//, ""), own) : new TooBig("file", total)) : e; })).size;
+    used += (await inflate(f, max, false).catch((e) => {
+      if (!(e instanceof TooBig)) throw e;
+      throw max === own ? new Error(`${part!.why} (phần ${f.name.replace(/^.*\//, "")} giải nén ra hơn ${mb(own)})`) : new TooBig("file", total);
+    })).size;
   }
 }
 

@@ -1251,6 +1251,12 @@ test("a note with several lines that look like the notes heading (and none exact
   const errors = (await t.sync.pull()).errors;
   expect(errors.filter((e) => e.includes("nhiều dòng giống tiêu đề"))).toHaveLength(1);
   expect(errors.filter((e) => e.includes("không thấy tiêu đề"))).toHaveLength(0);
+  // App cần ghi lại note đó (mệnh đề đổi): lỗi lúc ghi cũng nói đúng lý do, không nói "không thấy tiêu đề".
+  await t.graph.change((g) => ({ graph: { ...g, claims: g.claims.map((c) => (c.id === A.id ? { ...c, text: `${c.text} (sửa)` } : c)) }, out: null }));
+  await t.sync.exportClaims([A.id]);
+  const after = (await t.sync.status()).errors;
+  expect(after.some((e) => e.includes("nhiều dòng giống tiêu đề"))).toBe(true);
+  expect(after.filter((e) => e.includes("không thấy tiêu đề"))).toHaveLength(0);
 });
 
 test("a note deleted while it was missing its notes heading is no longer reported as missing the heading", async () => {
