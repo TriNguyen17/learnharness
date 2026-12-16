@@ -386,6 +386,12 @@ test("a tag whose quoted values hold many '<' '>' (MathJax 2 data-mathml, iframe
   expect(htmlToText(`<p><a title="x" data-content="<ul>${"<li>mục</li>".repeat(9)}</ul>">link</a></p>`)).toBe("link\n\n");
 });
 
+test("a broken closing tag (</>, </ p>) is dropped like in a browser, not shown as text", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>a</>b</ p>c</p>")).toBe("abc\n\n");
+  expect(htmlToText("<p>cuối </")).toBe("cuối </");
+});
+
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");
