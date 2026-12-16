@@ -23,11 +23,11 @@
   "private": true,
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@earendil-works/pi-ai": "^1.10.0",
     "@fontsource/be-vietnam-pro": "^5.3.1",
     "@fontsource/literata": "^5.3.1",
     "@fugood/whisper.node": "1.2.0-rc.3",
     "@hono/node-server": "^2.1.11",
-    "@mariozechner/pi-ai": "^0.73.1",
     "7z-wasm": "^1.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

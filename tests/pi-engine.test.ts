@@ -1,8 +1,8 @@
 import { mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxText, fauxToolCall, registerFauxProvider, type Context } from "@mariozechner/pi-ai";
-import { afterEach, expect, test } from "vitest";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentSystemPrompt, getCurrentTools, type Context, type TranscriptContext } from "@earendil-works/pi-ai";
+import { expect, test } from "vitest";
 import { PiAiEngine } from "../server/engines/pi";
 import { createEngineResolver } from "../server/engines/registry";
 import { EngineError, type EngineRequest } from "../server/engines/types";
@@ -15,15 +15,24 @@ const req = (over: Partial<EngineRequest> = {}): EngineRequest => ({
   meta: { sessionId: "s1", goalType: "deep", currentNodeId: "n1", nextNodeId: null }, ...over,
 });
 
-let reg: ReturnType<typeof registerFauxProvider> | null = null;
-afterEach(() => { reg?.unregister(); reg = null; });
+/** Provider giả trong một bộ model riêng (không đăng ký vào kho chung của pi-ai), và hàm stream qua bộ đó. */
+function faux(tokensPerSecond?: number) {
+  const f = fauxProvider({ models: [{ id: "faux-1", reasoning: true, input: ["text", "image"] }], ...(tokensPerSecond ? { tokensPerSecond } : {}) });
+  const models = createModels();
+  models.setProvider(f.provider);
+  // Bộ model nhận Context thô; context engine gửi đã chuẩn hóa (system prompt và tool nằm trong message hệ thống).
+  const stream: ConstructorParameters<typeof PiAiEngine>[0]["stream"] = (m, c, o) => models.streamSimple(m, c as unknown as Context, o);
+  return { f, stream };
+}
+let reg: ReturnType<typeof faux>["f"] | null = null;
 
 /** Engine Gemini nhưng model là của provider giả; ghi lại context model nhận được. */
 function engine(responses: Parameters<NonNullable<typeof reg>["setResponses"]>[0], key: string | null = "k-123") {
-  reg = registerFauxProvider({ models: [{ id: "faux-1", reasoning: true, input: ["text", "image"] }], tokensPerSecond: 100_000 });
-  const seen: { context: Context | null } = { context: null };
-  reg.setResponses(responses.map((r) => (ctx: Context) => { seen.context = ctx; return typeof r === "function" ? (r as never as (c: Context) => never)(ctx) : r; }) as never);
-  const e = new PiAiEngine({ engine: "gemini", apiKey: async () => key, resolveModel: (id) => reg!.getModel(id) });
+  const { f, stream } = faux(100_000);
+  reg = f;
+  const seen: { context: TranscriptContext | null } = { context: null };
+  reg.setResponses(responses.map((r) => (ctx: TranscriptContext) => { seen.context = ctx; return typeof r === "function" ? (r as never as (c: TranscriptContext) => never)(ctx) : r; }) as never);
+  const e = new PiAiEngine({ engine: "gemini", apiKey: async () => key, resolveModel: (id) => f.getModel(id), stream });
   return { e, seen };
 }
 
@@ -36,14 +45,13 @@ test("PiAiEngine returns the answer tool's arguments, maps usage, streams drafts
   expect(r.usage).toMatchObject({ input: expect.any(Number), output: expect.any(Number) });
   expect(drafts.length).toBeGreaterThan(0);
   expect(draftText(drafts.at(-1)!)).toBe("## Đạo hàm là giới hạn của tỉ số gia số");
-  expect(seen.context!.systemPrompt).toContain("tra_loi");
-  expect(seen.context!.tools!.map((t) => t.name)).toEqual(["tra_loi"]);
+  expect(getCurrentSystemPrompt(seen.context!.messages)).toContain("tra_loi");
+  expect(getCurrentTools(seen.context!.messages).map((t) => t.name)).toEqual(["tra_loi"]);
 });
 
 test("PiAiEngine reads JSON written as text when the model skips the tool, and leaves output undefined when there is none", async () => {
   let { e } = engine([fauxAssistantMessage(fauxText('Đây: {"markdown": "chữ"}'))]);
   expect((await e.run(req())).output).toEqual({ markdown: "chữ" });
-  reg!.unregister();
   ({ e } = engine([fauxAssistantMessage(fauxText("không có JSON"))]));
   expect((await e.run(req())).output).toBeUndefined();
 });
@@ -51,14 +59,13 @@ test("PiAiEngine reads JSON written as text when the model skips the tool, and l
 test("PiAiEngine sends images before the text and refuses what it cannot do, with Vietnamese messages", async () => {
   const { e, seen } = engine([fauxAssistantMessage(fauxToolCall("tra_loi", { markdown: "x" }), { stopReason: "toolUse" })]);
   await e.run(req({ attachments: [{ mediaType: "image/png", data: "AAAA" }] }));
-  const content = seen.context!.messages[0].content as { type: string }[];
+  const content = seen.context!.messages.find((m) => m.role === "user")!.content as { type: string }[];
   expect(content.map((c) => c.type)).toEqual(["image", "text"]);
 
   const err = (p: Promise<unknown>) => p.then(() => null, (x) => x as EngineError);
   expect((await err(e.run(req({ tools: ["WebSearch"] }))))!.message).toContain("chỉ Claude");
   expect((await err(e.run(req({ attachments: [{ mediaType: "application/pdf", data: "AAAA" }] }))))!.message).toContain("PDF");
   expect((await err(e.run(req({ model: "khong-co" }))))!.message).toContain('không có model "khong-co"');
-  reg!.unregister();
   const noKey = engine([], null).e;
   const e2 = await err(noKey.run(req()));
   expect(e2).toBeInstanceOf(EngineError);
@@ -71,14 +78,13 @@ test("PiAiEngine maps provider errors: quota is not retryable, other errors are"
   let x = (await e.run(req()).catch((y) => y)) as EngineError;
   expect(x.message).toContain("hạn mức");
   expect(x.retryable).toBe(false);
-  reg!.unregister();
   ({ e } = engine([fauxAssistantMessage([], { stopReason: "error", errorMessage: "socket hang up" })]));
   x = (await e.run(req()).catch((y) => y)) as EngineError;
   expect(x.retryable).toBe(true);
 });
 
 test("PiAiEngine: a silent model times out with a clear message, Stop says 'Đã dừng.', and a stream that throws becomes an EngineError", async () => {
-  reg = registerFauxProvider({ models: [{ id: "faux-1", reasoning: true, input: ["text", "image"] }] });
+  reg = faux().f;
   // Stream không gửi gì cho tới khi bị hủy, rồi kết thúc như pi-ai: không ném lỗi, kết quả có stopReason "aborted".
   const silent = ((_m: unknown, _c: unknown, opts: { signal: AbortSignal }) => ({
     async *[Symbol.asyncIterator]() { if (!opts.signal.aborted) await new Promise<void>((r) => opts.signal.addEventListener("abort", () => r())); },
