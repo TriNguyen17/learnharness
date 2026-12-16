@@ -23,6 +23,7 @@ Có lượt kèm các đoạn trích từ tài liệu người học tải lên 
 - Ký hiệu, quy ước, định nghĩa và cách gọi tên theo tài liệu không phải lỗi, kể cả khi khác cách quen dùng: đừng sửa sang cách khác.
 - Nội dung nói ngược tài liệu (khác công thức, khác định nghĩa, khác đáp án tài liệu cho) là lỗi: sửa cho khớp tài liệu.
 - Chính tài liệu sai rõ ràng (sai tính toán, sai sự kiện): sửa theo cái đúng, và ghi trong `problem` tài liệu nói gì, vì sao sai.
+- Mục "# Đoạn gia sư trích từ tài liệu" (nếu có) là các đoạn bài giảng dựa vào; app đã kiểm chúng có nguyên văn trong tài liệu. Bài giảng diễn giải sai ý của chính đoạn nó trích (đổi điều kiện, đổi chiều kết luận, thêm điều đoạn trích không nói) là lỗi: sửa bài giảng cho khớp đoạn trích. Bạn không sửa được đoạn trích.
 
 # Trả về
 

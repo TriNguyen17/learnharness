@@ -39,7 +39,9 @@ const sameOptions = (orig: Question, options: string[] | null, label: string): s
 const okClean = (o: { ok: boolean; issues: unknown[]; corrected: unknown }): string[] =>
   o.ok && (o.issues.length || o.corrected !== null) ? ["ok = true thì issues phải rỗng và corrected là null; có lỗi thì ok = false."] : [];
 
-function showStep(s: LessonStep & { transfer?: boolean }): string {
+type Quote = { text: string; material: string };
+
+function showStep(s: LessonStep & { transfer?: boolean; quotes?: Quote[] }): string {
   const q = s.check;
   const options = q.kind === "choice" && q.options
     ? q.options.map((o, i) => `${i}. ${o}`).join("\n") + `\nĐáp án đang coi là đúng: ${q.correctIndex}`
@@ -49,7 +51,8 @@ function showStep(s: LessonStep & { transfer?: boolean }): string {
     `# Tóm tắt bước (ghi vào đồ thị tri thức)\n${s.stepSummary}`,
     `# Câu kiểm tra (${q.kind === "choice" ? "trắc nghiệm" : "câu mở"}${s.transfer ? ", câu vận dụng" : ""})\n${s.transfer ? `${TRANSFER_NOTE}\n\n` : ""}${q.prompt}\n\n## Lựa chọn\n${options}\n\n## Giải thích đáp án\n${q.explanation ?? "(không có)"}`,
     `# Ý minh họa gia sư đề xuất\n${s.illustrateIdea ?? "(không có: illustrateIdea phải là null)"}`,
-  ].join("\n\n");
+    s.quotes?.length ? `# Đoạn gia sư trích từ tài liệu (app đã kiểm: có nguyên văn trong tài liệu)\n${s.quotes.map((q) => `- "${q.text}" (${q.material})`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 export type ReviewDeps = { settings: Settings; engineFor: (r: ModelRef) => Engine; signal: AbortSignal; sessionId: string; now: () => string };
@@ -72,7 +75,7 @@ async function runReview<T>(expect: Expect, author: Author, prompt: string, sche
 }
 
 export async function reviewStep(
-  lesson: LessonStep & { goal: string; step: string; transfer?: boolean; materials?: string },
+  lesson: LessonStep & { goal: string; step: string; transfer?: boolean; materials?: string; quotes?: Quote[] },
   d: ReviewDeps & { author: Author },
 ): Promise<{ step: LessonStep; review: LectureReview; usage: UsageEntry }> {
   const { output: o, usage, who } = await runReview("review", d.author,

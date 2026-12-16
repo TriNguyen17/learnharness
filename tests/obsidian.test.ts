@@ -173,3 +173,10 @@ test("a parked question in the session note names the step the teacher will answ
   expect(n).toContain('- Đạo hàm của sin x? (để sau, trả lời ở bước "Độ dốc tại một điểm")');
   expect(n).toContain("- Vì sao h về 0? (để sau)");
 });
+
+test("the session note keeps the material quotes under each lecture", () => {
+  const n = renderSessionNote(makeSession({ events: [
+    { id: "e1", at, type: "explanation", nodeId: "a", markdown: "Giảng a.", isRepair: false, stepSummary: "s", method: null, review: null, quotes: [{ text: "Đạo hàm là giới hạn của tỉ số.", material: "giao-trinh.pdf" }] },
+  ] as Session["events"] }), null);
+  expect(n).toContain("Giảng a.\n\n**Trích từ tài liệu:**\n> Đạo hàm là giới hạn của tỉ số.\n> — _giao-trinh.pdf_");
+});
