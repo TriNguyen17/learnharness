@@ -33,7 +33,7 @@ async function setup() {
   const orch = new Orchestrator({
     dir, sessions, hub, engineFor: () => engine, exporter: null,
     loadSettings: async () => ({ ...DEFAULT_SETTINGS, reviewLectures: false }),
-    loadProfile: async () => null, saveProfile: async () => {}, autoResearch: false,
+    loadProfile: async () => null, updateProfile: async (fn) => fn(null), autoResearch: false,
     now: () => "2026-12-11T10:00:00.000Z", newId: () => `id${++id}`,
   });
   return { orch, sessions, queues, engine, published };

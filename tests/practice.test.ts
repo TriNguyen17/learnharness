@@ -8,7 +8,7 @@ import type { EngineRequest } from "../server/engines/types";
 import { SessionHub } from "../server/hub";
 import { InputError, Orchestrator } from "../server/orchestrator";
 import { GraphStore } from "../server/store/graph";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import { SubjectStore } from "../server/store/subjects";
@@ -40,7 +40,7 @@ async function setup() {
   });
   const sessions = new SessionStore(dir);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub: new SessionHub(), exporter: null,
   });
   const graph = new GraphStore(dir);

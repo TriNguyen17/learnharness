@@ -8,7 +8,7 @@ import { planner } from "../server/agents/planner";
 import { FakeEngine } from "../server/engines/fake";
 import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import { SubjectStore } from "../server/store/subjects";
@@ -68,7 +68,7 @@ test("a new session created in a subject sends earlier sessions of that subject 
   await subjects.assign("py", other.id);
   const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "done", summary: "s", assessment: null } }));
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub: new SessionHub(), exporter: null,
   });
   const s = await orch.createLearnSession({ goal: "Tích phân", context: "", goalType: "deep", subjectId: sub.id });

@@ -9,7 +9,7 @@ import { SessionHub } from "../server/hub";
 import { Orchestrator } from "../server/orchestrator";
 import { getStatus } from "../server/status";
 import { CardStore } from "../server/store/cards";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { loadSettings, saveSettings } from "../server/store/settings";
 import { MAX_SUBJECT_MATERIALS, SubjectStore } from "../server/store/subjects";
@@ -24,7 +24,7 @@ async function setup(responder: (req: EngineRequest) => unknown = () => ({ learn
   const hub = new SessionHub();
   const engine = new FakeEngine(responder);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter: null, now,
   });
   const cards = new CardStore(dir);
@@ -748,7 +748,7 @@ test("a tab that saw a demo server cannot write to a real server started on the 
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } })), hub, exporter: null,
   });
   const make = (demo: boolean) => createApp({ orch, dir, hub, staticDir: null, demo, status: async () => ({ claude: { ok: true, version: "x", error: null }, demo }) });

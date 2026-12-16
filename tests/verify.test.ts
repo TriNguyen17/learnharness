@@ -139,7 +139,7 @@ async function setup(review: (req: EngineRequest) => unknown, on = true, illustr
   const sessions = new SessionStore(dir);
   const hub = new SessionHub();
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null,
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => engine, hub, exporter: null,
     checkLinks: (urls, signal) => checkLinks(urls, 3000, { allow: () => true, signal }),
   });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });

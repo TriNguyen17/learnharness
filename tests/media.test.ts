@@ -16,7 +16,7 @@ import { MediaJobs, type MediaProcessor } from "../server/media/jobs";
 import { readMedia, type Transcriber } from "../server/media/pipeline";
 import { buildTranscript, hms, speechChunks } from "../server/media/transcript";
 import { Orchestrator } from "../server/orchestrator";
-import { loadProfile, saveProfile } from "../server/store/profile";
+import { loadProfile, updateProfile } from "../server/store/profile";
 import { SessionStore } from "../server/store/sessions";
 import { DEFAULT_SETTINGS, loadSettings } from "../server/store/settings";
 import type { Session } from "../shared/schemas";
@@ -229,7 +229,7 @@ async function api() {
   const hub = new SessionHub();
   const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter: null,
   });
   const media = new MediaJobs({ tmpDir: join(dir, "media-tmp"), process: async (_p, name) => ({ ...material(name), kind: name.endsWith(".mp4") ? "video" : "audio" }) });

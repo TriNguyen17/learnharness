@@ -74,7 +74,7 @@ async function setup() {
   const engine = new FakeEngine(() => ({ learnerModel: "m", action: { kind: "ask", questions: [choiceQ()] } }));
   let n = 0;
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {},
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null),
     engineFor: () => engine, hub: new SessionHub(), exporter: null, newId: () => `id${++n}`,
   });
   return { sessions, engine, orch };

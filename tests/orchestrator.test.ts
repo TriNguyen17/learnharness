@@ -41,7 +41,7 @@ async function setup(opts: { exporterFails?: boolean; now?: () => string; autoRe
   let id = 0;
   const sessions = new SessionStore(dir);
   const orch = new Orchestrator({
-    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), saveProfile: (p) => saveProfile(dir, p), updateProfile: (fn) => updateProfile(dir, fn),
+    dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: () => loadProfile(dir), updateProfile: (fn) => updateProfile(dir, fn),
     engineFor: () => engine, hub, exporter, now: opts.now ?? (() => "2026-12-10T10:00:00.000Z"), newId: () => `id${++id}`,
     autoResearch: opts.autoResearch, models: opts.models, checkLinks: async (urls) => urls.map(() => "ok" as const),
   });
@@ -576,7 +576,7 @@ test("demo responder drives a learn session from probe to done through stop_prob
   const t = await setup();
   const demo = new FakeEngine(demoResponder);
   const orch = new Orchestrator({
-    dir: t.dir, sessions: t.sessions, loadSettings: () => loadSettings(t.dir), loadProfile: async () => null, saveProfile: async () => {},
+    dir: t.dir, sessions: t.sessions, loadSettings: () => loadSettings(t.dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null),
     engineFor: () => demo, hub: new SessionHub(), exporter: null,
   });
   let s = await orch.createLearnSession({ goal: "Đạo hàm", context: "", goalType: "deep" });

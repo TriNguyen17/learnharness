@@ -1,4 +1,4 @@
-import { PROFILE_DIMENSIONS, ProfileTurn } from "../../shared/schemas";
+import { PROFILE_DIMENSIONS, ProfileTurn, type LearnerProfile, type ProfileSynthesis } from "../../shared/schemas";
 import { formatAnswer } from "./context";
 import { checkOpen, join, questionAnswers, questionCount, withEvents, type Role } from "./role";
 
@@ -75,3 +75,20 @@ export const profiler: Role<ProfileTurn> = {
     return { session, next: null, profile: a.profile };
   },
 };
+
+/**
+ * Hồ sơ mới từ bản AI tổng hợp, ghép vào hồ sơ mới nhất (đọc lại trong khóa): người học có thể vừa chấp nhận một điều chỉnh hay
+ * thử nghiệm trong lúc AI tổng hợp; dùng bản đọc từ đầu lượt thì ghi đè mất thay đổi đó. Điều chỉnh cách dạy: AI viết lại danh
+ * sách từ hồ sơ đầu lượt (start); điều chỉnh người học thêm hay gỡ trong lúc đó (so start với latest) được giữ nguyên.
+ */
+export function mergeProfile(start: LearnerProfile | null, latest: LearnerProfile | null, synthesis: ProfileSynthesis, sessionId: string, now: string): LearnerProfile {
+  const base = start?.teachingAdjustments ?? [];
+  const cur = latest?.teachingAdjustments ?? [];
+  const removed = base.filter((x) => !cur.includes(x));
+  const mine = synthesis.teachingAdjustments.filter((x) => !removed.includes(x));
+  const teachingAdjustments = [...mine, ...cur.filter((x) => !base.includes(x) && !mine.includes(x))];
+  return {
+    version: 1, updatedAt: now, interviewSessionId: sessionId, experiments: latest?.experiments ?? [], adaptedAt: latest?.adaptedAt ?? null,
+    ...synthesis, teachingAdjustments,
+  };
+}

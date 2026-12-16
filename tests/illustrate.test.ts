@@ -47,7 +47,7 @@ async function setup(out: unknown) {
     { id: "ex1", at: "t", type: "explanation", nodeId: "a", markdown: "Cát tuyến tiến về tiếp tuyến khi h → 0.", isRepair: false, stepSummary: "s", method: null },
   ] }));
   const hub = new SessionHub();
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub, exporter: null });
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => engine, hub, exporter: null });
   const app = createApp({ orch, dir, hub, staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const json = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { engine, sessions, json, orch, hub };
@@ -127,7 +127,7 @@ test("a learner's own request and chosen kind reach the illustrator; a drawing o
   await sessions.save(makeSession({ id: "s1", phase: "done", events: [
     { id: "ex1", at: "t", type: "explanation", nodeId: "a", markdown: "SGD đi theo gradient ngẫu nhiên.", isRepair: false, stepSummary: "s", method: null },
   ] }));
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub: new SessionHub(), exporter: null });
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => engine, hub: new SessionHub(), exporter: null });
   const app = createApp({ orch, dir, hub: new SessionHub(), staticDir: null, status: async () => ({ claude: { ok: true, version: "x", error: null } }) });
   const r = await app.request("/api/sessions/s1/illustrate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ eventId: "ex1", request: { kind: "demo", idea: "Demo SGD chỉnh được điểm xuất phát" } }) });
   expect(r.status).toBe(201);

@@ -35,7 +35,7 @@ async function orchWith(responder: () => unknown) {
   const dir = await mkdtemp(join(tmpdir(), "lh-hard-"));
   const sessions = new SessionStore(dir);
   const engine = new FakeEngine(responder);
-  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, saveProfile: async () => {}, engineFor: () => engine, hub: new SessionHub(), exporter: null });
+  const orch = new Orchestrator({ dir, sessions, loadSettings: () => loadSettings(dir), loadProfile: async () => null, updateProfile: async (fn) => fn(null), engineFor: () => engine, hub: new SessionHub(), exporter: null });
   return { dir, sessions, engine, orch };
 }
 
