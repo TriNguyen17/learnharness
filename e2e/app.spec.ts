@@ -297,3 +297,43 @@ test("Profile does not report unsaved changes when an adjustment the AI wrote ha
   await expect(page).toHaveURL(/#\/cards$/);
   await expect(page.getByText("Hồ sơ có thay đổi chưa lưu", { exact: false })).toHaveCount(0);
 });
+
+test("'Phỏng vấn lại' with unsaved edits: Back while it asks opens no second dialog, and leaving after agreeing (server still busy) asks nothing more", async ({ page }) => {
+  const profile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "Học bằng ví dụ.", traits: [], teachingAdjustments: ["Dùng ví dụ cụ thể"], experiments: [], adaptedAt: null };
+  await page.route("**/api/profile", (r) => r.fulfill({ json: { profile, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } } }));
+  await page.route("**/api/profile/interview", async (r) => {
+    await new Promise((res) => setTimeout(res, 1500));
+    return r.fulfill({ status: 500, json: { error: "máy chủ bận" } });
+  });
+  const dialog = page.getByText("Hồ sơ có thay đổi chưa lưu", { exact: false });
+  await page.goto("/#/cards");
+  await page.goto("/#/profile");
+  await page.getByRole("textbox").nth(1).fill("Dùng ví dụ cụ thể\nHỏi lại sau mỗi bước");
+  await page.getByRole("button", { name: "Phỏng vấn lại" }).click();
+  await expect(dialog).toHaveCount(1);
+  await page.evaluate(() => history.back());
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(1);
+  await expect(page).toHaveURL(/#\/profile$/);
+  await page.getByRole("button", { name: "Rời trang" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Đã đồng ý bỏ thay đổi, máy chủ còn đang tạo buổi: sang trang khác không hỏi lại.
+  await page.evaluate(() => { location.hash = "#/overview"; });
+  await expect(page).toHaveURL(/#\/overview$/);
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(0);
+});
+
+test("after 'Phỏng vấn lại' fails, unsaved profile edits are guarded again", async ({ page }) => {
+  const profile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "Học bằng ví dụ.", traits: [], teachingAdjustments: ["Dùng ví dụ cụ thể"], experiments: [], adaptedAt: null };
+  await page.route("**/api/profile", (r) => r.fulfill({ json: { profile, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } } }));
+  await page.route("**/api/profile/interview", (r) => r.fulfill({ status: 500, json: { error: "máy chủ bận" } }));
+  await page.goto("/#/profile");
+  await page.getByRole("textbox").nth(1).fill("Dùng ví dụ cụ thể\nHỏi lại sau mỗi bước");
+  await page.getByRole("button", { name: "Phỏng vấn lại" }).click();
+  await page.getByRole("button", { name: "Rời trang" }).click();
+  await expect(page.getByText("máy chủ bận")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/cards"; });
+  await expect(page.getByText("Hồ sơ có thay đổi chưa lưu", { exact: false })).toHaveCount(1);
+  await expect(page).toHaveURL(/#\/profile$/);
+});

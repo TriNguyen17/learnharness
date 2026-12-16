@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Textarea } from "../components/ui/field";
 import { CONFIDENCE, DIMENSION } from "../labels";
 import { Experiments } from "../components/Experiments";
-import { confirmLeave, goApproved, useLeaveGuard } from "../router";
+import { confirmLeave, goApproved, keepGuard, useLeaveGuard } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
   const needMore = `Cần ít nhất ${MIN_CALIBRATION} câu đã chấm để nhận xét.`;
@@ -111,6 +111,7 @@ export function Profile() {
     try {
       goApproved(`/s/${(await api.startInterview()).id}`);
     } catch (e) {
+      keepGuard();
       setError((e as Error).message);
     } finally {
       setBusy(null);
