@@ -8,8 +8,9 @@ const TMP_PREFIX = ".tmp-";
 export const BACKUP_FILES = ["graph.json", "cards.json", "subjects.json", "profile.json", "settings.json", "focus.json", "obsidian-sync.json"];
 
 /**
- * Chép các file trên vào <dir>/backups/<YYYY-MM-DD>/ nếu hôm nay chưa chép, rồi chỉ giữ `keep` ngày gần nhất.
- * Trả tên thư mục vừa tạo, hoặc null nếu hôm nay đã có bản sao.
+ * Chép các file trên vào <dir>/backups/<YYYY-MM-DD>/ nếu hôm nay chưa chép, rồi chỉ giữ `keep` ngày gần nhất (cộng ngày còn bản
+ * tốt gần nhất của file đang hỏng). Trả tên thư mục vừa tạo, hoặc null nếu hôm nay đã có bản sao. Có file hỏng thì ném lỗi
+ * kể tên file, sau khi đã sao lưu và dọn xong.
  */
 export async function backupDaily(dir: string, keep = 7, now = new Date()): Promise<string | null> {
   const root = join(dir, "backups");
@@ -38,18 +39,8 @@ export async function backupDaily(dir: string, keep = 7, now = new Date()): Prom
         await rm(tmp, { recursive: true, force: true });
         await mkdir(tmp, { recursive: true });
       }
-      // File hỏng (JSON sai) mà chép vào thì sau `keep` ngày mọi bản sao đều hỏng: không sao lưu hôm nay, không xóa bản cũ.
-      const bad: string[] = [];
-      for (const f of BACKUP_FILES) {
-        const text = await readFile(join(tmp, f), "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
-        if (text === null) continue;
-        try {
-          JSON.parse(text);
-        } catch {
-          bad.push(f);
-        }
-      }
-      if (bad.length) throw new Error(`File dữ liệu hỏng (không phải JSON hợp lệ): ${bad.join(", ")}. Không sao lưu hôm nay và giữ nguyên các bản sao cũ.`);
+      // File hỏng (JSON sai) không chép: chép vào thì sau `keep` ngày mọi bản sao của nó đều hỏng. Các file còn tốt vẫn sao lưu.
+      for (const f of await badFiles(tmp)) await rm(join(tmp, f), { force: true });
       await rename(tmp, target);
     } catch (e) {
       await rm(tmp, { recursive: true, force: true });
@@ -59,8 +50,48 @@ export async function backupDaily(dir: string, keep = 7, now = new Date()): Prom
   const names = await readdir(root);
   for (const n of names.filter((n) => n.startsWith(TMP_PREFIX))) await rm(join(root, n), { recursive: true, force: true });
   const days = names.filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort();
-  for (const old of days.slice(0, Math.max(0, days.length - keep))) await rm(join(root, old), { recursive: true, force: true });
+  // File đang hỏng: giữ ngày cũ gần nhất còn bản tốt của nó (bản sao từ nay không chứa file hỏng), dù ngày đó đã quá `keep`.
+  const bad = await badFiles(dir);
+  const recent = days.slice(-keep);
+  const spare = new Set<string>();
+  for (const f of bad) {
+    // Ngày gần nhất còn bản tốt: nằm trong `keep` ngày thì không cần giữ thêm ngày nào.
+    for (const d of [...days].reverse()) {
+      if (!(await hasGoodCopy(root, d, f))) continue;
+      if (!recent.includes(d)) spare.add(d);
+      break;
+    }
+  }
+  for (const old of days.slice(0, Math.max(0, days.length - keep))) if (!spare.has(old)) await rm(join(root, old), { recursive: true, force: true });
+  if (bad.length) {
+    throw new Error(`File dữ liệu hỏng (không phải JSON hợp lệ): ${bad.join(", ")}. Các file khác vẫn được sao lưu; bản sao tốt gần nhất của file hỏng được giữ lại trong backups/.`);
+  }
   return exists ? null : day;
+}
+
+/** Các file dữ liệu trong `folder` có mà không phải JSON hợp lệ. */
+async function badFiles(folder: string): Promise<string[]> {
+  const bad: string[] = [];
+  for (const f of BACKUP_FILES) {
+    const text = await readFile(join(folder, f), "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+    if (text === null) continue;
+    try {
+      JSON.parse(text);
+    } catch {
+      bad.push(f);
+    }
+  }
+  return bad;
+}
+
+/** Bản sao của ngày `d` có file `f` hợp lệ không (bản sao cũ, trước khi app bỏ file hỏng, có thể chứa bản hỏng). */
+async function hasGoodCopy(root: string, d: string, f: string): Promise<boolean> {
+  try {
+    JSON.parse(await readFile(join(root, d, f), "utf8"));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

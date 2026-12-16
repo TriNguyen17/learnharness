@@ -180,16 +180,28 @@ test("a backup that fails halfway leaves no folder, so a later start the same da
   expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
 });
 
-test("a corrupt data file is never backed up and the older good backups are kept", async () => {
+test("a corrupt data file is never backed up, the other files still are, and the newest good copy of the corrupt one is kept", async () => {
   const { backupDaily } = await import("../server/store/backup");
   const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  const day = (d: number) => new Date(Date.UTC(2026, 11, d, 12));
   await writeFile(join(dir, "graph.json"), '{"version":1}');
-  expect(await backupDaily(dir, 7, new Date(Date.UTC(2026, 11, 1, 12)))).toBe("2026-12-01");
-  // File hỏng mà không ai để ý suốt hơn 7 ngày: trước đây mọi bản sao còn giữ đều là bản hỏng.
-  await writeFile(join(dir, "graph.json"), '{"version":1, "claims": [');
-  for (let d = 2; d <= 10; d++) await expect(backupDaily(dir, 7, new Date(Date.UTC(2026, 11, d, 12)))).rejects.toThrow("graph.json");
-  expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-01"]);
-  expect(await readFile(join(dir, "backups", "2026-12-01", "graph.json"), "utf8")).toBe('{"version":1}');
+  await writeFile(join(dir, "focus.json"), '{"version":1,"entries":[]}');
+  expect(await backupDaily(dir, 7, day(1))).toBe("2026-12-01");
+  // focus.json hỏng mà không ai để ý: đồ thị vẫn phải được sao lưu mỗi ngày.
+  await writeFile(join(dir, "focus.json"), '{"version":1, "entries": [');
+  for (let d = 2; d <= 10; d++) {
+    await writeFile(join(dir, "graph.json"), `{"version":1,"day":${d}}`);
+    await expect(backupDaily(dir, 7, day(d))).rejects.toThrow("focus.json");
+  }
+  const kept = (await readdir(join(dir, "backups"))).sort();
+  // 7 ngày gần nhất, cộng ngày 01: bản focus.json tốt gần nhất.
+  expect(kept).toEqual(["2026-12-01", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]);
+  expect(await readFile(join(dir, "backups", "2026-12-10", "graph.json"), "utf8")).toBe('{"version":1,"day":10}');
+  expect(await readdir(join(dir, "backups", "2026-12-10"))).toEqual(["graph.json"]);
+  expect(await readFile(join(dir, "backups", "2026-12-01", "focus.json"), "utf8")).toBe('{"version":1,"entries":[]}');
+  // Lần chạy sau trong ngày (đã có bản sao) cũng không xóa bản focus.json tốt đó.
+  await expect(backupDaily(dir, 7, day(10))).rejects.toThrow("focus.json");
+  expect(await readdir(join(dir, "backups"))).toContain("2026-12-01");
 });
 
 test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR says otherwise", () => {
