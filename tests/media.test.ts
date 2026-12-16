@@ -279,6 +279,33 @@ test("a small audio file sent the ordinary way (for example inside a dropped fol
   await t.orch.idle(s.id);
 });
 
+test("waiting on a job with a signal that was already aborted cancels the job at once instead of transcribing to the end", async () => {
+  let ran = 0;
+  const { j } = await jobs(async (_p, name, _r, signal) => {
+    ran++;
+    await new Promise((res, rej) => { const t = setTimeout(res, 300); signal.addEventListener("abort", () => { clearTimeout(t); rej(signal.reason); }); });
+    return material(name);
+  });
+  const job = j.create("dai.mp3", await j.store(new Uint8Array([1])));
+  const t0 = Date.now();
+  await expect(j.wait(job.id, AbortSignal.abort())).rejects.toThrow("Đã hủy.");
+  expect(Date.now() - t0).toBeLessThan(250);
+  expect(ran).toBeLessThanOrEqual(1);
+});
+
+test("a new-session request whose client has already gone away creates no session, even after its files were read", async () => {
+  const t = await api();
+  const f = new FormData();
+  f.append("goal", "Nghe giảng");
+  f.append("goalType", "deep");
+  f.append("files", new File(["# Ghi chú"], "ghi-chu.md"));
+  const gone = new AbortController();
+  gone.abort();
+  await Promise.resolve(t.app.request(new Request("http://localhost/api/sessions", { method: "POST", body: f, signal: gone.signal }))).catch(() => null);
+  const list = (await (await t.app.request("/api/sessions")).json()) as unknown[];
+  expect(list).toHaveLength(0);
+});
+
 test("R40-07: an upload that cannot be deleted after its job does not stop the jobs queued behind it", async () => {
   const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
   const { j, dir } = await jobs(async (_path, name) => material(name));

@@ -102,6 +102,8 @@ export class MediaJobs {
     const j = this.jobs.get(id);
     if (!j) throw new MaterialError("Không tìm thấy job.");
     const onAbort = () => this.cancel(id);
+    // Signal đã hủy từ trước (client bỏ đi khi các file trước còn đang đọc) thì sự kiện "abort" không tới nữa.
+    if (signal?.aborted) onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       while (!j.endedAt) await new Promise((r) => setTimeout(r, 200));

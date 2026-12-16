@@ -338,6 +338,8 @@ export function createApp(d: AppDeps): Hono {
       if (files.length + info.mediaJobs.length > MAX_MATERIALS_PER_SESSION) throw new InputError(`Tối đa ${MAX_MATERIALS_PER_SESSION} tài liệu mỗi buổi.`);
       const transcripts = mediaResults(info.mediaJobs);
       const materials = [...(await readFiles(files, c.req.raw.signal)), ...transcripts];
+      // Client đã bỏ đi trong lúc đọc file (đọc file không phải lúc nào cũng dừng theo signal): không tạo buổi học không ai mở.
+      c.req.raw.signal.throwIfAborted();
       const s = await createIn(info, materials);
       forgetMedia(info.mediaJobs);
       return c.json(s, 201);
