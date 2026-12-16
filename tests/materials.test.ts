@@ -324,6 +324,16 @@ test("a real spreadsheet that unpacks past the 100 MB archive limit is still rea
   const pivot = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
   pivot.file("xl/pivotCache/pivotCacheRecords1.xml", " ".repeat(60 * 1024 * 1024), { compression: "DEFLATE" });
   expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
+  // SheetJS tìm bảng chuỗi theo [Content_Types].xml, không theo tên: bảng chuỗi giấu ở phần được miễn vẫn chịu trần 50 MB.
+  for (const hidden of ["xl/model/item.data", "content.xml", "xl/media/s.bin"]) {
+    const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx", bookSST: true }) as Buffer);
+    const types = (await z.file("[Content_Types].xml")!.async("string")).replace("/xl/sharedStrings.xml", `/${hidden}`);
+    expect(types).toContain(hidden);
+    z.file("[Content_Types].xml", types);
+    z.file(hidden, `${await z.file("xl/sharedStrings.xml")!.async("string")}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
+    z.remove("xl/sharedStrings.xml");
+    await expect(extractText("giau.xlsx", new Uint8Array(await z.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("quá nhiều chữ");
+  }
   // Dữ liệu Power Pivot (xl/model/item.data) SheetJS cũng không đọc.
   pivot.file("xl/model/item.data", new Uint8Array(60 * 1024 * 1024), { compression: "DEFLATE" });
   expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
