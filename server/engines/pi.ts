@@ -1,5 +1,8 @@
-// Engine dùng API key qua thư viện pi-ai (MIT). Hiện mở cho Google Gemini; thêm hãng khác là thêm một mục vào PI_ENGINES.
-import { getModels, streamSimple, type Context, type ImageContent, type Model, type TextContent, type ThinkingLevel } from "@mariozechner/pi-ai";
+// Engine dùng API key qua thư viện pi-ai (MIT). Hiện mở cho Google Gemini; thêm hãng khác là thêm một mục vào PI_ENGINES
+// (kèm hàm stream của API hãng đó).
+import { normalizeContext, type AssistantMessageEventStream, type ImageContent, type Model, type SimpleStreamOptions, type TextContent, type ThinkingLevel, type TranscriptContext } from "@earendil-works/pi-ai";
+import { streamSimple as googleStream } from "@earendil-works/pi-ai/api/google-generative-ai";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { Effort } from "../../shared/schemas";
 import { EngineError, IDLE_MS, TOTAL_MS, safeDraft, watchdog, type Engine, type EngineRequest, type EngineResult } from "./types";
 import { DEFAULT_MODEL } from "../../shared/session-model";
@@ -8,6 +11,13 @@ import { DEFAULT_MODEL } from "../../shared/session-model";
 export const PI_ENGINES = {
   gemini: { provider: "google", defaultModel: DEFAULT_MODEL.gemini, label: "Google Gemini" },
 } as const;
+
+/**
+ * Gọi model, truyền thẳng API key (không qua kho key của pi-ai). Nhận context đã chuẩn hóa (normalizeContext): system prompt
+ * và tool nằm trong message hệ thống đầu tiên. Test thay bằng provider giả.
+ */
+type StreamFn = (model: Model<any>, context: TranscriptContext, options: SimpleStreamOptions) => AssistantMessageEventStream;
+const STREAMS: Record<PiEngineId, StreamFn> = { gemini: googleStream };
 export type PiEngineId = keyof typeof PI_ENGINES;
 
 /** Tool duy nhất model được gọi: tham số của nó chính là JSON trả lời theo schema của vai. */
@@ -18,7 +28,7 @@ const REASONING: Record<Effort, ThinkingLevel> = { low: "low", medium: "medium",
 
 /** Model có suy luận và đọc được ảnh của một hãng, để chọn trong Cài đặt; bỏ bản preview có ngày, bản live và Gemma. */
 export function piModels(engine: PiEngineId): string[] {
-  return getModels(PI_ENGINES[engine].provider)
+  return getBuiltinModels(PI_ENGINES[engine].provider)
     .filter((m) => m.reasoning && m.input.includes("image") && /^gemini-/.test(m.id) && !/preview-\d|live|customtools/.test(m.id))
     .map((m) => m.id);
 }
@@ -70,7 +80,7 @@ export class PiAiEngine implements Engine {
   readonly id: PiEngineId;
   private readonly apiKey: () => Promise<string | null>;
   private readonly resolveModel: (id: string) => Model<any> | undefined;
-  private readonly stream: typeof streamSimple;
+  private readonly stream: StreamFn;
   private readonly idleMs: number;
   private readonly totalMs: number;
 
@@ -79,7 +89,7 @@ export class PiAiEngine implements Engine {
     apiKey: () => Promise<string | null>;
     /** Test truyền model của provider giả. */
     resolveModel?: (id: string) => Model<any> | undefined;
-    stream?: typeof streamSimple;
+    stream?: StreamFn;
     idleMs?: number;
     totalMs?: number;
   }) {
@@ -87,8 +97,8 @@ export class PiAiEngine implements Engine {
     this.totalMs = opts.totalMs ?? TOTAL_MS;
     this.id = opts.engine;
     this.apiKey = opts.apiKey;
-    this.resolveModel = opts.resolveModel ?? ((id) => getModels(PI_ENGINES[opts.engine].provider).find((m) => m.id === id));
-    this.stream = opts.stream ?? streamSimple;
+    this.resolveModel = opts.resolveModel ?? ((id) => getBuiltinModels(PI_ENGINES[opts.engine].provider).find((m) => m.id === id));
+    this.stream = opts.stream ?? STREAMS[opts.engine];
   }
 
   async run(req: EngineRequest): Promise<EngineResult> {
@@ -108,12 +118,12 @@ export class PiAiEngine implements Engine {
       ...(req.attachments ?? []).map((a) => ({ type: "image" as const, data: a.data, mimeType: a.mediaType })),
       { type: "text", text: req.prompt },
     ];
-    const context: Context = {
+    const context = normalizeContext({
       systemPrompt: req.system + TOOL_RULE,
       messages: [{ role: "user", content, timestamp: Date.now() }],
       // Schema của vai là JSON Schema thường; pi-ai gửi nguyên cho Gemini (parametersJsonSchema).
       tools: [{ name: TOOL, description: "Gửi câu trả lời cho lượt này.", parameters: req.schema as never }],
-    };
+    });
     const started = Date.now();
     // AbortController riêng: dừng khi người học bấm Dừng, hoặc khi model treo quá lâu.
     const ac = new AbortController();
