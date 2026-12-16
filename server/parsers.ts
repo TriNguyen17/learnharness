@@ -27,6 +27,14 @@ const NAMED: Record<string, string> = {
   ensp: " ", emsp: " ", thinsp: " ", minus: "−", larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", rArr: "⇒", hArr: "⇔",
   le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞",
   Abreve: "Ă", abreve: "ă", Dstrok: "Đ", dstrok: "đ", Itilde: "Ĩ", itilde: "ĩ", Utilde: "Ũ", utilde: "ũ",
+  // Chữ Hy Lạp theo đúng thứ tự Unicode: hoa từ U+0391 (bỏ U+03A2, không có chữ), thường từ U+03B1 (có sigmaf).
+  ...Object.fromEntries("Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho - Sigma Tau Upsilon Phi Chi Psi Omega"
+    .split(" ").map((n, i) => [n, String.fromCharCode(0x391 + i)]).filter(([n]) => n !== "-")),
+  ...Object.fromEntries("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega"
+    .split(" ").map((n, i) => [n, String.fromCharCode(0x3b1 + i)])),
+  sum: "∑", prod: "∏", radic: "√", isin: "∈", notin: "∉", ni: "∋", forall: "∀", exist: "∃", part: "∂", nabla: "∇", int: "∫",
+  prop: "∝", and: "∧", or: "∨", cap: "∩", cup: "∪", sub: "⊂", sup: "⊃", sube: "⊆", supe: "⊇", equiv: "≡", empty: "∅",
+  sdot: "⋅", lowast: "∗", perp: "⊥", ang: "∠", there4: "∴", sim: "∼", cong: "≅", oplus: "⊕", otimes: "⊗", lArr: "⇐", uArr: "⇑", dArr: "⇓",
 };
 
 /** Giải mã entity HTML/XML (&amp; &#39; &#x1F600; &agrave;…). */

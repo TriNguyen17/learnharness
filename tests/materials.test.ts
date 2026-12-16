@@ -286,3 +286,9 @@ test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and
   for (const x of inputs) htmlToText(x);
   expect(Date.now() - t).toBeLessThan(2000);
 });
+
+test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");
+  expect(htmlToText("<p>&sum; &prod; &radic;x &isin; &notin; &forall; &exist; &part; &nabla; &int; &infin; &cap; &cup; &sube; &equiv; &empty; &sdot;</p>")).toBe("∑ ∏ √x ∈ ∉ ∀ ∃ ∂ ∇ ∫ ∞ ∩ ∪ ⊆ ≡ ∅ ⋅\n\n");
+});
