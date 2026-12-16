@@ -546,9 +546,11 @@ const SHEET_ROWS = 20_000;
 export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
   // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ.
   const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: SHEET_ROWS, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+  // Bị cắt khi vùng gốc dài hơn phần đọc và phần đọc đã đầy: vùng khai rộng (A1:A1048576) mà chỉ có 2 hàng thì không mất gì.
   const cut = wb.SheetNames.some((name) => {
-    const full = wb.Sheets[name]["!fullref"];
-    return !!full && XLSX.utils.decode_range(full).e.r >= SHEET_ROWS;
+    const ws = wb.Sheets[name];
+    const full = ws["!fullref"];
+    return !!full && XLSX.utils.decode_range(full).e.r >= SHEET_ROWS && (ws["!data"]?.length ?? 0) >= SHEET_ROWS;
   });
   return { text: sheetLines(wb), cut };
 }

@@ -25,10 +25,12 @@ type Extracted = { kind: MaterialMeta["kind"]; text: string; truncated: boolean 
 type Part = { name: string; text: string };
 
 /** Chữ của từng tài liệu trong file nén (trừ ảnh); file nén lồng thì lấy luôn các file bên trong, tên ghép đường dẫn. */
-async function archiveParts(name: string, bytes: Uint8Array, det: Detected, depth: number, signal?: AbortSignal): Promise<{ parts: Part[]; skipped: string[] }> {
+async function archiveParts(name: string, bytes: Uint8Array, det: Detected, depth: number, signal?: AbortSignal): Promise<{ parts: Part[]; skipped: string[]; cut: boolean }> {
   const { entries, skipped }: ArchiveContents = det.format === "zip" ? await zipEntries(bytes) : await sevenZipEntries(bytes, name);
   const parts: Part[] = [];
   let size = 0;
+  // Một tài liệu bên trong bị cắt (bảng tính quá số hàng đọc): cả file nén là bị cắt.
+  let cut = false;
   for (const e of entries) {
     signal?.throwIfAborted();
     if (size > MAX_MATERIAL_CHARS) {
@@ -45,29 +47,31 @@ async function archiveParts(name: string, bytes: Uint8Array, det: Detected, dept
         parts.push(...sub.parts.map((p) => ({ name: `${e.name}/${p.name}`, text: p.text })));
         skipped.push(...sub.skipped.map((n) => `${e.name}/${n}`));
         size += sub.parts.reduce((n, p) => n + p.text.length, 0);
+        cut ||= sub.cut;
       } else {
         const r = await extractText(e.name, e.data, { signal, detected: inner });
         parts.push({ name: e.name, text: r.text });
         size += r.text.length;
+        cut ||= r.truncated;
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       skipped.push(e.name);
     }
   }
-  return { parts, skipped };
+  return { parts, skipped, cut };
 }
 
 /** File nén: mỗi tài liệu bên trong một mục cấp 1 có đường dẫn làm tiêu đề, cuối cùng là danh sách file không đọc. */
-async function archiveText(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
-  const { parts, skipped } = await archiveParts(name, bytes, det, 0, signal);
+async function archiveText(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<{ text: string; cut: boolean }> {
+  const { parts, skipped, cut } = await archiveParts(name, bytes, det, 0, signal);
   if (!parts.length) {
     const list = skipped.slice(0, 10).join(", ");
     throw new Error(skipped.length ? `không có tài liệu nào đọc được bên trong (${list}${skipped.length > 10 ? ", …" : ""})` : "file nén trống");
   }
   const out = parts.map((p) => `# ${p.name}\n${p.text}`);
   if (skipped.length) out.push(`(Không đọc: ${skipped.slice(0, 20).join(", ")}${skipped.length > 20 ? ", …" : ""})`);
-  return out.join("\n\n");
+  return { text: out.join("\n\n"), cut };
 }
 
 /** Chữ lấy được; cut: trình đọc đã tự bỏ bớt phần sau (bảng tính quá số hàng đọc). */

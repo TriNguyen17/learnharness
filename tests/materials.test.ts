@@ -264,6 +264,17 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect(long.text).toContain("\n20000");
   expect(long.text).not.toContain("\n20001");
   expect((await extractText("bang.xlsx", book(20_000))).truncated).toBe(false);
+  // Trong file nén: cờ bị cắt của bảng tính bên trong cũng đi ra ngoài.
+  const zip = new JSZip();
+  zip.file("bang.xlsx", book(25_000));
+  zip.file("ghi-chu.txt", "Bảng số liệu.");
+  expect((await extractText("du-lieu.zip", new Uint8Array(await zip.generateAsync({ type: "uint8array" })))).truncated).toBe(true);
+  // Bảng 2 hàng mà vùng khai tới hàng cuối của Excel: không mất gì, không phải bị cắt.
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([[1], [2]]);
+  ws["!ref"] = "A1:A1048576";
+  XLSX.utils.book_append_sheet(wb, ws, "Dữ liệu");
+  expect((await extractText("bang.xlsx", new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer))).truncated).toBe(false);
 }, 60_000);
 
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
