@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -178,6 +178,18 @@ test("a backup that fails halfway leaves no folder, so a later start the same da
   expect(await backupDaily(dir, 7, day)).toBe("2026-12-10");
   expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-10"]);
   expect((await readdir(join(dir, "backups", "2026-12-10"))).sort()).toEqual(["graph.json", "profile.json"]);
+});
+
+test("a corrupt data file is never backed up and the older good backups are kept", async () => {
+  const { backupDaily } = await import("../server/store/backup");
+  const dir = await mkdtemp(join(tmpdir(), "lh-bak-"));
+  await writeFile(join(dir, "graph.json"), '{"version":1}');
+  expect(await backupDaily(dir, 7, new Date(Date.UTC(2026, 11, 1, 12)))).toBe("2026-12-01");
+  // File hỏng mà không ai để ý suốt hơn 7 ngày: trước đây mọi bản sao còn giữ đều là bản hỏng.
+  await writeFile(join(dir, "graph.json"), '{"version":1, "claims": [');
+  for (let d = 2; d <= 10; d++) await expect(backupDaily(dir, 7, new Date(Date.UTC(2026, 11, d, 12)))).rejects.toThrow("graph.json");
+  expect(await readdir(join(dir, "backups"))).toEqual(["2026-12-01"]);
+  expect(await readFile(join(dir, "backups", "2026-12-01", "graph.json"), "utf8")).toBe('{"version":1}');
 });
 
 test("demo mode (LH_ENGINE=fake) gets its own data folder unless LH_DATA_DIR says otherwise", () => {

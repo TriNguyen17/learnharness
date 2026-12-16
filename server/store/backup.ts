@@ -1,6 +1,6 @@
 // Sao lưu hằng ngày các file dữ liệu nhỏ mà lỗi ghi có thể làm hỏng cả kho (đồ thị, thẻ, môn, hồ sơ, cài đặt…).
 // Buổi học (sessions/) mỗi buổi một file, ghi nguyên tử, nên không chép ở đây. Không chép keys.json (chứa API key).
-import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 const TMP_PREFIX = ".tmp-";
@@ -38,6 +38,18 @@ export async function backupDaily(dir: string, keep = 7, now = new Date()): Prom
         await rm(tmp, { recursive: true, force: true });
         await mkdir(tmp, { recursive: true });
       }
+      // File hỏng (JSON sai) mà chép vào thì sau `keep` ngày mọi bản sao đều hỏng: không sao lưu hôm nay, không xóa bản cũ.
+      const bad: string[] = [];
+      for (const f of BACKUP_FILES) {
+        const text = await readFile(join(tmp, f), "utf8").catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+        if (text === null) continue;
+        try {
+          JSON.parse(text);
+        } catch {
+          bad.push(f);
+        }
+      }
+      if (bad.length) throw new Error(`File dữ liệu hỏng (không phải JSON hợp lệ): ${bad.join(", ")}. Không sao lưu hôm nay và giữ nguyên các bản sao cũ.`);
       await rename(tmp, target);
     } catch (e) {
       await rm(tmp, { recursive: true, force: true });
