@@ -1,10 +1,10 @@
 // Lấy chữ từ từng định dạng tài liệu, hoàn toàn trong app: thư viện JS đi kèm (mammoth, word-extractor, SheetJS, unpdf)
 // và các bộ đọc tự viết dưới đây. Không gọi chương trình nào cài ngoài app.
 import { posix } from "node:path";
-import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText as unpdfText, getDocumentProxy } from "unpdf";
 import { fitOutline, withOutline } from "./outline";
+import { type OpenZip, openZip } from "./archive";
 import WordExtractor from "word-extractor";
 import * as XLSX from "xlsx";
 import * as cptable from "xlsx/dist/cpexcel.full.mjs";
@@ -266,7 +266,7 @@ function odfBodyText(xml: string): string {
 
 export async function odfText(bytes: Uint8Array, slides: boolean): Promise<string> {
   const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
-  const xml = zipped ? await (await JSZip.loadAsync(bytes)).file("content.xml")?.async("string") : decodeText(bytes);
+  const xml = zipped ? await (await openZip(bytes)).text("content.xml") : decodeText(bytes);
   if (!xml) throw new Error("thiếu phần nội dung (content.xml)");
   const body = xml.match(/<office:body\b[^>]*>([\s\S]*)<\/office:body>/)?.[1] ?? xml;
   if (!slides) return odfBodyText(body);
@@ -294,14 +294,15 @@ function slideText(xml: string): string {
  * Thứ tự slide như người trình bày thấy: danh sách <p:sldId r:id> trong presentation.xml, tra sang file qua
  * presentation.xml.rels (tên slideN.xml không đổi khi kéo đổi chỗ slide). Thiếu hay hỏng thì theo số trong tên file.
  */
-async function slideOrder(zip: JSZip): Promise<string[]> {
+async function slideOrder(z: OpenZip): Promise<string[]> {
+  const { zip } = z;
   const byName = Object.keys(zip.files)
     .map((f) => ({ f, n: Number(f.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
     .filter((x) => x.n)
     .sort((a, b) => a.n - b.n)
     .map((x) => x.f);
-  const pres = await zip.file("ppt/presentation.xml")?.async("string");
-  const rels = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string");
+  const pres = await z.text("ppt/presentation.xml");
+  const rels = await z.text("ppt/_rels/presentation.xml.rels");
   if (!pres || !rels) return byName;
   const target = new Map<string, string>();
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
@@ -316,9 +317,9 @@ async function slideOrder(zip: JSZip): Promise<string[]> {
 }
 
 export async function pptxText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
+  const zip = await openZip(bytes);
   const out: string[] = [];
-  for (const [i, f] of (await slideOrder(zip)).entries()) out.push(`## Slide ${i + 1}\n${slideText(await zip.file(f)!.async("string"))}`);
+  for (const [i, f] of (await slideOrder(zip)).entries()) out.push(`## Slide ${i + 1}\n${slideText((await zip.text(f))!)}`);
   return out.join("\n\n");
 }
 
@@ -429,10 +430,10 @@ export function sheetText(bytes: Uint8Array): string {
 // ——— Sách, notebook, XPS, Pages/Keynote ———
 
 export async function epubText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const container = await zip.file("META-INF/container.xml")?.async("string");
+  const z = await openZip(bytes);
+  const container = await z.text("META-INF/container.xml");
   const opfPath = container?.match(/full-path="([^"]+)"/)?.[1];
-  const opf = opfPath ? await zip.file(opfPath)?.async("string") : undefined;
+  const opf = opfPath ? await z.text(opfPath) : undefined;
   if (!opfPath || !opf) throw new Error("thiếu mục lục (OPF)");
   const baseDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
   const href = new Map([...opf.matchAll(/<item\b[^>]*>/g)].map((m) => [m[0].match(/id="([^"]+)"/)?.[1], m[0].match(/href="([^"]+)"/)?.[1]]));
@@ -442,8 +443,8 @@ export async function epubText(bytes: Uint8Array): Promise<string> {
     // href hỏng (%zz…) thì bỏ qua chương đó, không làm hỏng cả file.
     let path: string | null = null;
     try { path = h ? baseDir + decodeURIComponent(h) : null; } catch { path = null; }
-    const file = path ? zip.file(path) : null;
-    if (file) out.push(htmlToText(await file.async("string")).trim());
+    const file = path ? z.zip.file(path) : null;
+    if (file) out.push(htmlToText((await z.text(file))!).trim());
   }
   return out.filter(Boolean).join("\n\n");
 }
@@ -462,11 +463,11 @@ export function notebookText(raw: string): string {
 
 /** XPS/OXPS (máy in "Microsoft XPS Document Writer"): chữ của từng trang lấy từ thuộc tính UnicodeString. */
 export async function xpsText(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const pages = zip.file(/\.fpage$/i).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  const zip = await openZip(bytes);
+  const pages = zip.zip.file(/\.fpage$/i).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   const out: string[] = [];
   for (const [i, p] of pages.entries()) {
-    const runs = [...(await p.async("string")).matchAll(/<Glyphs\b[^>]*\sUnicodeString="([^"]*)"/g)].map((m) => decodeEntities(m[1]).replace(/^\{\}/, ""));
+    const runs = [...(await zip.text(p))!.matchAll(/<Glyphs\b[^>]*\sUnicodeString="([^"]*)"/g)].map((m) => decodeEntities(m[1]).replace(/^\{\}/, ""));
     out.push(`## Trang ${i + 1}\n${runs.join("\n")}`);
   }
   return out.join("\n\n");
@@ -474,8 +475,8 @@ export async function xpsText(bytes: Uint8Array): Promise<string> {
 
 /** Pages/Keynote: app đọc được bản xem trước PDF đi kèm (nếu file có); bản mới chỉ có ảnh xem trước thì báo cách xuất. */
 export async function iworkText(bytes: Uint8Array): Promise<string> {
-  const preview = (await JSZip.loadAsync(bytes)).file("QuickLook/Preview.pdf");
-  if (preview) return pdfText(await preview.async("uint8array"));
+  const preview = await (await openZip(bytes)).bytes("QuickLook/Preview.pdf");
+  if (preview) return pdfText(preview);
   throw new Error("file Pages/Keynote đời mới lưu nội dung ở dạng riêng của Apple. Hãy mở file rồi xuất sang PDF hoặc Word/PowerPoint");
 }
 
