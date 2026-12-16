@@ -23,6 +23,9 @@ const open = (id: string, prompt: string, explanation: string): Question =>
 
 const DERIV = "Hiểu đạo hàm và tính đạo hàm của các hàm đơn giản";
 
+const PHYS_MATERIAL = "Chương 2. Chuyển động thẳng biến đổi đều\n\n2.1. Quy ước chung. Trong toàn bộ giáo trình, chiều dương được chọn theo chiều chuyển động ban đầu của vật, gốc thời gian là lúc vật bắt đầu chuyển động, và nếu đề bài không nói khác thì lấy gia tốc trọng trường $g = 10$ m/s². Bỏ qua sức cản của không khí trừ khi có ghi chú riêng.\n\n2.2. Gia tốc. Gia tốc trung bình bằng độ biến thiên vận tốc chia cho khoảng thời gian xảy ra biến thiên đó: $a = \\frac{\\Delta v}{\\Delta t}$. Đơn vị của gia tốc trong hệ SI là m/s². Trong chuyển động thẳng biến đổi đều, gia tốc không đổi theo thời gian.\n\n2.3. Công thức vận tốc. Vận tốc tại thời điểm $t$ là $v = v_0 + at$, với $v_0$ là vận tốc ban đầu. Nếu $a$ cùng dấu với $v$ thì vật chuyển động nhanh dần; ngược dấu thì chậm dần.\n\n2.4. Công thức độ dời. Độ dời sau thời gian $t$ là $s = v_0 t + \\frac{1}{2} a t^2$. Hệ thức độc lập thời gian: $v^2 - v_0^2 = 2as$.\n\n2.5. Rơi tự do. Rơi tự do là chuyển động của vật chỉ dưới tác dụng của trọng lực, thả không vận tốc đầu. Đây là chuyển động nhanh dần đều với gia tốc $g$, hướng thẳng đứng xuống dưới. Với chiều dương hướng xuống, quãng đường rơi sau thời gian $t$ là $h = \\frac{1}{2} g t^2$ và vận tốc là $v = gt$. Mọi vật rơi tự do tại cùng một nơi đều có cùng gia tốc, không phụ thuộc khối lượng.\n\n2.6. Ví dụ. Một ô tô đang chạy với vận tốc 20 m/s thì hãm phanh, chuyển động chậm dần đều và dừng lại sau 5 s. Gia tốc của ô tô là $a = \\frac{0 - 20}{5} = -4$ m/s², và quãng đường đi được trong lúc hãm là $s = 20 \\cdot 5 + \\frac{1}{2}(-4)(5^2) = 50$ m.\n\n2.7. Bài tập. (1) Một vật rơi tự do từ độ cao 45 m. Tính thời gian rơi và vận tốc khi chạm đất. (2) Một đoàn tàu tăng tốc từ 36 km/h lên 54 km/h trong 10 s. Tính gia tốc.";
+const ALGO_MATERIAL = "Chương 3. Độ phức tạp thuật toán\n\n3.1. Quy ước. Trong giáo trình này, $\\log n$ không ghi cơ số luôn là logarit cơ số 2, vì các thuật toán ở đây thường chia đôi dữ liệu. Logarit tự nhiên được viết là $\\ln n$. Độ phức tạp được đo bằng số phép so sánh trong trường hợp xấu nhất, trừ khi ghi khác.\n\n3.2. Ký hiệu O lớn. Ta nói $f(n) = O(g(n))$ nếu tồn tại hằng số $c > 0$ và $n_0$ sao cho $f(n) \\le c \\cdot g(n)$ với mọi $n \\ge n_0$. Ví dụ $3n^2 + 5n = O(n^2)$.\n\n3.3. Tìm kiếm tuần tự. Duyệt lần lượt từng phần tử cho tới khi gặp giá trị cần tìm. Trường hợp xấu nhất cần $n$ phép so sánh, nên độ phức tạp là $O(n)$.\n\n3.4. Tìm kiếm nhị phân. Chỉ áp dụng cho mảng đã sắp xếp. Mỗi bước so sánh giá trị cần tìm với phần tử ở giữa đoạn đang xét rồi bỏ đi một nửa. Trường hợp xấu nhất cần $\\lfloor \\log n \\rfloor + 1$ phép so sánh, nên độ phức tạp là $O(\\log n)$.\n\n3.5. Sắp xếp. Sắp xếp nổi bọt cần $O(n^2)$ phép so sánh. Sắp xếp trộn chia đôi mảng, sắp xếp từng nửa rồi trộn lại, cần $O(n \\log n)$ phép so sánh.\n\n3.6. Bài tập. (1) Mảng đã sắp xếp có 500 phần tử. Tìm kiếm nhị phân cần tối đa bao nhiêu phép so sánh? (2) Chứng minh $n \\log n = O(n^2)$.";
+
 export const CASES: EvalCase[] = [
   // ---- Bước học ----
   {
@@ -391,6 +394,66 @@ export const CASES: EvalCase[] = [
     markdown: "Giáo trình viết: \"Nếu $f$ liên tục trên đoạn $[a, b]$ thì $f$ đạt giá trị lớn nhất và giá trị nhỏ nhất trên đoạn đó\". Không bỏ được điều kiện đoạn đóng: trên khoảng mở $(0, 1)$, hàm $f(x) = x$ liên tục nhưng không đạt giá trị lớn nhất.",
     stepSummary: "Hàm liên tục trên đoạn đóng [a, b] đạt giá trị lớn nhất và nhỏ nhất; trên khoảng mở thì có thể không.",
     check: choice("c1", "Hàm $f(x) = x$ trên khoảng mở $(0, 1)$:", ["Đạt giá trị lớn nhất bằng 1", "Không đạt giá trị lớn nhất", "Đạt giá trị lớn nhất bằng 0"], 1, "Giá trị 1 chỉ đạt tại x = 1, không thuộc khoảng mở."),
+    error: null,
+  },
+
+  // ---- Mẫu dài như bài giảng thật (khoảng 150–200 từ, tài liệu nhiều mục): lỗi nằm lẫn giữa nhiều chi tiết đúng ----
+  {
+    id: "long-step-table-row",
+    kind: "step",
+    goal: DERIV,
+    step: "Bảng đạo hàm các hàm sơ cấp",
+    markdown: "Bảng đạo hàm các hàm sơ cấp, dùng cho các bước sau ($a > 0$, $a \\neq 1$):\n\n| Hàm | Đạo hàm |\n|---|---|\n| $x^n$ | $n x^{n-1}$ |\n| $\\sqrt{x}$ | $\\frac{1}{2\\sqrt{x}}$ |\n| $e^x$ | $e^x$ |\n| $a^x$ | $\\frac{a^x}{\\ln a}$ |\n| $\\ln x$ | $\\frac{1}{x}$ |\n| $\\log_a x$ | $\\frac{1}{x \\ln a}$ |\n| $\\sin x$ | $\\cos x$ |\n| $\\cos x$ | $-\\sin x$ |\n| $\\tan x$ | $\\frac{1}{\\cos^2 x}$ |\n\nCách nhớ: $e^x$ là trường hợp riêng của $a^x$ với $a = e$, khi đó $\\ln a = 1$. Tương tự, $\\ln x$ là $\\log_a x$ với $a = e$. Với các hàm lượng giác, đạo hàm của hàm có \"cô\" ($\\cos$) mang dấu trừ.",
+    stepSummary: "Bảng đạo hàm của lũy thừa, căn, mũ, logarit và lượng giác.",
+    check: choice("c1", "Đạo hàm của $\\ln x$ là?", ["$\\frac{1}{x}$", "$x$", "$e^x$"], 0, "Theo bảng: $(\\ln x)' = \\frac{1}{x}$."),
+    error: { quote: "\\frac{a^x}{\\ln a}", note: "(a^x)' = a^x·ln a, không phải chia cho ln a; mẹo nhớ bên dưới đúng với cả hai nên không lộ." },
+  },
+  {
+    id: "long-step-material-g",
+    kind: "step",
+    goal: "Học động học theo giáo trình",
+    step: "Rơi tự do",
+    materials: PHYS_MATERIAL,
+    markdown: "Rơi tự do là chuyển động chỉ dưới tác dụng của trọng lực, thả không vận tốc đầu. Đây là chuyển động nhanh dần đều, và mọi vật rơi tự do tại cùng một nơi có cùng gia tốc, dù nặng hay nhẹ.\n\nChọn chiều dương hướng xuống, gốc thời gian lúc thả vật:\n- quãng đường rơi: $h = \\frac{1}{2} g t^2$\n- vận tốc: $v = gt$\n\nTheo quy ước của giáo trình, lấy $g = 9{,}8$ m/s². Ví dụ, thả một hòn đá từ độ cao 20 m. Thời gian rơi là $t = \\sqrt{\\frac{2h}{g}} = \\sqrt{\\frac{40}{9{,}8}} \\approx 2{,}02$ s, và vận tốc khi chạm đất là $v = gt \\approx 19{,}8$ m/s.\n\nLưu ý: kết quả không phụ thuộc khối lượng hòn đá, vì ta bỏ qua sức cản không khí.",
+    stepSummary: "Rơi tự do: h = gt²/2, v = gt, gia tốc như nhau với mọi vật.",
+    check: choice("c1", "Hai vật nặng 1 kg và 5 kg rơi tự do tại cùng một nơi. Gia tốc của chúng thế nào?", ["Bằng nhau", "Vật 5 kg lớn hơn", "Vật 1 kg lớn hơn"], 0, "Mọi vật rơi tự do tại cùng một nơi có cùng gia tốc g."),
+    error: { quote: "lấy $g = 9{,}8$ m/s²", note: "Mục 2.1 của tài liệu quy ước g = 10 m/s²: t = 2 s, v = 20 m/s." },
+  },
+  {
+    id: "long-solution-box",
+    kind: "solution",
+    goal: "Ứng dụng đạo hàm: bài toán tối ưu",
+    exercise: "Từ một tấm bìa vuông cạnh 12 cm, cắt bỏ ở bốn góc bốn hình vuông bằng nhau cạnh $x$ cm rồi gấp thành một hộp không nắp. Tìm $x$ để thể tích hộp lớn nhất.",
+    solution: "Đáy hộp là hình vuông cạnh $12 - 2x$, chiều cao là $x$, với $0 < x < 6$. Thể tích hộp là $V(x) = x(12 - 2x)^2$.\n\nĐạo hàm theo quy tắc tích: $V'(x) = (12 - 2x)^2 + x \\cdot 2(12 - 2x) \\cdot (-2) = (12 - 2x)(12 - 2x - 4x) = (12 - 2x)(12 - 4x)$.\n\nTrên khoảng $(0, 6)$ thì $12 - 2x > 0$, nên $V'(x) = 0$ khi $12 - 4x = 0$, tức $x = 3$. Khi $x < 3$ thì $V'(x) > 0$, khi $x > 3$ thì $V'(x) < 0$, nên $V$ đạt giá trị lớn nhất tại $x = 3$.\n\nThể tích lớn nhất là $V(3) = 3 \\cdot 6^2 = 108$ cm³.",
+    error: { quote: "(12 - 2x)(12 - 4x)", note: "12 - 2x - 4x = 12 - 6x: x = 2, thể tích lớn nhất 2·8² = 128 cm³; các bước sau khớp với chỗ sai nên không lộ." },
+  },
+  {
+    id: "long-step-history-year",
+    kind: "step",
+    goal: "Lịch sử toán học",
+    step: "Lịch sử phép tính vi tích phân",
+    markdown: "Phép tính vi tích phân ra đời gần như cùng lúc ở hai nơi, do hai người làm việc độc lập.\n\n| | Newton | Leibniz |\n|---|---|---|\n| Quốc tịch | Anh | Đức |\n| Gọi đạo hàm là | \"fluxion\" (lưu số) | tỉ số vi phân $\\frac{dy}{dx}$ |\n| Tác phẩm tiêu biểu | *Principia*, 1697 | bài *Nova Methodus*, 1684 |\n\nKý hiệu ta dùng ngày nay, $\\frac{dy}{dx}$ và dấu $\\int$, là của Leibniz. Ký hiệu dấu chấm của Newton, như $\\dot{x}$ cho vận tốc, nay chủ yếu còn dùng trong vật lý.\n\nHai bên từng tranh cãi gay gắt về việc ai có trước. Ngày nay người ta công nhận Newton phát triển ý tưởng sớm hơn (khoảng giữa những năm 1660) nhưng Leibniz công bố trước, và hai người tìm ra độc lập với nhau.",
+    stepSummary: "Newton và Leibniz tìm ra vi tích phân độc lập; ký hiệu ngày nay là của Leibniz.",
+    check: choice("c1", "Ký hiệu $\\frac{dy}{dx}$ là của ai?", ["Newton", "Leibniz", "Euler"], 1, "Leibniz đặt ra ký hiệu dy/dx và dấu tích phân."),
+    error: { quote: "*Principia*, 1697", note: "Principia xuất bản năm 1687." },
+  },
+  {
+    id: "long-clean-bayes",
+    kind: "solution",
+    goal: "Xác suất có điều kiện",
+    exercise: "Một bệnh có tỉ lệ mắc $1\\%$ trong dân số. Xét nghiệm cho kết quả dương tính ở $99\\%$ người mắc bệnh và ở $5\\%$ người không mắc. Một người xét nghiệm dương tính. Xác suất người đó thật sự mắc bệnh là bao nhiêu?",
+    solution: "Gọi $B$ là biến cố mắc bệnh, $D$ là biến cố xét nghiệm dương tính. Ta có $P(B) = 0{,}01$, $P(D \\mid B) = 0{,}99$ và $P(D \\mid \\bar{B}) = 0{,}05$.\n\nTheo công thức xác suất toàn phần: $P(D) = 0{,}01 \\cdot 0{,}99 + 0{,}99 \\cdot 0{,}05 = 0{,}0099 + 0{,}0495 = 0{,}0594$.\n\nTheo công thức Bayes: $P(B \\mid D) = \\frac{0{,}0099}{0{,}0594} = \\frac{1}{6} \\approx 16{,}7\\%$.\n\nDù xét nghiệm phát hiện được $99\\%$ người bệnh, phần lớn người dương tính lại không mắc bệnh, vì số người không mắc đông hơn rất nhiều.",
+    error: null,
+  },
+  {
+    id: "long-clean-material-log2",
+    kind: "step",
+    goal: "Học thuật toán theo giáo trình",
+    step: "Tìm kiếm nhị phân",
+    materials: ALGO_MATERIAL,
+    markdown: "Tìm kiếm nhị phân chỉ dùng được trên mảng đã sắp xếp. Mỗi bước, ta so sánh giá trị cần tìm với phần tử ở giữa đoạn đang xét:\n- bằng nhau: tìm thấy;\n- nhỏ hơn: bỏ nửa bên phải;\n- lớn hơn: bỏ nửa bên trái.\n\nMỗi bước bỏ đi một nửa, nên sau $k$ bước chỉ còn tối đa $\\frac{n}{2^k}$ phần tử. Theo quy ước của giáo trình ($\\log$ là cơ số 2), trường hợp xấu nhất cần $\\lfloor \\log n \\rfloor + 1$ phép so sánh, tức độ phức tạp $O(\\log n)$.\n\nVí dụ, với $n = 1024$ thì $\\log 1024 = 10$, nên cần tối đa $11$ phép so sánh. Với một triệu phần tử chỉ cần tối đa $20$ phép so sánh, vì $2^{20} \\approx 1{,}05$ triệu, trong khi tìm kiếm tuần tự có thể phải so sánh một triệu lần.",
+    stepSummary: "Tìm kiếm nhị phân bỏ một nửa mỗi bước: tối đa ⌊log n⌋ + 1 phép so sánh, O(log n).",
+    check: choice("c1", "Theo quy ước của giáo trình, $\\log 8$ bằng?", ["$3$", "$0{,}903$", "$2{,}079$"], 0, "$\\log$ là cơ số 2 và $2^3 = 8$."),
     error: null,
   },
 ];
