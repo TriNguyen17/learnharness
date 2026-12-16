@@ -14,7 +14,8 @@ import { cn } from "@/lib/cn";
 import { go } from "@/router";
 
 const KIND = { concept: "Khái niệm", fact: "Điều cần nhớ", procedure: "Cách làm" } as const;
-// Câu kiểm tra trong buổi ôn lại một buổi cũ cũng ghi là "review": cùng là lần nhớ lại sau khi học, như ôn thẻ.
+// "Ôn lại": lần nhớ lại sau khi học (ôn thẻ; bằng chứng cũ có cả câu kiểm tra trong buổi ôn). Câu kiểm tra ngay sau bài giảng
+// lại trong buổi ôn nay ghi là "check".
 const SOURCE: Record<EvidenceEntry["source"], string> = { check: "Câu kiểm tra", practice: "Bài luyện", review: "Ôn lại" };
 const RESULT: Record<EvidenceEntry["result"], { label: string; dot: string }> = {
   correct: { label: "đúng", dot: "bg-good" }, partial: { label: "đúng một phần", dot: "bg-star" }, incorrect: { label: "sai", dot: "bg-bad" },

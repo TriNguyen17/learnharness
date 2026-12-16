@@ -136,13 +136,13 @@ export function createApp(d: AppDeps): Hono {
   // Chặn CSRF: lệnh ghi phải đến từ đúng origin của app (kể cả cổng: một web server khác chạy ở localhost:3000
   // cũng là "trang khác"), hoặc từ Vite khi phát triển. Trình duyệt có gửi Sec-Fetch-Site thì phải là same-origin/none.
   const devOrigins = new Set((d.devOrigins ?? process.env.NODE_ENV !== "production") ? ["http://localhost:5173", "http://127.0.0.1:5173"] : []);
-  // Mọi phản hồi API mang chế độ của server: trang ghi nhớ chế độ của dữ liệu nó đã tải, kể cả khi chưa đọc được /status.
   // Không trang nào được nhúng app vào iframe (ẩn đi rồi dụ người học bấm). Đặt trước mọi middleware khác để cả phản hồi bị chặn
   // và file tĩnh cũng mang header. Hình minh họa srcdoc trong app không bị ảnh hưởng: frame-ancestors không áp cho iframe srcdoc.
   app.use("*", async (c, next) => {
     await next();
     c.res.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
   });
+  // Mọi phản hồi API mang chế độ của server: trang ghi nhớ chế độ của dữ liệu nó đã tải, kể cả khi chưa đọc được /status.
   app.use("/api/*", async (c, next) => {
     await next();
     if (d.demo !== undefined) c.header("x-lh-mode", d.demo ? "demo" : "real");
