@@ -122,7 +122,7 @@ export function applyClaimNote(
   const errors: string[] = [];
   const touched = new Set<string>();
   const next = { ...c, userNote: p.note === null ? c.userNote : p.note || null };
-  if (p.note === null) errors.push(notesHeadingGone(claimFileName(c)));
+  // Note mất tiêu đề ghi chú: giữ ghi chú cũ; lỗi được lượt quét báo (mỗi lượt, theo dấu trong trạng thái đồng bộ).
   if (!p.text) errors.push(`Note "${claimFileName(c)}": câu mệnh đề bị xóa trống, giữ câu cũ.`);
   else if (p.text.length > MAX_CLAIM_TEXT) errors.push(`Note "${claimFileName(c)}": câu mệnh đề dài quá ${MAX_CLAIM_TEXT} ký tự, giữ câu cũ.`);
   else if (p.text !== c.text) {

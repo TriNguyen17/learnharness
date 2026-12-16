@@ -26,6 +26,8 @@ import type { GraphStore } from "./store/graph";
 const Entry = z.strictObject({
   file: z.string(), hash: z.string(), mtime: z.number(), pre: z.array(z.string()).default([]), post: z.array(z.string()).default([]),
   steps: z.array(z.string()).optional(),
+  /** Lần đọc gần nhất không thấy tiêu đề "Ghi chú của tôi": mỗi lượt quét đều báo lại, tới khi note có lại tiêu đề. */
+  headingGone: z.literal(true).optional(),
 });
 const StateFile = z.strictObject({
   version: z.literal(1),
@@ -314,6 +316,8 @@ export class ObsidianSync implements Exporter {
       } catch (e) {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
       }
+      // Note mất tiêu đề ghi chú: báo ở mọi lượt (không chỉ lượt note vừa đổi), để người học không viết tiếp mà app không đọc.
+      for (const e of [...Object.values(st.claims), ...Object.values(st.sessions)]) if (e.headingGone) errors.push(notesHeadingGone(e.file));
       st.lastSync = this.now();
       st.errors = errors;
       await this.save(st);
@@ -489,7 +493,10 @@ export class ObsidianSync implements Exporter {
       const h = hash(raw);
       if (!prev) firstSeen.push(parsed);
       else if (prev.hash !== h) edited.push({ parsed, mtime, last: { pre: prev.pre, post: prev.post, steps: prev.steps } });
-      updates[parsed.id] = { file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [], ...(prev?.steps ? { steps: prev.steps } : {}) };
+      updates[parsed.id] = {
+        file, hash: h, mtime, pre: prev?.pre ?? [], post: prev?.post ?? [], ...(prev?.steps ? { steps: prev.steps } : {}),
+        ...(parsed.note === null ? { headingGone: true as const } : {}),
+      };
     }
     const files = Object.fromEntries([...Object.entries(st.claims), ...Object.entries(updates)].map(([id, e]) => [id, e.file]));
 
@@ -618,10 +625,9 @@ export class ObsidianSync implements Exporter {
       }
       const pick = own || notes[0];
       const note = userNotesOf(pick.raw);
-      if (note === null) errors.push(notesHeadingGone(pick.file));
-      else if (note) st.sessionNotes[id] = note;
-      else delete st.sessionNotes[id];
-      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [] };
+      if (note) st.sessionNotes[id] = note;
+      else if (note === "") delete st.sessionNotes[id];
+      st.sessions[id] = { file: pick.file, hash: hash(pick.raw), mtime: pick.mtime, pre: [], post: [], ...(note === null ? { headingGone: true as const } : {}) };
       confirmed.add(id);
       await this.sessionRenamed(st, id, prev?.file, pick.file);
     }
