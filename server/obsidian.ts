@@ -56,8 +56,10 @@ export const notesStart = (text: string): number => notesHeading(text)?.start ??
 
 /** Note đã có mà không còn tiêu đề ghi chú: không biết đâu là chữ của người học, nên không ghi đè. */
 export class NotesHeadingMissing extends Error {
-  constructor() {
-    super(`không thấy tiêu đề "${NOTES}" nên không biết đâu là ghi chú của bạn; giữ nguyên note. Thêm lại dòng đó phía trên phần ghi chú để app ghi tiếp note này`);
+  constructor(many = false) {
+    super(many
+      ? `có nhiều dòng giống tiêu đề "${NOTES}" nên không biết dòng nào mở phần ghi chú của bạn; giữ nguyên note. Sửa dòng mở phần ghi chú thành đúng "${NOTES}" để app ghi tiếp note này`
+      : `không thấy tiêu đề "${NOTES}" nên không biết đâu là ghi chú của bạn; giữ nguyên note. Thêm lại dòng đó phía trên phần ghi chú để app ghi tiếp note này`);
   }
 }
 
@@ -71,7 +73,7 @@ function withNotes(body: string, existing: string | null, saved?: string | null)
   const own = body.replace(new RegExp(NOTES_LOOSE.source, "gimu"), "**Ghi chú của tôi**");
   const i = existing === null ? -1 : notesStart(existing);
   if (i >= 0) return `${own}\n${existing!.slice(i)}`;
-  if (existing !== null) throw new NotesHeadingMissing();
+  if (existing !== null) throw new NotesHeadingMissing(notesHeadingMany(existing));
   // Note chưa có (tạo lại sau khi bị xóa, khôi phục): điền lại ghi chú app đã đọc được, kẻo lần đọc sau coi là người học xóa nó.
   return `${own}\n${NOTES}\n${existing === null && saved ? `${saved}\n` : ""}`;
 }
