@@ -70,7 +70,8 @@ async function archiveText(name: string, bytes: Uint8Array, det: Detected, signa
   return out.join("\n\n");
 }
 
-async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string> {
+/** Chữ lấy được; cut: trình đọc đã tự bỏ bớt phần sau (bảng tính quá số hàng đọc). */
+async function parse(name: string, bytes: Uint8Array, det: Detected, signal?: AbortSignal): Promise<string | { text: string; cut: boolean }> {
   switch (det.format) {
     case "pdf": return pdfText(bytes);
     // mammoth và SheetJS tự giải nén trọn mọi phần vào bộ nhớ: kiểm cỡ giải nén thật trước (chống bom nén).
@@ -107,8 +108,11 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
   if (det.kind === "image") throw new MaterialError(`${name} là ảnh, cần AI chép lại thành chữ.`);
   if (det.format === "media") throw new MaterialError(`${name} là âm thanh/video, cần chép lời.`);
   let raw: string;
+  let cut = false;
   try {
-    raw = await parse(name, bytes, det, opts.signal);
+    const out = await parse(name, bytes, det, opts.signal);
+    if (typeof out === "string") raw = out;
+    else ({ text: raw, cut } = out);
   } catch (e) {
     if (e instanceof MaterialError || (e as Error).name === "AbortError") throw e;
     throw new MaterialError(`Không đọc được ${det.label} ${name}: ${(e as Error).message ?? e}`.replace(/\s+/g, " "));
@@ -116,8 +120,8 @@ export async function extractText(name: string, bytes: Uint8Array, opts: Extract
   // NFC: chữ Việt dựng sẵn. Bảng mã cũ (Windows-1258) và file từ macOS dùng dấu tổ hợp, làm lệch việc tìm đoạn liên quan.
   const text = raw.normalize("NFC").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!text) throw new MaterialError(`Không lấy được chữ từ ${name}.`);
-  const truncated = text.length > MAX_MATERIAL_CHARS;
-  return { kind: det.kind, text: truncated ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated };
+  const long = text.length > MAX_MATERIAL_CHARS;
+  return { kind: det.kind, text: long ? text.slice(0, MAX_MATERIAL_CHARS) : text, truncated: long || cut };
 }
 
 const CHUNK = 1200;

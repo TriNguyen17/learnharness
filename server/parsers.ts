@@ -496,10 +496,23 @@ export function pptText(bytes: Uint8Array): string {
 
 // ——— Bảng tính (xlsx, xlsm, xlsb, xls, ods, fods, Numbers, Excel XML…) ———
 
-/** Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). */
-export function sheetText(bytes: Uint8Array): string {
+const SHEET_ROWS = 20_000;
+
+/**
+ * Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). cut: có trang
+ * dài hơn SHEET_ROWS hàng và đã bị cắt (SheetJS giữ vùng gốc ở "!fullref").
+ */
+export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
   // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ.
-  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: 20_000, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: SHEET_ROWS, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+  const cut = wb.SheetNames.some((name) => {
+    const full = wb.Sheets[name]["!fullref"];
+    return !!full && XLSX.utils.decode_range(full).e.r >= SHEET_ROWS;
+  });
+  return { text: sheetLines(wb), cut };
+}
+
+function sheetLines(wb: XLSX.WorkBook): string {
   return wb.SheetNames.map((name) => {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false, defval: "" });
     const lines = rows

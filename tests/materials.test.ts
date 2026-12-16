@@ -251,3 +251,17 @@ test("an old HTML page with named entities for Vietnamese letters and punctuatio
   // Tên không có (hay sai hoa thường) thì để nguyên.
   expect(htmlToText("<p>&AGRAVE; &foo;</p>")).toBe("&AGRAVE; &foo;\n\n");
 });
+
+test("a spreadsheet longer than the 20,000 rows read is marked truncated; one that fits is not", async () => {
+  const XLSX = await import("xlsx");
+  const book = (rows: number) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: rows }, (_, i) => [i + 1])), "Dữ liệu");
+    return new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  };
+  const long = await extractText("bang.xlsx", book(25_000));
+  expect(long.truncated).toBe(true);
+  expect(long.text).toContain("\n20000");
+  expect(long.text).not.toContain("\n20001");
+  expect((await extractText("bang.xlsx", book(20_000))).truncated).toBe(false);
+}, 60_000);
