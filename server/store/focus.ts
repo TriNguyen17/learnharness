@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 
 export const FocusInput = z.strictObject({
   sessionId: z.string().nullable(),
@@ -14,7 +14,7 @@ const File = z.strictObject({ version: z.literal(1), entries: z.array(Entry) });
 /** Nhật ký các phiên tập trung đã xong, lưu ở <dir>/focus.json; chỉ giữ 400 phiên gần nhất. */
 export class FocusStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(dir: string) {
     this.path = join(dir, "focus.json");
   }
@@ -22,13 +22,11 @@ export class FocusStore {
     return (await readJson(this.path, File))?.entries ?? [];
   }
   add(i: z.infer<typeof FocusInput>): Promise<FocusEntry> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       const entries = await this.all();
       const e: FocusEntry = { ...i, at: new Date().toISOString() };
       await writeJsonAtomic(this.path, { version: 1, entries: [...entries, e].slice(-400) });
       return e;
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 }

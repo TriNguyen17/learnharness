@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { Question, type Session } from "../../shared/schemas";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 
 export const MAX_REPORT_NOTE = 2000;
 const REPORTABLE = ["explanation", "teacher_reply", "coach", "question"] as const;
@@ -49,7 +49,7 @@ export function snapshot(s: Session, eventId: string): Pick<Report, "eventType" 
 /** Các lần báo sai, lưu ở <dir>/reports.json; ghi tuần tự. */
 export class ReportStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(dir: string) {
     this.path = join(dir, "reports.json");
   }
@@ -57,11 +57,9 @@ export class ReportStore {
     return (await readJson(this.path, File))?.reports ?? [];
   }
   add(r: Report): Promise<Report> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       await writeJsonAtomic(this.path, { version: 1, reports: [...(await this.all()), r] });
       return r;
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 }

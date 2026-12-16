@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { dataDir, readJson, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
+import { dataDir, readJson, serial, StoreError, writeJsonAtomic, writeTextAtomic } from "../server/store/files";
 import { loadMaterialTexts, saveMaterialText } from "../server/store/materials";
 import { loadProfile, saveProfile, updateProfile } from "../server/store/profile";
 import { SessionStore, summarize } from "../server/store/sessions";
@@ -226,4 +226,19 @@ test.skipIf(asRoot)("R40b-35: one session file that cannot be read (not corrupt)
   await chmod(join(dir, "sessions", "s1.json"), 0o000);
   await expect(new SessionStore(dir).all()).rejects.toThrow();
   await chmod(join(dir, "sessions", "s1.json"), 0o644);
+});
+
+test("serial runs a store's operations one after another, in call order, and a failed one does not block the next", async () => {
+  const queue = serial();
+  const log: string[] = [];
+  const op = (name: string, ms: number, fail = false) => queue(async () => {
+    log.push(`${name}+`);
+    await new Promise((r) => setTimeout(r, ms));
+    log.push(`${name}-`);
+    if (fail) throw new Error(name);
+    return name;
+  });
+  const results = await Promise.allSettled([op("a", 20), op("b", 5, true), op("c", 1)]);
+  expect(log).toEqual(["a+", "a-", "b+", "b-", "c+", "c-"]);
+  expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
 });

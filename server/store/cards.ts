@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { newSrs, rateSrs, type Rating, type Srs } from "../srs";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 
 const SrsSchema = z.strictObject({
   due: z.string(), stability: z.number(), difficulty: z.number(), scheduled_days: z.number(), reps: z.number(), lapses: z.number(),
@@ -52,7 +52,7 @@ export class ReviewConflict extends Error {
 /** Thẻ ôn do người học tự viết, lưu ở <dir>/cards.json; ghi tuần tự. */
 export class CardStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(dir: string) {
     this.path = join(dir, "cards.json");
   }
@@ -62,14 +62,12 @@ export class CardStore {
   }
 
   private change<T>(fn: (cards: Card[]) => T | Promise<T>): Promise<T> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       const cards = await this.all();
       const out = await fn(cards);
       await writeJsonAtomic(this.path, { version: 1, cards });
       return out;
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 
   /**

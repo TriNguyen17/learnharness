@@ -16,7 +16,7 @@ import { applyClaimNote, claimResolver, frontmatterId, notesHeadingGone, noteStr
 import { MARKER, scanNotes, vaultMarker, writeProfile, writeRenamed } from "./obsidian-files";
 import type { Exporter } from "./orchestrator";
 import type { CardStore } from "./store/cards";
-import { readJson, writeJsonAtomic } from "./store/files";
+import { readJson, serial, writeJsonAtomic } from "./store/files";
 import type { GraphStore } from "./store/graph";
 
 /**
@@ -87,7 +87,8 @@ export type SyncStatus = {
 };
 
 export class ObsidianSync implements Exporter {
-  private queue: Promise<unknown> = Promise.resolve();
+  /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
+  private run = serial();
 
   constructor(private readonly d: {
     dir: string;
@@ -160,12 +161,6 @@ export class ObsidianSync implements Exporter {
     await writeJsonAtomic(join(this.d.dir, SYNC_FILE), st);
   }
 
-  /** Mọi thao tác với vault và file trạng thái chạy nối đuôi nhau. */
-  private run<T>(fn: () => Promise<T>): Promise<T> {
-    const r = this.queue.then(fn);
-    this.queue = r.catch(() => {});
-    return r;
-  }
 
   /**
    * Ghi note hồ sơ. Kiểm vault trước như mọi lần ghi khác: ổ chưa gắn thì không tạo lại thư mục vault ở chỗ khác, chỉ ghi

@@ -82,3 +82,16 @@ export function withFileLock<T>(path: string, fn: () => Promise<T>): Promise<T> 
   void tail.then(() => { if (fileLocks.get(path) === tail) fileLocks.delete(path); });
   return run;
 }
+
+/**
+ * Hàng đợi riêng của một store: các thao tác đọc–sửa–ghi chạy nối đuôi nhau nên không ghi đè lẫn nhau; một thao tác lỗi không
+ * chặn các thao tác sau.
+ */
+export function serial(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (fn) => {
+    const run = queue.then(fn);
+    queue = run.catch(() => {});
+    return run;
+  };
+}

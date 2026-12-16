@@ -5,7 +5,7 @@ import { MAX_SUBJECT_MATERIALS } from "../../shared/filetypes";
 import { SUBJECT_COLORS, fold } from "../../shared/subjects";
 import { Roadmap } from "../../shared/roadmap";
 import { MaterialMeta, Source } from "../../shared/schemas";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 import { deleteAllMaterials, deleteMaterialText, saveMaterialText } from "./materials";
 
 export { MAX_SUBJECT_MATERIALS };
@@ -52,7 +52,7 @@ const libraryFull = () => new SubjectInputError(`Kho tài liệu của môn tố
 
 export class SubjectStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(private readonly dir: string) {
     this.path = join(dir, "subjects.json");
   }
@@ -63,14 +63,12 @@ export class SubjectStore {
 
   /** Ghi tuần tự: mỗi thay đổi đọc bản mới nhất rồi ghi, không ghi đè lẫn nhau. */
   private change<T>(fn: (f: SubjectsFile) => T): Promise<T> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       const f = await this.load();
       const out = fn(f);
       await writeJsonAtomic(this.path, f);
       return out;
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 
   private static check(f: SubjectsFile, name: string, except?: string) {

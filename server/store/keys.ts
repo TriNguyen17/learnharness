@@ -3,7 +3,7 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { PI_ENGINES, type PiEngineId } from "../engines/pi";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 
 export const KeyProvider = z.enum(Object.keys(PI_ENGINES) as [PiEngineId, ...PiEngineId[]]);
 const KeysFile = z.record(z.string(), z.string());
@@ -11,7 +11,7 @@ const KeysFile = z.record(z.string(), z.string());
 /** Khóa ghi nối đuôi, để hai lần lưu key không đè nhau. */
 export class KeyStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(dir: string) {
     this.path = join(dir, "keys.json");
   }
@@ -32,7 +32,7 @@ export class KeyStore {
 
   /** key null hoặc rỗng là xóa. */
   set(engine: PiEngineId, key: string | null): Promise<void> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       const keys = await this.all();
       const k = key?.trim();
       if (k) keys[engine] = k;
@@ -41,7 +41,5 @@ export class KeyStore {
       // File cũ có thể được tạo trước khi có quyền 600.
       await chmod(this.path, 0o600);
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 }

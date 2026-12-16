@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { GraphData } from "../../shared/graph";
-import { readJson, writeJsonAtomic } from "./files";
+import { readJson, writeJsonAtomic, serial } from "./files";
 
 const Claim = z.strictObject({
   id: z.string(),
@@ -28,7 +28,7 @@ const GraphFile = z.strictObject({
 /** Đồ thị tri thức chung của mọi buổi học, lưu ở <dir>/graph.json; ghi tuần tự. */
 export class GraphStore {
   private readonly path: string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue = serial();
   constructor(dir: string) {
     this.path = join(dir, "graph.json");
   }
@@ -39,12 +39,10 @@ export class GraphStore {
 
   /** Đọc bản mới nhất, đổi, rồi ghi; fn trả đồ thị mới và giá trị cần trả ra. */
   change<T>(fn: (g: GraphData) => { graph: GraphData; out: T }): Promise<T> {
-    const run = this.queue.then(async () => {
+    return this.queue(async () => {
       const { graph, out } = fn(await this.load());
       await writeJsonAtomic(this.path, graph);
       return out;
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 }
