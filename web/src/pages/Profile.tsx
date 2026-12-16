@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Textarea } from "../components/ui/field";
 import { CONFIDENCE, DIMENSION } from "../labels";
 import { Experiments } from "../components/Experiments";
-import { go } from "../router";
+import { go, useLeaveGuard } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
   const needMore = `Cần ít nhất ${MIN_CALIBRATION} câu đã chấm để nhận xét.`;
@@ -128,6 +128,11 @@ export function Profile() {
       setBusy(null);
     }
   };
+
+  // So với bản đã lưu (không theo cờ "đã lưu"): sửa rồi sửa lại như cũ thì không hỏi.
+  const lines = (x: string) => x.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+  const unsaved = !!profile && (summary !== profile.summary || lines(adjust) !== profile.teachingAdjustments.join("\n"));
+  useLeaveGuard(unsaved, "Hồ sơ có thay đổi chưa lưu. Rời trang thì mất các thay đổi đó.");
 
   const groups = new Map<ProfileDimension, LearnerProfile["traits"]>();
   for (const t of profile?.traits ?? []) groups.set(t.dimension, [...(groups.get(t.dimension) ?? []), t]);

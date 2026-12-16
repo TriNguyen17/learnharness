@@ -29,3 +29,12 @@ await new SessionStore(dir).save(makeSession({
   ],
   createdAt: at, updatedAt: at,
 }));
+// Buổi học đang chờ duyệt lộ trình: ô "Muốn sửa gì" của bước duyệt.
+await new SessionStore(dir).save(makeSession({
+  id: "e2e-plan", title: "Tích phân (e2e)", phase: "plan", planAccepted: false,
+  plan: {
+    message: "m", bigPicture: "b", metalearning: { why: "w", concepts: [], facts: [], procedures: [], how: "h" },
+    nodes: [{ id: "n1", title: "Diện tích dưới đường cong", summary: "s", dependsOn: [] }],
+  },
+  createdAt: at, updatedAt: at,
+}));

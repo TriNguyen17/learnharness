@@ -1,5 +1,6 @@
 import { Bot, CheckCircle2, Database, FileCode2, Library, Loader2, Network, Power, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { useLeaveGuard } from "../router";
 import { useEffect, useRef, useState } from "react";
 import type { Effort, EngineId, MethodId, RoleName, Settings as SettingsT } from "../../../shared/schemas";
 import type { MethodCard } from "../../../server/methods/catalog";
@@ -137,6 +138,7 @@ export function Settings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty, "Cài đặt có thay đổi chưa lưu. Rời trang thì mất các thay đổi đó.");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<Record<EngineId, string[]>>({ claude: [], gemini: [] });

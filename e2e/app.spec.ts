@@ -133,3 +133,42 @@ test("selecting text by dragging from a field out onto the backdrop keeps the ca
   await page.mouse.click(5, 5);
   await expect(dialog).toBeHidden();
 });
+
+test("text typed in the new-session bar, the plan feedback box and a card recall survives leaving the page and coming back", async ({ page, request }) => {
+  const away = async (hash: string) => {
+    await page.evaluate(() => { location.hash = "#/overview"; });
+    await page.waitForTimeout(300);
+    await page.evaluate((h) => { location.hash = h; }, hash);
+  };
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Bạn muốn học gì?" }).fill("Học đạo hàm từ đầu");
+  await away("#/");
+  await expect(page.getByRole("textbox", { name: "Bạn muốn học gì?" })).toHaveValue("Học đạo hàm từ đầu");
+
+  await page.goto("/#/s/e2e-plan");
+  const feedback = page.getByPlaceholder("Muốn sửa gì thì viết ở đây", { exact: false });
+  await feedback.fill("Thêm ví dụ về vận tốc");
+  await away("#/s/e2e-plan");
+  await expect(feedback).toHaveValue("Thêm ví dụ về vận tốc");
+
+  await request.post("/api/cards", { data: { front: "Đạo hàm là gì?", back: "Giới hạn của tỉ số", kind: "basic", claimId: null, sessionId: null, subjectId: null } });
+  await page.goto("/#/review");
+  const recall = page.getByPlaceholder("Thử nhớ lại", { exact: false });
+  await recall.fill("Là độ dốc tại một điểm");
+  await away("#/review");
+  await expect(recall).toHaveValue("Là độ dốc tại một điểm");
+});
+
+test("leaving Settings with unsaved changes asks first; cancelling keeps the page and the change", async ({ page }) => {
+  await page.goto("/#/settings");
+  const work = page.getByRole("spinbutton", { name: "Số phút học" });
+  await work.fill("45");
+  await page.evaluate(() => { location.hash = "#/cards"; });
+  await expect(page.getByText("Cài đặt có thay đổi chưa lưu", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Hủy" }).click();
+  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(work).toHaveValue("45");
+  await page.evaluate(() => { location.hash = "#/cards"; });
+  await page.getByRole("button", { name: "Rời trang" }).click();
+  await expect(page).toHaveURL(/#\/cards$/);
+});
