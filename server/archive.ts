@@ -16,7 +16,7 @@ export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
  * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: bảng
  * số tốn khoảng 4–5 MB RAM mỗi MB giải nén (160 MB: 0,7 GB, 2,2 giây). Bảng nhiều chữ tốn hơn nhiều, vì SheetJS đọc trọn bảng
  * chuỗi dùng chung (sharedStrings.xml) dù chỉ lấy 20.000 hàng: khoảng 14 MB RAM mỗi MB (95 MB: 1,4 GB, 6 giây), nên phần đó có
- * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây). Trần đó áp cho mọi phần trừ trang tính (cả content.xml của ODS, chứa trọn bảng), hình và những phần SheetJS không đọc (pivot, đối tượng nhúng, biểu đồ): .xlsb để bảng
+ * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây). Trần đó áp cho mọi phần trừ trang tính (cả content.xml của ODS, chứa trọn bảng), hình và những phần SheetJS không đọc (pivot, Power Pivot, đối tượng nhúng, biểu đồ): .xlsb để bảng
  * chuỗi ở sharedStrings.bin, và file có thể đặt tên phần khác (SheetJS tìm theo kiểu nội dung, không theo tên).
  */
 export const MAX_SHEET_BYTES = 200 * 1024 * 1024;

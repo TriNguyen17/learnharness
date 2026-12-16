@@ -318,6 +318,9 @@ test("a real spreadsheet that unpacks past the 100 MB archive limit is still rea
   const pivot = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
   pivot.file("xl/pivotCache/pivotCacheRecords1.xml", " ".repeat(60 * 1024 * 1024), { compression: "DEFLATE" });
   expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
+  // Dữ liệu Power Pivot (xl/model/item.data) SheetJS cũng không đọc.
+  pivot.file("xl/model/item.data", new Uint8Array(60 * 1024 * 1024), { compression: "DEFLATE" });
+  expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
   // ODS để cả bảng trong content.xml ở gốc, như trang tính của xlsx: chỉ chịu trần tổng 200 MB.
   const ods = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "ods" }) as Buffer);
   ods.file("content.xml", `${await ods.file("content.xml")?.async("string") ?? ""}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
