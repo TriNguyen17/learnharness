@@ -40,14 +40,15 @@ type Listed = { name: string; size: number | null; encrypted?: boolean };
 
 /**
  * Chọn file theo thứ tự tên, trong các giới hạn. Cỡ chưa biết (một số kiểu nén không ghi cỡ) tính phỏng gấp 10 lần
- * cỡ file nén; lúc giải nén vẫn đếm byte thật và dừng ở trần.
+ * cỡ file nén; lúc giải nén vẫn đếm byte thật và dừng ở trần. File nén một luồng (.bz2) thì không đoán: chỉ có một file,
+ * giải nén ra stdout có đếm byte, nên trần được giữ mà không bỏ nhầm file hợp lệ nén tốt hơn 10 lần.
  */
 function choose(list: Listed[], packed: number, l: Limits): { take: Listed[]; skipped: string[] } {
   const take: Listed[] = [];
   const skipped: string[] = [];
   let total = 0;
   for (const f of list.filter((x) => !hidden(x.name)).sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true }))) {
-    const size = f.size ?? packed * 10;
+    const size = f.size ?? (list.length === 1 ? 0 : packed * 10);
     if (f.encrypted) skipped.push(`${f.name} (có mật khẩu)`);
     else if (take.length >= MAX_ARCHIVE_ENTRIES || size > limitFor(f.name, l) || total + size > l.total) skipped.push(f.name);
     else {
@@ -257,8 +258,9 @@ async function streamOut(SevenZip: typeof import("7z-wasm").default, bytes: Uint
   let at = 0;
   let total = 0;
   let over = false;
+  const err: string[] = [];
   const z = await SevenZip({
-    print: () => {}, printErr: () => {}, stdin: () => null as unknown as number,
+    print: () => {}, printErr: (line) => err.push(line), stdin: () => null as unknown as number,
     stdout: (c: number) => {
       if (++total > max) {
         over = true;
@@ -281,7 +283,9 @@ async function streamOut(SevenZip: typeof import("7z-wasm").default, bytes: Uint
     code = 2;
   }
   if (over) return "too-big";
-  if (code >= 2) return null;
+  // Byte thừa sau phần nén (đệm số 0 khi chép qua băng hay máy chủ): 7-Zip báo lỗi nhưng dữ liệu đã giải nén đủ. Lỗi khác là hỏng.
+  const trailingOnly = err.some((e) => /^ERROR:/.test(e)) && err.every((e) => !/^ERROR:/.test(e) || /data after the end of the payload/i.test(e));
+  if (code >= 2 && !(trailingOnly && total > 0)) return null;
   parts.push(buf.subarray(0, at));
   return new Uint8Array(Buffer.concat(parts));
 }

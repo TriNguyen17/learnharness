@@ -63,3 +63,23 @@ test("a 7-Zip child process that cannot be started fails that archive instead of
     process.execPath = real;
   }
 });
+
+test("a .gz with zero padding after its end is still read, and a valid .bz2 of an unknown unpacked size is read rather than skipped on a guessed size", async () => {
+  const { gzipSync } = await import("node:zlib");
+  const text = "Bài học về đạo hàm.\n".repeat(400);
+  const gz = new Uint8Array(Buffer.concat([gzipSync(text), Buffer.alloc(512)]));
+  const r = await sevenZipEntries(gz, "bai.txt.gz");
+  expect(r.skipped).toEqual([]);
+  expect(new TextDecoder().decode(r.entries[0].data)).toBe(text);
+  // Bị hỏng thật (cắt giữa chừng) thì vẫn báo không giải nén được.
+  const cut = await sevenZipEntries(gzipSync(text).subarray(0, 60), "bai.txt.gz");
+  expect(cut.entries).toEqual([]);
+  // .bz2 không ghi cỡ: 2 KB nén, 200 KB chữ, trần 100 KB một file. Đoán "gấp 10 lần" cỡ nén thì không vượt; đếm thật thì vượt.
+  const { execFileSync } = await import("node:child_process");
+  const words = Array.from({ length: 30_000 }, (_, i) => `tu${(i * 7919) % 1000}`).join(" ");
+  const bz = new Uint8Array(execFileSync("bzip2", ["-c"], { input: words }));
+  const small = { entry: 10 * bz.length, total: 10 * bz.length };
+  const ok = await sevenZipEntries(bz, "bai.txt.bz2", { entry: words.length + 10, total: words.length + 10 });
+  expect(new TextDecoder().decode(ok.entries[0].data)).toBe(words);
+  expect((await sevenZipEntries(bz, "bai.txt.bz2", small)).skipped).toEqual(["bai.txt (giải nén ra quá lớn)"]);
+}, 60_000);
