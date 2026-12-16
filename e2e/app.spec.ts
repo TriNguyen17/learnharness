@@ -115,3 +115,21 @@ test("a card's late AI feedback or late save never lands in the card opened afte
   await page.keyboard.press("Escape");
   await expect(page.getByText("Thẻ B")).toBeVisible();
 });
+
+test("selecting text by dragging from a field out onto the backdrop keeps the card editor open", async ({ page }) => {
+  await page.goto("/#/cards");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Viết thẻ" }).first().click();
+  const front = dialog.getByLabel("Mặt trước");
+  await front.fill("Vì sao độ dốc tại một điểm phải lấy giới hạn?");
+  const box = (await front.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 10, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(5, 5, { steps: 5 });
+  await page.mouse.up();
+  await expect(front).toHaveValue("Vì sao độ dốc tại một điểm phải lấy giới hạn?");
+  await expect(dialog).toBeVisible();
+  // Bấm hẳn vào nền (nhấn và nhả đều ở đó) thì vẫn đóng như trước.
+  await page.mouse.click(5, 5);
+  await expect(dialog).toBeHidden();
+});

@@ -7,6 +7,7 @@ import { ErrorNote } from "./ErrorNote";
 import { InlineMarkdown } from "./Markdown";
 import { Button } from "./ui/button";
 import { Label, Textarea } from "./ui/field";
+import { useBackdropClose } from "../lib/backdrop";
 
 /**
  * Viết hoặc sửa một thẻ ôn. Người học tự viết (diễn đạt lại là một phần của việc học);
@@ -21,6 +22,7 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
   onSaved: (c: Card, current: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropClose(onClose);
   const [front, setFront] = useState("");
   const [back, setBack] = useState("");
   const [kind, setKind] = useState<"basic" | "reinvent">("basic");
@@ -74,7 +76,7 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
   };
 
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}
+    <dialog ref={ref} onClose={onClose} {...backdrop}
       className="m-auto w-[560px] rounded-xl border border-line-strong bg-surface p-0 text-text shadow-[0_30px_80px_-20px_#000] backdrop:bg-black/60 backdrop:backdrop-blur-[2px]">
       <div className="flex flex-col gap-4 p-5">
         <h2 className="text-[15px] font-semibold">{card ? "Sửa thẻ ôn" : "Viết thẻ ôn"}</h2>
