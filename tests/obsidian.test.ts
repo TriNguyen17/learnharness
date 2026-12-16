@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { isManaged, noteFileName, renderProfileNote, renderSessionNote, splitFrontmatter } from "../server/obsidian";
+import { isManaged, noteFileName, notesHeading, renderProfileNote, renderSessionNote, splitFrontmatter } from "../server/obsidian";
 import { cleanNote } from "../server/importer";
 import type { Assessment, LearnerProfile, Session } from "../shared/schemas";
 import { answer, choiceQ, makeSession, openQ, asRoot } from "./helpers";
@@ -72,6 +72,14 @@ test("a lesson that contains the '## Ghi chú của tôi' heading does not make 
   const again = renderSessionNote(s, mine);
   expect(again).toBe(mine);
   expect(userNotesOf(again)).toBe("Ghi chú tay của tôi.");
+});
+
+test("an old note with a demoted '### Ghi chú của tôi' line in the lesson and a renamed real heading is treated as having no heading, not split at the lesson line", () => {
+  const old = "---\nlh_managed: true\n---\n# Buổi học\n\nCHỮ BÀI GIẢNG đầu\n\n### Ghi chú của tôi\n\nCHỮ BÀI GIẢNG sau\n\n## Ghi chú của tôi:\n\nGhi chú tay.\n";
+  expect(notesHeading(old)).toBeNull();
+  expect(userNotesOf(old)).toBeNull();
+  // Một dòng nới lỏng duy nhất vẫn là tiêu đề của người học.
+  expect(userNotesOf("---\nlh_managed: true\n---\n# Buổi học\n\n## Ghi chú của tôi:\n\nGhi chú tay.\n")).toBe("Ghi chú tay.");
 });
 
 test("an empty front matter block ends at its own closing line, not at a horizontal rule further down", () => {

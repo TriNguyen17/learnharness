@@ -40,10 +40,12 @@ const NOTES_LOOSE = /^[ \t]*#{1,6}[ \t]*ghi chú của tôi[ \t]*[:.!?…]*[ \t]
 
 /**
  * Dòng tiêu đề phần ghi chú của người học; null nếu không có. Ưu tiên đúng dòng app ghi: note cũ có thể còn dòng
- * "### Ghi chú của tôi" (bản cũ hạ cấp dòng đó trong bài giảng) nằm phía trên tiêu đề thật.
+ * "### Ghi chú của tôi" (bản cũ hạ cấp dòng đó trong bài giảng) nằm phía trên tiêu đề thật. Không có dòng đúng hẳn mà có
+ * nhiều dòng gần giống thì không đoán (null): đoán nhầm dòng trong bài giảng là coi chữ bài giảng là ghi chú.
  */
 export function notesHeading(text: string): { start: number; end: number } | null {
-  const m = NOTES_EXACT.exec(text) ?? NOTES_LOOSE.exec(text);
+  const loose = NOTES_EXACT.test(text) ? [] : [...text.matchAll(new RegExp(NOTES_LOOSE.source, "gimu"))];
+  const m = NOTES_EXACT.exec(text) ?? (loose.length === 1 ? loose[0] : null);
   return m ? { start: m.index, end: m.index + m[0].length } : null;
 }
 /** Vị trí phần người học tự viết trong một note do app tạo, -1 nếu không có. */
