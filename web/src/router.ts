@@ -71,6 +71,7 @@ export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseHash(window.location.hash));
   useEffect(() => {
     let current = window.location.hash;
+    let asking = false;
     const on = () => {
       const next = window.location.hash;
       if (next === current) return;
@@ -81,9 +82,15 @@ export function useRoute(): Route {
         setRoute(parseHash(next));
         return;
       }
-      // Ở lại trang cũ (thay địa chỉ, không thêm mục lịch sử) rồi mới hỏi; đồng ý thì đi tiếp.
+      // Ở lại trang cũ (thay địa chỉ, không thêm mục lịch sử) rồi mới hỏi; đồng ý thì đi tiếp. Đang hỏi rồi (bấm Back hai lần)
+      // thì chỉ giữ trang cũ, không mở hộp thứ hai.
       history.replaceState(null, "", current || "#/");
-      void askConfirm(g.message, { confirmLabel: "Rời trang" }).then((ok) => { if (ok) goApproved(next); });
+      if (asking) return;
+      asking = true;
+      void askConfirm(g.message, { confirmLabel: "Rời trang" }).then((ok) => {
+        asking = false;
+        if (ok) goApproved(next);
+      });
     };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);

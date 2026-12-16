@@ -271,3 +271,19 @@ test("with unsaved profile edits, 'Phỏng vấn lại' asks before starting an 
   await save.click();
   await expect(page.getByText("Đã lưu", { exact: true })).toBeVisible();
 });
+
+test("leaving Settings twice in a row with unsaved changes asks once, not with two stacked dialogs", async ({ page }) => {
+  await page.goto("/#/settings");
+  await page.getByRole("spinbutton", { name: "Số phút học" }).fill("45");
+  await page.evaluate(async () => {
+    location.hash = "#/cards";
+    await new Promise((r) => setTimeout(r, 50));
+    location.hash = "#/overview";
+  });
+  await expect(page.getByText("Cài đặt có thay đổi chưa lưu", { exact: false })).toHaveCount(1);
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Cài đặt có thay đổi chưa lưu", { exact: false })).toHaveCount(1);
+  await page.getByRole("button", { name: "Hủy" }).click();
+  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(page.getByText("Cài đặt có thay đổi chưa lưu", { exact: false })).toHaveCount(0);
+});
