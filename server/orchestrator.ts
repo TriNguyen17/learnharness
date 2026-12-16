@@ -309,7 +309,7 @@ export class Orchestrator {
     const goal = `Ôn lại: ${root.goal}`;
     const now = this.now();
     let s = this.blank("learn", goal.length > 80 ? `${goal.slice(0, 79)}…` : goal, now, {
-      goal, context: root.context, goalType: "review", reviewOf: root.id, phase: "probe",
+      goal, context: root.context, goalType: "review", reviewOf: root.id, gradeByProbe: true, phase: "probe",
     });
     s = this.push(s, [{ type: "goal", goal, context: s.context, goalType: "review" }]);
     for (const m of await loadMaterialTexts(this.d.dir, root.id, root.materials)) {
@@ -1176,7 +1176,7 @@ export class Orchestrator {
 
   private blank(kind: Session["kind"], title: string, now: string, over: Partial<Session>): Session {
     return {
-      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
+      id: this.newId(), kind, title, createdAt: now, updatedAt: now, goal: "", context: "", goalType: "deep", reviewOf: null, gradeByProbe: false, completedAt: null, graphedAt: null, graphedThrough: null, researchStartedAt: null, practice: null, sources: [], roadmapItemId: null, phase: "probe",
       learnerModel: "", probeSummary: null, materials: [], assessment: null, plan: null, planAccepted: false, currentNodeId: null,
       completedNodeIds: [], pending: null, openQuestions: [], unreadMessages: [], events: [], turn: { ...IDLE }, usage: [], modelOverride: null, ...over,
     };

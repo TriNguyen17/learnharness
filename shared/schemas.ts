@@ -385,6 +385,11 @@ export const Session = z.strictObject({
   modelOverride: SessionModel.nullable().default(null),
   /** Buổi gốc của chuỗi ôn tập; null nếu đây không phải buổi ôn. File cũ không có trường này → null. */
   reviewOf: z.string().nullable().default(null),
+  /**
+   * Buổi ôn chấm theo câu dò (xem reviewAccuracy). Chỉ buổi ôn tạo từ bản có cách chấm này mới có; buổi cũ (false) chấm như trước,
+   * vì lịch ôn được tính lại từ lịch sử mỗi lần mở app: đổi cách chấm buổi đã xong sẽ làm xô lệch lịch đang có.
+   */
+  gradeByProbe: z.boolean().default(false),
   /** Lúc buổi chuyển sang "xong", ghi một lần. Lịch ôn tính từ đây, không trôi theo các thao tác sau đó (ghi đồ thị, minh họa…). */
   completedAt: z.string().nullable().default(null),
   /** Lúc đã ghi buổi này vào đồ thị tri thức; null nếu chưa. */

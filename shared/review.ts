@@ -20,23 +20,24 @@ export type ReviewItem = {
 };
 
 /**
- * % đúng (làm tròn) trên các câu dò đã chấm: câu dò là lần tự nhớ lại trước khi được giảng lại. Câu kiểm tra đến ngay sau bài
- * giảng lại nên dễ đúng; chỉ dùng chúng khi buổi ôn không có câu dò nào được chấm. null nếu không có câu nào được chấm.
- * Câu đoán trước (predict) là kiểm tra trước khi học, sai là bình thường: không bao giờ tính.
+ * % đúng (làm tròn) của buổi ôn; null nếu không có câu nào được chấm. Câu đoán trước (predict) là kiểm tra trước khi học, sai là
+ * bình thường: không bao giờ tính.
+ * Buổi ôn mới (gradeByProbe): chỉ tính câu dò, lần tự nhớ lại trước khi được giảng lại. Câu kiểm tra đến ngay sau bài giảng lại
+ * nên dễ đúng; chỉ dùng chúng khi không có câu dò nào được chấm. Buổi ôn cũ: câu dò và câu kiểm tra tính chung, như lúc chấm.
  */
 export function reviewAccuracy(s: Session): number | null {
   const role = new Map<string, string>();
   for (const e of s.events) if (e.type === "question") role.set(e.question.id, e.role);
-  const score = (r: string) => {
+  const score = (roles: string[]) => {
     let n = 0, right = 0;
     for (const e of s.events) {
-      if (e.type !== "answer" || e.correct === null || role.get(e.answer.questionId) !== r) continue;
+      if (e.type !== "answer" || e.correct === null || !roles.includes(role.get(e.answer.questionId) ?? "")) continue;
       n++;
       if (e.correct) right++;
     }
     return n ? Math.round((right / n) * 100) : null;
   };
-  return score("probe") ?? score("check");
+  return s.gradeByProbe ? score(["probe"]) ?? score(["check"]) : score(["probe", "check"]);
 }
 
 const addDays = (iso: string, d: number) => new Date(Date.parse(iso) + d * 86_400_000).toISOString();
