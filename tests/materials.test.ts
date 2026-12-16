@@ -346,6 +346,21 @@ test("a stray quote in a tag (width=\"10\"\", title=it's) is an ordinary charact
   expect(Date.now() - t).toBeLessThan(2000);
 });
 
+test("a comment that mentions <script> or <style> without closing it drops nothing after it, and odd tags never make htmlToText slow or overflow the stack", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText('<p>Dau</p><!-- <script src="a.js"> --><p>Noi dung</p><script>x()</script><p>Cuoi</p>')).toBe("Dau\n\nNoi dung\n\nCuoi\n\n");
+  expect(htmlToText("<p>Dau</p><!-- phan <style> rieng --><p>Noi dung chinh</p><style>p{}</style><p>Cuoi</p>")).toBe("Dau\n\nNoi dung chinh\n\nCuoi\n\n");
+  expect(htmlToText('<script>var s="<!--";</script><p>Sau</p><!-- c --><p>Cuoi</p>')).toBe("Sau\n\nCuoi\n\n");
+  // Chữ "<" thường và thẻ không đóng ở cuối trang vẫn giữ chữ.
+  expect(htmlToText("<p>a < b và c <= d</p><b")).toBe("a < b và c <= d\n\n<b");
+  expect(htmlToText("<p>&lt;tag&gt; viết sẵn</p>")).toBe("<tag> viết sẵn\n\n");
+  const inputs = ['<a x="" y="'.repeat(40_000), '<td x="" y="'.repeat(40_000), '</script x="'.repeat(40_000), "<script></scriptx".repeat(40_000), "<!--<script>".repeat(40_000)];
+  const t = Date.now();
+  for (const x of inputs) htmlToText(x);
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect(htmlToText(`<a ${"b".repeat(9_000_000)}`).length).toBeGreaterThan(8_000_000);
+}, 30_000);
+
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");

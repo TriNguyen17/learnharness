@@ -95,46 +95,119 @@ function dropTrailingCells(line: string): string {
   }
 }
 
-/**
- * Phần thuộc tính của một thẻ, tới ">". Ngoặc chỉ mở giá trị khi đứng ngay sau "=" (có thể cách bằng khoảng trắng), như trình
- * duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn ngoặc thừa ở chỗ khác (width="10"",
- * title=it's) là ký tự thường, không nuốt chữ sau thẻ. Ngoài ngoặc không nhận "<", nên một "<" không đóng (như "a < b") không
- * quét tới cuối trang cho mỗi lần thử. Mỗi vòng lặp chỉ một ký tự hay một giá trị, và "=" trước ngoặc chỉ đi được một nhánh,
- * nên thẻ không khớp không bị thử lại theo cấp số mũ.
- */
-const ATTRS = String.raw`(?:[^<>"'=]|=(?![ \t\n\r\f]*["'])|=[ \t\n\r\f]*"[^"]*"|=[ \t\n\r\f]*'[^']*'|["'])*>`;
+/** Số dấu "<" ">" tối đa trong các giá trị có ngoặc của một thẻ; quá thì thẻ đọc theo quy tắc đơn giản (xem tagEnd). */
+const TAG_BRACKETS = 32;
+const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 
 /**
- * Bỏ chú thích <!-- … -->; chú thích không đóng thì để nguyên. "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt. Tìm
- * bằng indexOf nên chạy tuyến tính.
+ * Vị trí ngay sau ">" của thẻ bắt đầu ở i (h[i] là "<"); -1 nếu đó không phải thẻ. Ngoặc chỉ mở giá trị khi đứng ngay sau "="
+ * (có thể cách bằng khoảng trắng), như trình duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn
+ * ngoặc thừa ở chỗ khác (width="10"", title=it's) là ký tự thường. Ngoài ngoặc gặp "<" là không phải thẻ. Ngoặc không đóng, hay
+ * quá TAG_BRACKETS dấu "<" ">" trong ngoặc: bỏ qua ngoặc, thẻ dừng ở ">" đầu tiên (như "<[^<>]+>"). Nhờ vậy mỗi lần thử chỉ quét
+ * tới vài chục dấu "<" ">" phía sau, nên cả trang chạy tuyến tính dù thẻ hỏng kiểu gì.
  */
-function dropComments(h: string): string {
-  const out: string[] = [];
-  let at = 0;
-  for (;;) {
-    const s = h.indexOf("<!--", at);
-    if (s < 0) break;
-    const empty = h.startsWith(">", s + 4) ? 5 : h.startsWith("->", s + 4) ? 6 : 0;
-    const e = empty ? s + empty - 3 : h.indexOf("-->", s + 4);
-    if (e < 0) break;
-    out.push(h.slice(at, s));
-    at = e + 3;
+function tagEnd(h: string, i: number): number {
+  let brackets = 0;
+  let afterEq = false;
+  for (let j = i + 1; j < h.length; j++) {
+    const c = h.charCodeAt(j);
+    if (c === 62) return j + 1; // >
+    if (c === 60) return -1; // <
+    if ((c === 34 || c === 39) && afterEq) {
+      let k = j + 1;
+      for (; k < h.length && h.charCodeAt(k) !== c; k++) {
+        const x = h.charCodeAt(k);
+        if ((x === 60 || x === 62) && ++brackets > TAG_BRACKETS) break;
+      }
+      if (k >= h.length || h.charCodeAt(k) !== c) return plainTagEnd(h, i);
+      j = k;
+      afterEq = false;
+    } else if (c === 61) afterEq = true; // =
+    else if (!isSpace(c)) afterEq = false;
   }
-  out.push(h.slice(at));
+  return plainTagEnd(h, i);
+}
+function plainTagEnd(h: string, i: number): number {
+  for (let j = i + 1; j < h.length; j++) {
+    const c = h.charCodeAt(j);
+    if (c === 62) return j + 1;
+    if (c === 60) return -1;
+  }
+  return -1;
+}
+
+const TAG_NAME = /[A-Za-z][\w:-]*/y;
+
+/**
+ * Một lượt từ trái sang: bỏ chú thích và khối script/style/head (cái nào mở trước thì xét trước: "<!--" trong chuỗi của script
+ * không mở chú thích, "<script>" trong chú thích không mở script), mọi thẻ khác viết lại gọn thành <tên> hay </tên>, bỏ thuộc
+ * tính. Dấu "<" không mở thẻ (như "a < b") thành "&lt;", để các bước sau chỉ gặp thẻ đã viết gọn. Chú thích hay khối không đóng:
+ * bỏ phần mở, giữ chữ phía sau. Vị trí đóng tìm được (hay "không còn") được nhớ, nên không tìm lại từ đầu cho mỗi lần mở.
+ */
+function markup(h: string): string {
+  const lower = h.toLowerCase();
+  const found = new Map<string, { at: number; end: number } | null>();
+  const closing = (key: string, from: number, end: (at: number) => number): { at: number; end: number } | null => {
+    const known = found.get(key);
+    if (known === null || (known && known.at >= from)) return known;
+    for (let at = lower.indexOf(key, from); at >= 0; at = lower.indexOf(key, at + 1)) {
+      const e = end(at);
+      if (e >= 0) {
+        found.set(key, { at, end: e });
+        return { at, end: e };
+      }
+    }
+    found.set(key, null);
+    return null;
+  };
+  // "</script" đóng khối khi ngay sau là khoảng trắng, "/" hay ">", như trình duyệt; thẻ đóng dừng ở ">" kế tiếp.
+  const closeTagEnd = (name: string) => (at: number) => {
+    const c = lower.charCodeAt(at + name.length + 2);
+    return c === 62 || c === 47 || isSpace(c) ? plainTagEnd(h, at) : -1;
+  };
+  const out: string[] = [];
+  const text = (from: number, to: number) => out.push(h.slice(from, to).replace(/</g, "&lt;"));
+  let from = 0;
+  let i = h.indexOf("<");
+  while (i >= 0) {
+    let end = -1;
+    let tag = "";
+    if (h.startsWith("<!--", i)) {
+      // "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt.
+      const c = h.startsWith(">", i + 4) ? { end: i + 5 } : h.startsWith("->", i + 4) ? { end: i + 6 } : closing("-->", i + 4, (at) => at + 3);
+      end = c ? c.end : tagEnd(h, i);
+    } else {
+      const close = h[i + 1] === "/";
+      TAG_NAME.lastIndex = i + (close ? 2 : 1);
+      const name = TAG_NAME.exec(h)?.[0].toLowerCase();
+      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i);
+      if (end >= 0 && name && !close && (name === "script" || name === "style" || name === "head")) {
+        const c = closing(`</${name}`, end, closeTagEnd(name));
+        if (c) end = c.end;
+      } else if (end >= 0 && name) tag = close ? `</${name}>` : `<${name}>`;
+    }
+    if (end < 0) {
+      i = h.indexOf("<", i + 1);
+      continue;
+    }
+    text(from, i);
+    out.push(tag);
+    from = end;
+    i = h.indexOf("<", end);
+  }
+  text(from, h.length);
   return out.join("");
 }
 
 /** Chữ trong HTML/XHTML: bỏ script/style, xuống dòng ở thẻ khối, giải mã entity. */
 export function htmlToText(html: string): string {
-  // Bỏ script/style trước chú thích: "<!--" trong một chuỗi của script không mở chú thích.
-  let h = replaceBlocks(squeeze(html), new RegExp(String.raw`<(script|style|head)\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), () => "");
-  h = dropComments(h);
-  // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng.
-  h = replaceBlocks(h, new RegExp(String.raw`<(t[dh])\b${ATTRS}`, "gi"), (t) => new RegExp(`<\\/${t}\\s*>`, "gi"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, " ").trim()} | `);
+  let h = markup(squeeze(html));
+  // Ô bảng: các đoạn trong ô nối bằng dấu cách, ô cách nhau " | ", mỗi hàng một dòng. Thẻ đã viết gọn (markup): <td>, <br>…
+  h = replaceBlocks(h, /<(t[dh])>/g, (t) => new RegExp(`</${t}>`, "g"), (c) => `${c.replace(/<\/(p|div|li|h[1-6])>|<br>/g, " ").trim()} | `);
   const text = squeeze(decodeEntities(h
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi, "\n\n")
-    .replace(new RegExp(`<(?=[^<>])${ATTRS}`, "g"), "")))
+    .replace(/<br>/g, "\n")
+    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/g, "\n\n")
+    .replace(/<[^<>]*>/g, "")))
     .replace(/[ \t]+\| /g, " | ");
   return text.split("\n").map(dropTrailingCells).join("\n")
     .replace(/[ \t]+\n/g, "\n")
