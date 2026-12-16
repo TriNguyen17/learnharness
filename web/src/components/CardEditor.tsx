@@ -17,7 +17,8 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
   card?: Card | null;
   seed?: { claimId?: string | null; claimText?: string | null; sessionId?: string | null; subjectId?: string | null };
   onClose: () => void;
-  onSaved: (c: Card) => void;
+  /** current false: lần lưu về muộn, sau khi hộp đã đóng hay mở cho thẻ khác; nơi gọi chỉ tải lại, không đóng hộp. */
+  onSaved: (c: Card, current: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [front, setFront] = useState("");
@@ -26,11 +27,15 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
   const [fb, setFb] = useState<{ ok: boolean; issues: string[]; front: string; back: string } | null>(null);
   const [busy, setBusy] = useState<"save" | "ai" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Mỗi lần mở hay đóng hộp là một lượt mới: góp ý hay kết quả lưu của thẻ trước về muộn không được rơi vào thẻ đang viết.
+  const gen = useRef(0);
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
+    if (open !== d.open) gen.current++;
     if (open && !d.open) {
+      setBusy(null);
       setFront(card?.front ?? "");
       setBack(card?.back ?? "");
       setKind(card?.kind ?? "basic");
@@ -42,20 +47,30 @@ export function CardEditor({ open, card, seed, onClose, onSaved }: {
 
   const draft = (): CardDraft => ({ front, back, kind, claimId: card?.claimId ?? seed?.claimId ?? null, sessionId: card?.sessionId ?? seed?.sessionId ?? null, subjectId: card?.subjectId ?? seed?.subjectId ?? null });
   const save = async () => {
+    const my = gen.current;
     setBusy("save");
     setError(null);
     try {
-      onSaved(card ? await api.updateCard(card.id, draft()) : await api.createCard(draft()));
+      const saved = card ? await api.updateCard(card.id, draft()) : await api.createCard(draft());
+      onSaved(saved, my === gen.current);
     } catch (e) {
-      setError((e as Error).message);
+      if (my === gen.current) setError((e as Error).message);
     } finally {
-      setBusy(null);
+      if (my === gen.current) setBusy(null);
     }
   };
   const ask = async () => {
+    const my = gen.current;
     setBusy("ai");
     setError(null);
-    try { setFb(await api.cardFeedback(draft())); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+    try {
+      const r = await api.cardFeedback(draft());
+      if (my === gen.current) setFb(r);
+    } catch (e) {
+      if (my === gen.current) setError((e as Error).message);
+    } finally {
+      if (my === gen.current) setBusy(null);
+    }
   };
 
   return (

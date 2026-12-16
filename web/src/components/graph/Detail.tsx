@@ -98,7 +98,7 @@ export function Detail({ c, g, onPick, sessions, colorOf, subjectName, vault }: 
         <Button variant="primary" size="sm" onClick={async () => { try { go(`/s/${(await api.practice({ claimIds: [c.id] })).id}`); } catch (e) { setErr((e as Error).message); } }}><Dumbbell />Luyện mệnh đề này</Button>
         <Button size="sm" onClick={() => setWriting(true)}><Layers3 />Viết thẻ</Button>
       </div>
-      <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); libraryChanged(); }} />
+      <CardEditor open={writing} seed={{ claimId: c.id, claimText: c.text, subjectId: c.subjectId }} onClose={() => setWriting(false)} onSaved={(_, current) => { if (current) setWriting(false); libraryChanged(); }} />
       {steps.length > 0 && (
         <div>
           <p className="label-caption mb-1.5">Tiền đề (cần hiểu trước)</p>

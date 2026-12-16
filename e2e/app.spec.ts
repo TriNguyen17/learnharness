@@ -79,3 +79,39 @@ for (const width of [1300, 760]) {
     await expect(page.getByRole("button", { name: "Nhập ghi chú" })).toBeVisible();
   });
 }
+
+test("a card's late AI feedback or late save never lands in the card opened after it", async ({ page }) => {
+  await page.route("**/api/cards/feedback", async (r) => {
+    await new Promise((x) => setTimeout(x, 1500));
+    await r.fulfill({ json: { ok: false, issues: ["Mặt trước của thẻ A mơ hồ"], front: "A đã sửa", back: "A sau đã sửa" } });
+  });
+  await page.goto("/#/cards");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Viết thẻ" }).first().click();
+  await dialog.getByLabel("Mặt trước").fill("Thẻ A");
+  await dialog.getByLabel("Mặt sau").fill("Sau A");
+  await dialog.getByRole("button", { name: "Nhờ AI góp ý" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Viết thẻ" }).first().click();
+  await dialog.getByLabel("Mặt trước").fill("Thẻ B");
+  await page.waitForTimeout(2000);
+  await expect(dialog.getByText("Mặt trước của thẻ A mơ hồ")).toHaveCount(0);
+  await expect(dialog.getByLabel("Mặt trước")).toHaveValue("Thẻ B");
+
+  // Lưu thẻ B về muộn sau khi đã mở thẻ C: hộp của C vẫn mở, chữ đang viết không mất.
+  await page.route("**/api/cards", async (r) => {
+    if (r.request().method() !== "POST") return r.fallback();
+    await new Promise((x) => setTimeout(x, 1500));
+    await r.fallback();
+  });
+  await dialog.getByLabel("Mặt sau").fill("Sau B");
+  await dialog.getByRole("button", { name: "Lưu thẻ" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Viết thẻ" }).first().click();
+  await dialog.getByLabel("Mặt trước").fill("Thẻ C");
+  await page.waitForTimeout(2000);
+  await expect(dialog.getByLabel("Mặt trước")).toHaveValue("Thẻ C");
+  // Thẻ B vẫn được lưu và hiện trong danh sách.
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Thẻ B")).toBeVisible();
+});
