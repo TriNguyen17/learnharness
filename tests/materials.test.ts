@@ -275,6 +275,19 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   ws["!ref"] = "A1:A1048576";
   XLSX.utils.book_append_sheet(wb, ws, "Dữ liệu");
   expect((await extractText("bang.xlsx", new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer))).truncated).toBe(false);
+  // Hàng trống quanh hàng 20.000: dữ liệu ở hàng 1 và hàng 25.000, hàng sau bị bỏ, nên là bị cắt. Thử xlsx, xls, ods.
+  const sparse = XLSX.utils.book_new();
+  const sp = XLSX.utils.aoa_to_sheet([["đầu"]]);
+  XLSX.utils.sheet_add_aoa(sp, [["cuối"]], { origin: "A25000" });
+  XLSX.utils.book_append_sheet(sparse, sp, "Dữ liệu");
+  for (const t of ["xlsx", "xls", "ods"] as const) {
+    expect((await extractText(`thua.${t}`, new Uint8Array(XLSX.write(sparse, { type: "buffer", bookType: t }) as Buffer))).truncated, t).toBe(true);
+  }
+  // xlsx không ghi thẻ <dimension>: đọc đủ 20.000 hàng thì coi là bị cắt.
+  const nodim = await JSZip.loadAsync(book(25_000));
+  const sheet = Object.keys(nodim.files).find((n) => /worksheets\/sheet1\.xml$/.test(n))!;
+  nodim.file(sheet, (await nodim.file(sheet)!.async("string")).replace(/<dimension[^>]*\/>/, ""));
+  expect((await extractText("khong-dim.xlsx", new Uint8Array(await nodim.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).truncated).toBe(true);
 }, 60_000);
 
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {

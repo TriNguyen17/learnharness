@@ -553,18 +553,28 @@ export function pptText(bytes: Uint8Array): string {
 const SHEET_ROWS = 20_000;
 
 /**
- * Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). cut: có trang
- * dài hơn SHEET_ROWS hàng và đã bị cắt (SheetJS giữ vùng gốc ở "!fullref").
+ * Mỗi trang tính một mục "## tên", mỗi hàng một dòng, các ô cách nhau " | " (giữ đúng vị trí cột, bỏ hàng trống). Chỉ lấy
+ * SHEET_ROWS hàng đầu; cut: có trang dài hơn và đã bị cắt.
  */
 export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
-  // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ.
-  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: SHEET_ROWS, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
-  // Bị cắt khi vùng gốc dài hơn phần đọc và phần đọc đã đầy: vùng khai rộng (A1:A1048576) mà chỉ có 2 hàng thì không mất gì.
-  const cut = wb.SheetNames.some((name) => {
+  // dateNF: ngày theo định dạng mặc định của Excel hiện yyyy-mm-dd (rõ nghĩa), thay vì m/d/yy kiểu Mỹ. Đọc dư một hàng làm mốc:
+  // hàng đó có dữ liệu là bị cắt, kể cả khi file không khai vùng (thiếu <dimension>, SheetJS không có "!fullref").
+  const wb = XLSX.read(Buffer.from(bytes), { type: "buffer", dense: true, sheetRows: SHEET_ROWS + 1, cellHTML: false, cellFormula: false, dateNF: "yyyy-mm-dd" });
+  let cut = false;
+  for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
-    const full = ws["!fullref"];
-    return !!full && XLSX.utils.decode_range(full).e.r >= SHEET_ROWS && (ws["!data"]?.length ?? 0) >= SHEET_ROWS;
-  });
+    const data = ws["!data"];
+    // Vùng gốc (khai trong file) dài hơn phần đọc: bị cắt, kể cả khi quanh hàng SHEET_ROWS toàn hàng trống. Trừ vùng khai tới
+    // hàng cuối của định dạng (A1:A1048576, hay 65536 với xls): thường là khai cho có, chỉ tin hàng mốc.
+    const full = ws["!fullref"] ? XLSX.utils.decode_range(ws["!fullref"]).e.r : -1;
+    if ((data?.length ?? 0) > SHEET_ROWS || (full > SHEET_ROWS && full !== 1_048_575 && full !== 65_535)) cut = true;
+    if (data && data.length > SHEET_ROWS) data.length = SHEET_ROWS;
+    if (ws["!ref"]) {
+      const r = XLSX.utils.decode_range(ws["!ref"]);
+      r.e.r = Math.min(r.e.r, SHEET_ROWS - 1);
+      ws["!ref"] = XLSX.utils.encode_range(r);
+    }
+  }
   return { text: sheetLines(wb), cut };
 }
 
