@@ -13,12 +13,26 @@ import { decodeText } from "./formats";
 // Bảng mã cho Excel 95 trở về trước (chữ lưu theo bảng mã Windows, ví dụ 1258 cho tiếng Việt).
 XLSX.set_cptable(cptable);
 
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Sáu tên cơ bản; trang cũ có khi viết hoa (&AMP; &NBSP;) nên tra không phân biệt hoa thường. */
+const BASIC: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Tên có phân biệt hoa thường (&Agrave; khác &agrave;): chữ Latin-1 (U+00A1…U+00FF theo đúng thứ tự), dấu câu hay gặp, chữ Việt. */
+const NAMED: Record<string, string> = {
+  ...Object.fromEntries((
+    "iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest "
+    + "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig "
+    + "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+  ).split(" ").map((n, i) => [n, String.fromCharCode(0xa1 + i)])),
+  ndash: "–", mdash: "—", hellip: "…", lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„", bull: "•", middot: "·",
+  laquo: "«", raquo: "»", lsaquo: "‹", rsaquo: "›", dagger: "†", Dagger: "‡", permil: "‰", prime: "′", Prime: "″", euro: "€", trade: "™",
+  ensp: " ", emsp: " ", thinsp: " ", minus: "−", larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", rArr: "⇒", hArr: "⇔",
+  le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞",
+  Abreve: "Ă", abreve: "ă", Dstrok: "Đ", dstrok: "đ", Itilde: "Ĩ", itilde: "ĩ", Utilde: "Ũ", utilde: "ũ",
+};
 
-/** Giải mã entity HTML/XML (&amp; &#39; &#x1F600;…). */
+/** Giải mã entity HTML/XML (&amp; &#39; &#x1F600; &agrave;…). */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e: string) => {
+    if (e[0] !== "#") return NAMED[e] ?? BASIC[e.toLowerCase()] ?? m;
     const cp = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
     // Số ngoài dải Unicode (trang viết hỏng) thì để nguyên: String.fromCodePoint sẽ ném lỗi và làm hỏng cả file.
     return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;

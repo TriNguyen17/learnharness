@@ -243,3 +243,11 @@ test("htmlToText stays linear on long space runs, unclosed style/script, table c
   expect(htmlToText("<table><tr><td>a</td><td></td></tr></table>")).toBe("a\n\n");
   expect(htmlToText("<p>Mở <style>không đóng</p>")).toBe("Mở không đóng\n\n");
 });
+
+test("an old HTML page with named entities for Vietnamese letters and punctuation reads as real text, and entity names stay case-sensitive", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>H&agrave;m s&#7889; &ndash; &#273;&#7841;o h&agrave;m&hellip; &ocirc;n</p>")).toBe("Hàm số – đạo hàm… ôn\n\n");
+  expect(htmlToText("<p>&Agrave; &agrave; &yuml; &copy; &frac12; &ldquo;x&rdquo; &abreve;n &dstrok;i &AMP; &LT;</p>")).toBe("À à ÿ © ½ “x” ăn đi & <\n\n");
+  // Tên không có (hay sai hoa thường) thì để nguyên.
+  expect(htmlToText("<p>&AGRAVE; &foo;</p>")).toBe("&AGRAVE; &foo;\n\n");
+});
