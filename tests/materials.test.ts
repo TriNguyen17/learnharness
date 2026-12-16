@@ -378,6 +378,14 @@ test("a Turkish İ (two characters once lowercased) does not shift where comment
   for (const n of [1, 8, 30, 200]) expect(htmlToText(page(n))).toBe(`${"İ".repeat(n)}\n\nBài một.\n\nĐoạn hai.\n\nĐoạn ba.\n\n`);
 });
 
+test("a tag whose quoted values hold many '<' '>' (MathJax 2 data-mathml, iframe srcdoc) is still a tag, not text", async () => {
+  const { htmlToText } = await import("../server/materials");
+  const mathml = `<math xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;>${"<mi>x</mi><mo>+</mo>".repeat(8)}</math>`;
+  expect(htmlToText(`<p>Công thức <span class="MathJax" data-mathml="${mathml}" role="presentation">x+x</span> là tổng.</p>`)).toBe("Công thức x+x là tổng.\n\n");
+  expect(htmlToText(`<p>A<iframe srcdoc="<html>${"<p>trong</p>".repeat(10)}</html>"></iframe>B</p>`)).toBe("AB\n\n");
+  expect(htmlToText(`<p><a title="x" data-content="<ul>${"<li>mục</li>".repeat(9)}</ul>">link</a></p>`)).toBe("link\n\n");
+});
+
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>S = &pi;r&sup2;, &alpha; &beta; &Delta; &Omega; &sigmaf; &omega;</p>")).toBe("S = πr², α β Δ Ω ς ω\n\n");

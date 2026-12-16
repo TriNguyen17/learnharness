@@ -95,37 +95,44 @@ function dropTrailingCells(line: string): string {
   }
 }
 
-/** Số dấu "<" ">" tối đa trong các giá trị có ngoặc của một thẻ; quá thì thẻ đọc theo quy tắc đơn giản (xem tagEnd). */
+/** Số dấu "<" ">" tối đa trong các giá trị có ngoặc của một thẻ, khi công quét uổng của cả trang đã hết (xem tagEnd). */
 const TAG_BRACKETS = 32;
 const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 
 /**
  * Vị trí ngay sau ">" của thẻ bắt đầu ở i (h[i] là "<"); -1 nếu đó không phải thẻ. Ngoặc chỉ mở giá trị khi đứng ngay sau "="
- * (có thể cách bằng khoảng trắng), như trình duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn
- * ngoặc thừa ở chỗ khác (width="10"", title=it's) là ký tự thường. Ngoài ngoặc gặp "<" là không phải thẻ. Ngoặc không đóng, hay
- * quá TAG_BRACKETS dấu "<" ">" trong ngoặc: bỏ qua ngoặc, thẻ dừng ở ">" đầu tiên (như "<[^<>]+>"). Nhờ vậy mỗi lần thử chỉ quét
- * tới vài chục dấu "<" ">" phía sau, nên cả trang chạy tuyến tính dù thẻ hỏng kiểu gì.
+ * (có thể cách bằng khoảng trắng), như trình duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức,
+ * data-mathml của MathJax 2), còn ngoặc thừa ở chỗ khác (width="10"", title=it's) là ký tự thường. Ngoài ngoặc gặp "<" là không
+ * phải thẻ. Ngoặc không đóng: bỏ qua ngoặc, thẻ dừng ở ">" đầu tiên (như "<[^<>]+>").
+ * Thẻ đọc được thì phần đã quét không bị quét lại; chỉ lượt thất bại là quét uổng, và số ký tự quét uổng trừ vào budget (của cả
+ * trang). Hết budget thì quá TAG_BRACKETS dấu "<" ">" trong ngoặc cũng coi như ngoặc không đóng, nên trang hỏng kiểu gì vẫn tuyến tính.
  */
-function tagEnd(h: string, i: number): number {
+function tagEnd(h: string, i: number, budget: { left: number }): number {
+  const cap = budget.left > 0 ? Infinity : TAG_BRACKETS;
   let brackets = 0;
   let afterEq = false;
-  for (let j = i + 1; j < h.length; j++) {
+  let j = i + 1;
+  for (; j < h.length; j++) {
     const c = h.charCodeAt(j);
     if (c === 62) return j + 1; // >
-    if (c === 60) return -1; // <
+    if (c === 60) break; // <
     if ((c === 34 || c === 39) && afterEq) {
       let k = j + 1;
       for (; k < h.length && h.charCodeAt(k) !== c; k++) {
         const x = h.charCodeAt(k);
-        if ((x === 60 || x === 62) && ++brackets > TAG_BRACKETS) break;
+        if ((x === 60 || x === 62) && ++brackets > cap) break;
       }
-      if (k >= h.length || h.charCodeAt(k) !== c) return plainTagEnd(h, i);
+      if (k >= h.length || h.charCodeAt(k) !== c) {
+        budget.left -= k - i;
+        return plainTagEnd(h, i);
+      }
       j = k;
       afterEq = false;
     } else if (c === 61) afterEq = true; // =
     else if (!isSpace(c)) afterEq = false;
   }
-  return plainTagEnd(h, i);
+  budget.left -= j - i;
+  return j < h.length ? -1 : plainTagEnd(h, i);
 }
 function plainTagEnd(h: string, i: number): number {
   for (let j = i + 1; j < h.length; j++) {
@@ -166,6 +173,8 @@ function markup(h: string): string {
     const c = lower.charCodeAt(at + name.length + 2);
     return c === 62 || c === 47 || isSpace(c) ? plainTagEnd(h, at) : -1;
   };
+  // Công quét uổng cho phép của cả trang (xem tagEnd): đủ cho mọi trang đúng chuẩn, vẫn chặn trang hỏng làm chậm theo bình phương.
+  const budget = { left: 4 * h.length };
   const out: string[] = [];
   const text = (from: number, to: number) => out.push(h.slice(from, to).replace(/</g, "&lt;"));
   let from = 0;
@@ -176,12 +185,12 @@ function markup(h: string): string {
     if (h.startsWith("<!--", i)) {
       // "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt.
       const c = h.startsWith(">", i + 4) ? { end: i + 5 } : h.startsWith("->", i + 4) ? { end: i + 6 } : closing("-->", i + 4, (at) => at + 3);
-      end = c ? c.end : tagEnd(h, i);
+      end = c ? c.end : tagEnd(h, i, budget);
     } else {
       const close = h[i + 1] === "/";
       TAG_NAME.lastIndex = i + (close ? 2 : 1);
       const name = TAG_NAME.exec(h)?.[0].toLowerCase();
-      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i);
+      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i, budget);
       if (end >= 0 && name && !close && (name === "script" || name === "style" || name === "head")) {
         const c = closing(`</${name}`, end, closeTagEnd(name));
         if (c) end = c.end;
