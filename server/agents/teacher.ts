@@ -12,14 +12,17 @@ export const MAX_MARKDOWN = 4000;
 export const MIN_QUOTE = 15;
 export const MAX_QUOTES = 3;
 
+/** Chữ ghép hay gặp trong chữ đọc từ PDF. Không dùng NFKC: nó đổi cả chữ số mũ (10² thành 102), trích sai một số vẫn khớp. */
+const LIGATURES: Record<string, string> = { "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st" };
+
 /**
- * Chuẩn hóa để so đoạn trích với tài liệu. Chữ đọc từ PDF hay có chữ ghép (ﬁ), chữ bị ngắt dòng bằng gạch nối, gạch nối mềm,
- * dấu nháy cong, các loại gạch ngang và dấu "…": NFKC tách chữ ghép, "-" ở cuối dòng thì nối hai nửa chữ. Không bỏ dấu
- * tiếng Việt hay chữ số: đoạn trích đổi một chữ số là trích sai.
+ * Chuẩn hóa để so đoạn trích với tài liệu: chữ ghép, gạch nối mềm, dấu nháy cong, các loại gạch ngang, dấu "…", khoảng trắng.
+ * Chữ bị ngắt dòng bằng gạch nối ("deriva-" xuống dòng "tive") được nối lại ở cả hai phía, chỉ khi hai bên gạch là chữ cái:
+ * dấu trừ ở cuối dòng ("f(a+h) -") vẫn giữ. Không bỏ dấu tiếng Việt hay chữ số: đổi một chữ số là trích sai.
  */
 const quoteNorm = (t: string) =>
-  t.normalize("NFKC").replace(/\u00ad/g, "").replace(/-[ \t]*\r?\n\s*/g, "").replace(/[‐‑‒–—―−]/g, "-").replace(/…/g, "...")
-    .replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
+  t.normalize("NFC").replace(/[ﬀ-ﬆ]/g, (c) => LIGATURES[c] ?? c).replace(/\u00ad/g, "").replace(/[‐‑‒–—―−]/g, "-").replace(/…/g, "...")
+    .replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").replace(/(\p{L})- (\p{L})/gu, "$1$2").trim().toLowerCase();
 
 /** Tài liệu chứa nguyên văn đoạn trích (đã chuẩn hóa); null nếu không tài liệu nào có. */
 export function findQuote(materials: RoleContext["materials"], quote: string): string | null {

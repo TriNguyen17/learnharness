@@ -462,4 +462,11 @@ test("quote matching survives what PDF text does: ligatures, words hyphenated ac
   expect(findQuote(m("giá trị từ 1–10 và hơn thế…"), "giá trị từ 1-10 và hơn thế...")).toBe("sach.pdf");
   // Đổi một chữ số vẫn là trích sai.
   expect(findQuote(m("giá trị từ 1–10 và hơn thế"), "giá trị từ 1-11 và hơn thế")).toBeNull();
+  // Model chép chỗ xuống dòng thành dấu cách: vẫn khớp.
+  expect(findQuote(m("the deriva-\ntive of a function at a point"), "the deriva- tive of a function at a point")).toBe("sach.pdf");
+  // Dấu trừ thật ở cuối dòng không bị xóa.
+  expect(findQuote(m("the difference f(a+h) -\nf(a) over h"), "the difference f(a+h) - f(a) over h")).toBe("sach.pdf");
+  // Chữ số mũ không thành chữ số thường: "102" không phải "10²".
+  expect(findQuote(m("giá trị bằng 10² đơn vị diện tích"), "giá trị bằng 102 đơn vị diện tích")).toBeNull();
+  expect(findQuote(m("giá trị bằng 10² đơn vị diện tích"), "giá trị bằng 10² đơn vị diện tích")).toBe("sach.pdf");
 });
