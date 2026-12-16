@@ -19,17 +19,24 @@ export type ReviewItem = {
   activeReviewId: string | null;
 };
 
-/** % đúng trên các câu đã chấm (làm tròn); null nếu không có câu nào được chấm. */
+/**
+ * % đúng (làm tròn) trên các câu dò đã chấm: câu dò là lần tự nhớ lại trước khi được giảng lại. Câu kiểm tra đến ngay sau bài
+ * giảng lại nên dễ đúng; chỉ dùng chúng khi buổi ôn không có câu dò nào được chấm. null nếu không có câu nào được chấm.
+ * Câu đoán trước (predict) là kiểm tra trước khi học, sai là bình thường: không bao giờ tính.
+ */
 export function reviewAccuracy(s: Session): number | null {
-  // Câu đoán trước (predict) là kiểm tra trước khi học, sai là bình thường: không tính vào kết quả ôn.
-  const graded = new Set(s.events.filter((e) => e.type === "question" && (e.role === "probe" || e.role === "check")).map((e) => e.type === "question" ? e.question.id : ""));
-  let n = 0, right = 0;
-  for (const e of s.events) {
-    if (e.type !== "answer" || e.correct === null || !graded.has(e.answer.questionId)) continue;
-    n++;
-    if (e.correct) right++;
-  }
-  return n ? Math.round((right / n) * 100) : null;
+  const role = new Map<string, string>();
+  for (const e of s.events) if (e.type === "question") role.set(e.question.id, e.role);
+  const score = (r: string) => {
+    let n = 0, right = 0;
+    for (const e of s.events) {
+      if (e.type !== "answer" || e.correct === null || role.get(e.answer.questionId) !== r) continue;
+      n++;
+      if (e.correct) right++;
+    }
+    return n ? Math.round((right / n) * 100) : null;
+  };
+  return score("probe") ?? score("check");
 }
 
 const addDays = (iso: string, d: number) => new Date(Date.parse(iso) + d * 86_400_000).toISOString();
