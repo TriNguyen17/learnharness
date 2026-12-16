@@ -1244,6 +1244,23 @@ test("the missing-heading warning stays on every later sync until the heading is
   expect((await t.graph.load()).claims.find((c) => c.id === A.id)!.userNote).toBe("ghi chú viết tiếp");
 });
 
+test("a note deleted while it was missing its notes heading is no longer reported as missing the heading", async () => {
+  const t = await setup();
+  const s = makeSession({ id: "sess01", title: "Đạo hàm", kind: "learn", phase: "done" });
+  await t.sync.exportSession(s);
+  await t.sync.pull();
+  const sdir = join(t.vault, "LearnHarness", "Buổi học");
+  const spath = join(sdir, (await readdir(sdir))[0]);
+  await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ý riêng\n"));
+  await edit(spath, (x) => x.replace("## Ghi chú của tôi\n", "Ghi chú:\n"));
+  const gone = (st: { errors: string[] }) => st.errors.filter((e) => e.includes("không thấy tiêu đề")).length;
+  expect(gone(await t.sync.pull())).toBe(2);
+  await rm(await t.pathOf(A.id));
+  await rm(spath);
+  expect(gone(await t.sync.pull())).toBe(0);
+  expect(gone(await t.sync.pull())).toBe(0);
+});
+
 test("emptying the part under the notes heading still deletes the notes", async () => {
   const t = await setup();
   await edit(await t.pathOf(A.id), (x) => x.replace("## Ghi chú của tôi\n", "## Ghi chú của tôi\nvẽ cát tuyến\n"));

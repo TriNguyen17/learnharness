@@ -4,8 +4,8 @@
 // liên kết Tiền đề/Dẫn tới và phần "Ghi chú của tôi". Note bị xóa thì chờ người học xác nhận trong app.
 // Vault trên ổ Windows (/mnt/c) không có inotify, nên app quét định kỳ và chỉ đọc file có mtime đổi.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { conclusionsOf, inferenceKey, inferencesOf, premisesOf, removeClaims, type Claim, type Edge } from "../shared/graph";
 import type { Calibration, LearnerProfile, Session } from "../shared/schemas";
@@ -317,7 +317,12 @@ export class ObsidianSync implements Exporter {
         errors.push(`Không đọc được vault: ${(e as Error).message}`);
       }
       // Note mất tiêu đề ghi chú: báo ở mọi lượt (không chỉ lượt note vừa đổi), để người học không viết tiếp mà app không đọc.
-      for (const e of [...Object.values(st.claims), ...Object.values(st.sessions)]) if (e.headingGone) errors.push(notesHeadingGone(e.file));
+      // Note đã bị xóa khỏi vault thì thôi báo: không còn gì để thêm tiêu đề vào.
+      const flagged = [
+        ...Object.values(st.claims).filter((e) => e.headingGone).map((e) => join(vault, DIR, KNOWLEDGE, e.file)),
+        ...Object.values(st.sessions).filter((e) => e.headingGone).map((e) => join(vault, DIR, SESSIONS, e.file)),
+      ];
+      for (const p of flagged) if (await stat(p).then(() => true, () => false)) errors.push(notesHeadingGone(basename(p)));
       st.lastSync = this.now();
       st.errors = errors;
       await this.save(st);
