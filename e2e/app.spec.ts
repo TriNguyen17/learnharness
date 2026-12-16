@@ -42,3 +42,19 @@ test("'Báo sai' on a lecture is sent with a note, shown as reported, and still 
   await page.reload();
   await expect(page.locator("article").filter({ hasText: "Độ dốc của đường thẳng là tỉ số" }).getByText("Đã báo sai")).toBeVisible();
 });
+
+test("the voice window fits the small Chrome window the desktop app opens (460×360), message and buttons included", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = class {
+      onresult: ((e: unknown) => void) | null = null;
+      start() { setTimeout(() => this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "đạo hàm của x bình phương" }], { isFinal: false })] }), 100); }
+      stop() {}
+    };
+  });
+  await page.setViewportSize({ width: 460, height: 360 });
+  const { id } = await (await request.post("/api/voice")).json();
+  await page.goto(`/#/voice/${id}`);
+  await expect(page.getByText("đạo hàm của x bình phương")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(460);
+  await expect(page.getByRole("button", { name: "Gửi" })).toBeInViewport({ ratio: 1 });
+});

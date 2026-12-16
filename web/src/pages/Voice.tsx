@@ -122,7 +122,7 @@ export function VoicePage({ id }: { id: string }) {
   }, [listening, final, error]);
 
   return (
-    <div className="flex h-screen flex-col items-center justify-center gap-5 px-6 text-center">
+    <div data-voice className="flex h-screen flex-col items-center justify-center gap-5 px-6 text-center">
       <div className="flex items-center gap-2 text-xs text-faint"><Logo className="size-4" />LearnHarness</div>
       <button type="button" onClick={() => (listening ? rec.current?.stop() : start())} aria-label={listening ? "Dừng nghe" : "Nói lại"}
         className={cn("relative flex size-20 cursor-pointer items-center justify-center rounded-full border transition-colors",
