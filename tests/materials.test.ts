@@ -290,6 +290,12 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect((await extractText("khong-dim.xlsx", new Uint8Array(await nodim.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).truncated).toBe(true);
 }, 60_000);
 
+test("an OpenDocument sheet whose rows all end in repeated cells keeps those columns (LibreOffice writes 8, 8, 8 as one cell repeated 3 times)", async () => {
+  const row = (name: string, n: number) => `<table:table-row><table:table-cell office:value-type="string"><text:p>${name}</text:p></table:table-cell><table:table-cell table:number-columns-repeated="3" office:value-type="float" office:value="${n}"><text:p>${n}</text:p></table:table-cell></table:table-row>`;
+  const fods = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Diem">${row("An", 8)}${row("Bình", 7)}</table:table></office:spreadsheet></office:body></office:document>`;
+  expect((await extractText("diem.fods", new TextEncoder().encode(fods))).text).toBe("## Diem\nAn | 8 | 8 | 8\nBình | 7 | 7 | 7");
+});
+
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();

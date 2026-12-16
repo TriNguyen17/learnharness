@@ -656,6 +656,8 @@ export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
     if (ws["!ref"]) {
       const r = XLSX.utils.decode_range(ws["!ref"]);
       r.e.r = Math.min(r.e.r, SHEET_ROWS - 1);
+      // ODS: SheetJS điền đủ ô lặp (number-columns-repeated) nhưng chỉ tính ô đầu vào vùng, nên nới vùng theo dữ liệu thật.
+      for (const row of data ?? []) if (row && row.length - 1 > r.e.c) r.e.c = row.length - 1;
       ws["!ref"] = XLSX.utils.encode_range(r);
     }
   }
