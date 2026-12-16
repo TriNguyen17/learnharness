@@ -85,13 +85,23 @@ export class WhisperTranscriber implements Transcriber {
     if (gpu) env.LD_LIBRARY_PATH = [cudaLibDir(this.dataDir), process.env.LD_LIBRARY_PATH].filter(Boolean).join(":");
     const proc = fork(fileURLToPath(new URL("./whisper-worker.ts", import.meta.url)), [], { env, stdio: ["ignore", "inherit", "inherit", "ipc"] });
     const w: Worker = { proc, gpu, exited: false };
-    proc.on("exit", () => {
+    const gone = () => {
       w.exited = true;
       if (this.worker === w) this.worker = null;
+    };
+    proc.on("exit", gone);
+    // Không chạy được tiến trình con, hay gửi vào kênh IPC đã đóng: Node phát "error"; không ai nghe thì cả server dừng.
+    // Job đang chờ bị báo lỗi (ask), lần sau tạo tiến trình mới.
+    proc.on("error", (e) => {
+      console.error("Tiến trình chép lời lỗi:", e.message);
+      gone();
+      proc.kill("SIGKILL");
     });
     this.worker = w;
     const dir = modelsDir(this.dataDir);
     const init: WorkerIn = { type: "init", model: `${dir}/${WHISPER_MODEL.file}`, vad: `${dir}/${VAD_MODEL.file}`, gpu, threads: THREADS };
+    // Nạp mô hình cũng có thể treo (driver GPU, ổ đĩa): quá STALL_MS thì dừng tiến trình con, như khi chép lời.
+    const stall = setTimeout(() => proc.kill("SIGKILL"), STALL_MS);
     try {
       const ready = await this.ask(w, init, null, (m) => (m.type === "ready" ? m : undefined), signal);
       w.gpu = ready.gpu;
@@ -106,6 +116,8 @@ export class WhisperTranscriber implements Transcriber {
       console.error("Khởi động chép lời bằng GPU lỗi, chuyển sang CPU:", (e as Error).message);
       this.gpuBroken = true;
       return this.start(signal);
+    } finally {
+      clearTimeout(stall);
     }
   }
 
@@ -135,6 +147,7 @@ export class WhisperTranscriber implements Transcriber {
       const done = () => {
         w.proc.off("message", onMsg);
         w.proc.off("exit", onExit);
+        w.proc.off("error", onError);
         signal?.removeEventListener("abort", onAbort);
       };
       const onMsg = (m: WorkerOut) => {
@@ -153,6 +166,10 @@ export class WhisperTranscriber implements Transcriber {
         done();
         reject(new Error(`bộ chép lời dừng đột ngột (${sig ?? `mã ${code}`})`));
       };
+      const onError = (e: Error) => {
+        done();
+        reject(new Error(`bộ chép lời lỗi: ${e.message}`));
+      };
       // Hủy: bảo tiến trình con dừng; nó vẫn trả kết quả dở (aborted), lúc đó nơi gọi thấy signal đã hủy và ném lỗi.
       const onAbort = () => {
         if (msg.type === "transcribe") w.proc.send({ type: "stop", id: msg.id } satisfies WorkerIn);
@@ -163,6 +180,7 @@ export class WhisperTranscriber implements Transcriber {
       };
       w.proc.on("message", onMsg);
       w.proc.on("exit", onExit);
+      w.proc.on("error", onError);
       signal?.addEventListener("abort", onAbort, { once: true });
       if (w.exited) return onExit(null, null);
       w.proc.send(msg);
