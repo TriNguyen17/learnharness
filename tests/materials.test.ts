@@ -290,6 +290,25 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect((await extractText("khong-dim.xlsx", new Uint8Array(await nodim.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).truncated).toBe(true);
 }, 60_000);
 
+test("a table row with a wide gap of empty cells before its last cell is read in linear time (spreadsheet, Word XML)", async () => {
+  const XLSX = await import("xlsx");
+  // Ô ở cột A và cột cuối XFD: giữa là 16.382 ô trống.
+  const ws = XLSX.utils.aoa_to_sheet([["Đầu"]]);
+  for (let r = 1; r <= 10; r++) Object.assign(ws, { [`A${r}`]: { t: "s", v: `Hàng ${r}` }, [`XFD${r}`]: { t: "s", v: "cuối" } });
+  ws["!ref"] = "A1:XFD10";
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Rộng");
+  const xlsx = new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const tc = (t = "") => `<w:tc>${t && `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`}</w:tc>`;
+  const row = `<w:tr>${tc("đầu")}${"<w:tc></w:tc>".repeat(16_382)}${tc("cuối")}</w:tr>`;
+  const word = `<?xml version="1.0"?><?mso-application progid="Word.Document"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:body><w:tbl>${row.repeat(10)}</w:tbl></w:body></w:wordDocument>`;
+  const gap = " | ".repeat(16_382);
+  const t = Date.now();
+  expect((await extractText("rong.xlsx", xlsx)).text.split("\n")[1]).toBe(`Hàng 1${gap} | cuối`);
+  expect((await extractText("rong.xml", enc(word))).text.split("\n")[0]).toBe(`đầu${gap} | cuối`);
+  expect(Date.now() - t).toBeLessThan(2000);
+}, 120_000);
+
 test("an OpenDocument sheet whose rows all end in repeated cells keeps those columns (LibreOffice writes 8, 8, 8 as one cell repeated 3 times)", async () => {
   const row = (name: string, n: number) => `<table:table-row><table:table-cell office:value-type="string"><text:p>${name}</text:p></table:table-cell><table:table-cell table:number-columns-repeated="3" office:value-type="float" office:value="${n}"><text:p>${n}</text:p></table:table-cell></table:table-row>`;
   const fods = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Diem">${row("An", 8)}${row("Bình", 7)}</table:table></office:spreadsheet></office:body></office:document>`;

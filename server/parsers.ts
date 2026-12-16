@@ -85,7 +85,10 @@ function replaceBlocks(html: string, open: RegExp, close: (tag: string) => RegEx
   return out.join("");
 }
 
-/** Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô (regex /( \| ?)+$/ chạy theo bình phương với dòng có hàng vạn ô trống). */
+/**
+ * Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô. Regex /( \| ?)+$/ chạy theo bình phương khi giữa dòng có hàng vạn ô trống
+ * rồi mới tới ô có chữ (ô lạc ở cột XFD: 0,8 giây mỗi hàng).
+ */
 function dropTrailingCells(line: string): string {
   let end = line.length;
   for (;;) {
@@ -228,7 +231,7 @@ export function htmlToText(html: string): string {
 
 /** Gọn dấu cách quanh " | ", bỏ ô trống ở cuối hàng và khoảng trắng đầu, cuối mỗi dòng. */
 const tidyRows = (s: string) =>
-  s.replace(/[ \t]+\| /g, " | ").replace(/( \| ?)+$/gm, "").split("\n").map((l) => l.trim()).join("\n");
+  s.replace(/[ \t]+\| /g, " | ").split("\n").map((l) => dropTrailingCells(l).trim()).join("\n");
 
 // ——— PDF, Word ———
 
@@ -669,7 +672,7 @@ function sheetLines(wb: XLSX.WorkBook): string {
   return wb.SheetNames.map((name) => {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false, defval: "" });
     const lines = rows
-      .map((r) => r.map((c) => String(c ?? "").replace(/\s+/g, " ").trim()).join(" | ").replace(/( \| ?)+$/, "").trim())
+      .map((r) => dropTrailingCells(r.map((c) => String(c ?? "").replace(/\s+/g, " ").trim()).join(" | ")).trim())
       .filter((l) => l.replace(/[\s|]/g, ""));
     return lines.length ? `## ${name}\n${lines.join("\n")}` : "";
   }).filter(Boolean).join("\n\n");
