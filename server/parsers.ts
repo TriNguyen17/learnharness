@@ -670,9 +670,11 @@ export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
 
 function sheetLines(wb: XLSX.WorkBook): string {
   return wb.SheetNames.map((name) => {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false, defval: "" });
+    // Không defval: ô trống thành lỗ trong mảng, nên hàng chỉ dài tới ô có chữ cuối cùng. defval: "" tạo đủ ô trống theo bề
+    // rộng của cả trang cho mọi hàng: một hàng kẻ kín 16.384 cột (hay một ô lạc ở cột XFD) với 20.000 hàng là 327 triệu ô.
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false });
     const lines = rows
-      .map((r) => dropTrailingCells(r.map((c) => String(c ?? "").replace(/\s+/g, " ").trim()).join(" | ")).trim())
+      .map((r) => dropTrailingCells(Array.from(r, (c) => String(c ?? "").replace(/\s+/g, " ").trim()).join(" | ")).trim())
       .filter((l) => l.replace(/[\s|]/g, ""));
     return lines.length ? `## ${name}\n${lines.join("\n")}` : "";
   }).filter(Boolean).join("\n\n");

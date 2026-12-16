@@ -315,6 +315,30 @@ test("an OpenDocument sheet whose rows all end in repeated cells keeps those col
   expect((await extractText("diem.fods", new TextEncoder().encode(fods))).text).toBe("## Diem\nAn | 8 | 8 | 8\nBình | 7 | 7 | 7");
 });
 
+test("a sheet with one row filled across all 16,384 columns, or one stray cell in column XFD, does not pad every other row to that width", async () => {
+  const XLSX = await import("xlsx");
+  // ODS: LibreOffice ghi hàng kẻ "-" kín chiều ngang thành một ô lặp 16.384 lần (file thật 83 KB đã làm server hết bộ nhớ).
+  const cell = (v: string, n = 1) => `<table:table-cell${n > 1 ? ` table:number-columns-repeated="${n}"` : ""} office:value-type="string"><text:p>${v}</text:p></table:table-cell>`;
+  const body = `<table:table-row>${cell("-", 16_384)}</table:table-row>${Array.from({ length: 3000 }, (_, i) => `<table:table-row>${cell(`Hàng ${i}`)}${cell("a")}${cell("b")}</table:table-row>`).join("")}`;
+  const fods = enc(`<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Kẻ">${body}</table:table></office:spreadsheet></office:body></office:document>`);
+  let t = Date.now();
+  const ods = (await extractText("ke.fods", fods)).text.split("\n");
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect([ods[1].split(" | ").length, ods[2], ods.length]).toEqual([16_384, "Hàng 0 | a | b", 3002]);
+  // xlsx: một ô lạc ở XFD1 làm vùng của trang rộng 16.384 cột. Ô thêm thẳng vào XML: XLSX.write duyệt trọn vùng, mất cả chục giây.
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: 4000 }, (_, i) => [`Hàng ${i}`])), "Lạc");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  expect(sheet).toContain('ref="A1:A4000"');
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A4000"', 'ref="A1:XFD4000"').replace("</row>", '<c r="XFD1" t="inlineStr"><is><t>lạc</t></is></c></row>'));
+  const xlsx = await z.generateAsync({ type: "uint8array" });
+  t = Date.now();
+  const lines = (await extractText("lac.xlsx", xlsx)).text.split("\n");
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect([lines[1], lines[2], lines.length]).toEqual([`Hàng 0${" | ".repeat(16_383)}lạc`, "Hàng 1", 4001]);
+}, 120_000);
+
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
