@@ -101,3 +101,14 @@ test("R40b NEW-10: the activity chart's days follow the local calendar across a 
     process.env.TZ = old;
   }
 });
+
+test("review: after the app restarts (ticket missing) the voice window keeps unsent text and says it must be copied; the app cancelling still closes it", async () => {
+  const { afterPoll } = await import("../web/src/pages/Voice");
+  expect(afterPoll("pending", 0, "câu vừa nói")).toBeNull();
+  expect(afterPoll(null, 2, "câu vừa nói")).toBeNull();
+  expect(afterPoll(null, 3, "câu vừa nói")).toMatch(/Mất kết nối/);
+  expect(afterPoll(null, 3, "")).toBe("close");
+  expect(afterPoll("missing", 0, "câu vừa nói")).toMatch(/Chép chữ/);
+  expect(afterPoll("missing", 0, "")).toBe("close");
+  expect(afterPoll("cancelled", 0, "câu vừa nói")).toBe("close");
+});

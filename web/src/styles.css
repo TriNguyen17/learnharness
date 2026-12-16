@@ -84,6 +84,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Cửa sổ giọng nói là cửa sổ Chrome nhỏ (460×360), không theo chiều rộng tối thiểu của app. */
+html:has([data-voice]),
+html:has([data-voice]) body {
+  min-width: 0;
+}
+
 ::selection {
   background: #d2a85b55;
   color: var(--color-bright);

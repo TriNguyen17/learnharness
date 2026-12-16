@@ -14,6 +14,20 @@ type Rec = {
 const post = (id: string, text: string | null) =>
   fetch(`/api/voice/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
 
+const LOST = "Phiên nghe đã hết (app vừa khởi động lại hoặc chờ quá lâu), không gửi về app được nữa. Chép chữ dưới đây rồi dán vào app, hoặc Hủy để bỏ.";
+
+/**
+ * Sau một lần hỏi trạng thái phiên nghe (status null: không gọi được server, fails lần liền): null là nghe tiếp, "close" là
+ * đóng cửa sổ, còn lại là lời báo: tắt micro nhưng giữ cửa sổ và chữ chưa gửi. App chủ động hủy thì vẫn đóng.
+ */
+export function afterPoll(status: string | null, fails: number, text: string): string | null {
+  const over = status ? status === "cancelled" || status === "missing" : fails >= 3;
+  if (!over) return null;
+  if (!text || status === "cancelled") return "close";
+  // Vé chỉ ở trong bộ nhớ server: "missing" là server đã khởi động lại hay vé hết hạn, gửi lại cũng 404.
+  return status ? LOST : "Mất kết nối với app. Chữ vẫn còn ở đây: bấm Gửi khi app chạy lại, hoặc Hủy để bỏ.";
+}
+
 /**
  * Cửa sổ Chrome nhỏ mà app desktop mở khi bấm mic: nghe tiếng Việt, gửi chữ về app rồi tự đóng.
  * Chrome nhận giọng nói bằng máy chủ của Google.
@@ -35,10 +49,10 @@ export function VoicePage({ id }: { id: string }) {
     sent.current = true;
     rec.current?.stop();
     // Gửi chữ không được (server bận, mất kết nối): giữ cửa sổ và chữ để bấm Gửi lại, không đóng mất câu vừa nói.
-    const ok = await post(id, value).then((r) => r.ok, () => false);
-    if (!ok && value !== null) {
+    const res = await post(id, value).then((r) => r.status, () => 0);
+    if (res !== 200 && value !== null) {
       sent.current = false;
-      setError("Chưa gửi được chữ về app. Bấm Gửi để thử lại.");
+      setError(res === 404 ? LOST : "Chưa gửi được chữ về app. Bấm Gửi để thử lại.");
       return;
     }
     window.close();
@@ -85,15 +99,10 @@ export function VoicePage({ id }: { id: string }) {
       if (sent.current) return;
       const r = await fetch(`/api/voice/${id}/state`).then((x) => (x.ok ? (x.json() as Promise<{ status: string }>) : null), () => null).catch(() => null);
       fails = r ? 0 : fails + 1;
-      const over = r ? r.status === "cancelled" || r.status === "missing" : fails >= 3;
-      if (over && !sent.current) {
+      const next = afterPoll(r?.status ?? null, fails, textRef.current);
+      if (next && !sent.current) {
         rec.current?.stop();
-        // Mất kết nối mà còn chữ chưa gửi: tắt micro nhưng giữ cửa sổ và chữ, để gửi lại khi app chạy lại (app chủ động hủy
-        // phiên nghe thì vẫn đóng).
-        if (!r && textRef.current) {
-          setError("Mất kết nối với app. Chữ vẫn còn ở đây: bấm Gửi khi app chạy lại, hoặc Hủy để bỏ.");
-          return;
-        }
+        if (next !== "close") return setError(next);
         sent.current = true;
         window.close();
       }
@@ -113,7 +122,7 @@ export function VoicePage({ id }: { id: string }) {
   }, [listening, final, error]);
 
   return (
-    <div className="flex h-screen flex-col items-center justify-center gap-5 px-6 text-center">
+    <div data-voice className="flex h-screen flex-col items-center justify-center gap-5 px-6 text-center">
       <div className="flex items-center gap-2 text-xs text-faint"><Logo className="size-4" />LearnHarness</div>
       <button type="button" onClick={() => (listening ? rec.current?.stop() : start())} aria-label={listening ? "Dừng nghe" : "Nói lại"}
         className={cn("relative flex size-20 cursor-pointer items-center justify-center rounded-full border transition-colors",
@@ -124,6 +133,8 @@ export function VoicePage({ id }: { id: string }) {
       <p className={cn("min-h-12 max-w-[40ch] text-[15px] leading-relaxed", text ? "text-bright" : "text-muted")}>
         {error ?? (text || (listening ? "Đang nghe, bạn nói đi…" : "Bấm mic để nói"))}
       </p>
+      {/* Đang báo lỗi thì chữ vẫn hiện, để gửi lại hay chép tay. */}
+      {error && text && <p className="max-w-[40ch] select-all text-[15px] leading-relaxed text-bright">{text}</p>}
       <div className="flex gap-2">
         <Button variant="ghost" onClick={() => void finish(null)}><X />Hủy</Button>
         <Button variant="primary" disabled={!text} onClick={() => void finish(text)}><Send />Gửi</Button>
