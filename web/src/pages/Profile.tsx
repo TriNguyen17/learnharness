@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Textarea } from "../components/ui/field";
 import { CONFIDENCE, DIMENSION } from "../labels";
 import { Experiments } from "../components/Experiments";
-import { go, useLeaveGuard } from "../router";
+import { confirmLeave, goApproved, useLeaveGuard } from "../router";
 
 function CalibrationCard({ c }: { c: Calibration }) {
   const needMore = `Cần ít nhất ${MIN_CALIBRATION} câu đã chấm để nhận xét.`;
@@ -105,11 +105,14 @@ export function Profile() {
   }, []);
 
   const interview = async () => {
+    // Hỏi trước khi tạo buổi phỏng vấn: hỏi lúc chuyển trang thì buổi đã tạo rồi, bấm Hủy vẫn thừa một buổi.
+    if (!(await confirmLeave())) return;
     setBusy("interview");
     try {
-      go(`/s/${(await api.startInterview()).id}`);
+      goApproved(`/s/${(await api.startInterview()).id}`);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
       setBusy(null);
     }
   };

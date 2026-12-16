@@ -52,6 +52,21 @@ export function useLeaveGuard(dirty: boolean, message: string) {
   }, [dirty, message]);
 }
 
+/** Lần chuyển trang kế tiếp đã được người học đồng ý: không hỏi lại. */
+let approved = false;
+
+/**
+ * Trước một việc sẽ rời trang (tạo buổi học mới rồi chuyển sang đó): còn thay đổi chưa lưu thì hỏi trước. true: không có gì để
+ * mất, hoặc người học đồng ý bỏ; khi đó chuyển trang bằng goApproved. Chặn vẫn giữ, phòng việc kia lỗi và người học ở lại trang.
+ */
+export function confirmLeave(): Promise<boolean> {
+  return leaveGuard ? askConfirm(leaveGuard.message, { confirmLabel: "Rời trang" }) : Promise.resolve(true);
+}
+export const goApproved = (path: string) => {
+  approved = true;
+  window.location.hash = path;
+};
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseHash(window.location.hash));
   useEffect(() => {
@@ -60,18 +75,15 @@ export function useRoute(): Route {
       const next = window.location.hash;
       if (next === current) return;
       const g = leaveGuard;
-      if (!g) {
+      if (!g || approved) {
+        approved = false;
         current = next;
         setRoute(parseHash(next));
         return;
       }
       // Ở lại trang cũ (thay địa chỉ, không thêm mục lịch sử) rồi mới hỏi; đồng ý thì đi tiếp.
       history.replaceState(null, "", current || "#/");
-      void askConfirm(g.message, { confirmLabel: "Rời trang" }).then((ok) => {
-        if (!ok) return;
-        if (leaveGuard === g) leaveGuard = null;
-        window.location.hash = next;
-      });
+      void askConfirm(g.message, { confirmLabel: "Rời trang" }).then((ok) => { if (ok) goApproved(next); });
     };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);

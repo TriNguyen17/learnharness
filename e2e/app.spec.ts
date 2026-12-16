@@ -229,3 +229,24 @@ test("in a window narrower than 1100px the Settings save bar spans the full widt
   const bar = save.locator("xpath=ancestor::div[contains(@class,'fixed')][1]");
   await expect.poll(async () => (await bar.boundingBox())?.x).toBe(0);
 });
+
+test("with unsaved profile edits, 'Phỏng vấn lại' asks before starting an interview; 'Hủy' starts nothing and leaves saving possible", async ({ page }) => {
+  let interviews = 0;
+  const profile = { version: 1, updatedAt: "2026-12-10T00:00:00.000Z", interviewSessionId: null, summary: "Học bằng ví dụ.", traits: [], teachingAdjustments: ["Dùng ví dụ cụ thể"], experiments: [], adaptedAt: null };
+  await page.route("**/api/profile", (r) => (r.request().method() === "GET"
+    ? r.fulfill({ json: { profile, calibration: { answered: 0, avgConfidence: null, accuracy: null, gap: null } } })
+    : r.fulfill({ json: { ...profile, teachingAdjustments: ["Dùng ví dụ cụ thể", "Hỏi lại sau mỗi bước"], updatedAt: "2026-12-16T00:00:00.000Z" } })));
+  await page.route("**/api/profile/interview", (r) => { interviews++; return r.fulfill({ status: 500, json: { error: "không nên gọi" } }); });
+  await page.goto("/#/profile");
+  const adjust = page.getByRole("textbox").nth(1);
+  await adjust.fill("Dùng ví dụ cụ thể\nHỏi lại sau mỗi bước");
+  await page.getByRole("button", { name: "Phỏng vấn lại" }).click();
+  await expect(page.getByText("Hồ sơ có thay đổi chưa lưu", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Hủy" }).click();
+  expect(interviews).toBe(0);
+  await expect(page).toHaveURL(/#\/profile$/);
+  const save = page.getByRole("button", { name: "Lưu chỉnh sửa" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Đã lưu", { exact: true })).toBeVisible();
+});
