@@ -141,26 +141,39 @@ const tidyRows = (s: string) =>
 export async function pdfText(bytes: Uint8Array): Promise<string> {
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
   const pages = (await unpdfText(pdf, { mergePages: false })).text;
-  // Lớp chữ chỉ có dấu chìm của app scan hay số trang: coi như không có chữ, để nơi gọi đọc ảnh trang như bản scan.
-  if (stampOnly(pages)) return "";
+  // Gần hết các trang chỉ có dấu chìm của app scan hay số trang: coi như không có chữ, để nơi gọi đọc ảnh trang như bản scan.
+  if (looksScanned(ownPageTexts(pages))) return "";
   // Gộp các trang như unpdf (mergePages: true).
   const text = pages.join("\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n");
   const outline = await pdfOutline(pdf).catch(() => "");
   return outline && text.trim() ? withOutline(outline, text) : text;
 }
 
+/** Chữ riêng của từng trang PDF (xem ownPageTexts); trang scan là "". */
+export async function pdfOwnPages(bytes: Uint8Array): Promise<string[]> {
+  return ownPageTexts((await unpdfText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: false })).text);
+}
+
+/** Dòng số trang, hay dòng dấu chìm của app scan điện thoại ("Scanned by CamScanner", "Scanned with Adobe Scan"…). */
+const STAMP_LINE = /^[ \t]*(?:\d{1,4}|(?:scanned|digitized) (?:by|with|using)\b.{0,60}|.{0,40}\b(?:camscanner|adobe scan|microsoft lens|office lens|genius scan|scanbot|vflat)\b.{0,40})[ \t]*$/gimu;
+
 /**
- * PDF scan mà mỗi trang chỉ có số trang, hay gần như mọi trang cùng một dòng ngắn ("Scanned by CamScanner"): phần chữ thật nằm
- * trong ảnh. Bỏ chữ số khi so để "… 1", "… 2" vẫn tính là cùng một dòng.
+ * Chữ riêng của từng trang: bỏ dòng số trang và dấu chìm quen thuộc (STAMP_LINE), và dòng ngắn lặp lại ở gần như mọi trang (từ 3
+ * trang, 90% số trang; bỏ chữ số khi so để "… 1", "… 2" vẫn là một dòng). Trang chỉ có những thứ đó là "": chữ thật nằm trong ảnh.
  */
-function stampOnly(pages: string[]): boolean {
-  if (pages.length < 3) return false;
-  const norm = pages.map((p) => p.replace(/[\d\s]+/g, " ").trim().toLowerCase());
-  if (norm.every((p) => p === "")) return pages.some((p) => p.trim() !== "");
+function ownPageTexts(pages: string[]): string[] {
+  const own = pages.map((p) => p.replace(STAMP_LINE, "").trim());
+  if (pages.length < 3) return own;
+  const norm = own.map((p) => p.replace(/[\d\s]+/g, " ").trim().toLowerCase());
   const counts = new Map<string, number>();
-  for (const p of norm) counts.set(p, (counts.get(p) ?? 0) + 1);
-  const [top, n] = [...counts].sort((a, b) => b[1] - a[1])[0];
-  return top !== "" && top.length <= 80 && n >= 0.9 * pages.length;
+  for (const p of norm) if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const [top, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+  return top && top.length <= 80 && n >= 0.9 * pages.length ? own.map((p, i) => (norm[i] === top ? "" : p)) : own;
+}
+
+/** Bản scan: từ 3/4 số trang trở lên không có chữ riêng (bìa đánh máy và vài trang có chữ không đổi điều đó). */
+function looksScanned(own: string[]): boolean {
+  return own.length > 0 && own.filter((t) => !t).length >= 0.75 * own.length;
 }
 
 type OutlineItem = { title: string; items?: OutlineItem[] };
