@@ -190,8 +190,9 @@ function markup(h: string): string {
       const close = h[i + 1] === "/";
       TAG_NAME.lastIndex = i + (close ? 2 : 1);
       const name = TAG_NAME.exec(h)?.[0].toLowerCase();
-      // Thẻ đóng hỏng (</>, </ p>) bỏ tới ">" kế tiếp như "<!…>" và "<?…>", như trình duyệt.
-      if (name || close || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i, budget);
+      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i, budget);
+      // Thẻ đóng hỏng (</>, </ p>) bỏ tới đúng ">" đầu tiên, kể cả ">" sau =", như trình duyệt: nó không có thuộc tính.
+      else if (close) end = plainTagEnd(h, i);
       if (end >= 0 && name && !close && (name === "script" || name === "style" || name === "head")) {
         const c = closing(`</${name}`, end, closeTagEnd(name));
         if (c) end = c.end;

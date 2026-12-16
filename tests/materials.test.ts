@@ -403,6 +403,8 @@ test("a broken closing tag (</>, </ p>) is dropped like in a browser, not shown 
   const { htmlToText } = await import("../server/materials");
   expect(htmlToText("<p>a</>b</ p>c</p>")).toBe("abc\n\n");
   expect(htmlToText("<p>cuối </")).toBe("cuối </");
+  // Như trình duyệt, thẻ đóng hỏng dừng ở ">" đầu tiên, kể cả ">" nằm sau =" (không coi đó là ngoặc của thuộc tính).
+  expect(htmlToText('<p>x </ y="1 > 0 đoạn một</p><p>đoạn hai</p><a href="u">link</a><p>cuối</p>')).toBe("x  0 đoạn một\n\nđoạn hai\n\nlinkcuối\n\n");
 });
 
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
