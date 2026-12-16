@@ -274,6 +274,20 @@ test("an old mark in the middle of a step with no claim yet: the extractor must 
   expect(extractor.apply(c, withB as never).extraction?.claims[1]).toMatchObject({ nodeId: "b", eventId: "eb", evidence: { correct: 0, total: 1 } });
 });
 
+test("a claim for an answer-only step does not stand in for a new lecture: the new lecture still needs its own claim", () => {
+  // Mốc bản cũ tại câu kiểm tra b (chưa có mệnh đề b); trong phần ghi có câu trả lời của b và bài giảng mới của c.
+  const s = makeSession({
+    id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a", "b", "c"], plan: threeNodes, graphedThrough: "qb",
+    events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), ev.ex("eb", "b"), ev.q("qb", "b", "cb"), ev.a("ab", "cb", false),
+      ev.ex("ec", "c"), ev.q("qc", "c", "cc"), ev.a("ac", "cc", true)],
+  });
+  const c = ctx(s, [claim("wa", "Mệnh đề a đã ghi", null, { sources: [{ sessionId: "s1", nodeId: "a", eventId: "ea" }] })]);
+  const onlyB = { claims: [{ key: "k2", text: "Mệnh đề B", kind: "fact" as const, nodeId: "b" }], same: [], inferences: [] };
+  expect(extractor.check(c, onlyB as never).join()).toContain("bước có bài giảng");
+  const both = { ...onlyB, claims: [...onlyB.claims, { key: "k3", text: "Mệnh đề C", kind: "fact" as const, nodeId: "c" }] };
+  expect(extractor.check(c, both as never)).toEqual([]);
+});
+
 test("after everything was written mid-lesson, the closing extraction may add no new claim", () => {
   const s = makeSession({ id: "s1", phase: "done", currentNodeId: null, completedNodeIds: ["a"], plan: threeNodes, graphedThrough: "aa",
     events: [ev.ex("ea", "a"), ev.q("qa", "a", "ca"), ev.a("aa", "ca", true), { id: "f1", at: "t", type: "finish", feedback: "Làm tốt", gaps: [], nextSteps: [] }] });

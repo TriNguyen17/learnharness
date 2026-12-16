@@ -85,6 +85,8 @@ export class ContextBuilder {
     // Đã rút một phần giữa buổi: mệnh đề đã ghi của chính buổi này cũng đứng đầu, để lần rút sau nối vào thay vì ghi lại.
     const fromRoot = graph.claims.filter((c) => c.sources.some((x) => (s.reviewOf && x.sessionId === s.reviewOf) || (s.graphedThrough && x.sessionId === s.id)));
     const seen = new Set(fromRoot.map((c) => c.id));
-    return [...fromRoot, ...relatedClaims(graph, query, subjectOf(s), 60).filter((c) => !seen.has(c.id))].slice(0, 60);
+    // Không cắt mệnh đề của chính buổi (và buổi gốc): extractor dựa vào danh sách này để biết bước nào đã có mệnh đề, thiếu
+    // một mệnh đề là bị bắt ghi lại thành mệnh đề trùng. Chỉ cắt phần mệnh đề liên quan khác.
+    return [...fromRoot, ...relatedClaims(graph, query, subjectOf(s), 60).filter((c) => !seen.has(c.id)).slice(0, Math.max(0, 60 - fromRoot.length))];
   }
 }
