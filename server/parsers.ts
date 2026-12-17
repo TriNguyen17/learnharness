@@ -85,7 +85,10 @@ function replaceBlocks(html: string, open: RegExp, close: (tag: string) => RegEx
   return out.join("");
 }
 
-/** Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô (regex /( \| ?)+$/ chạy theo bình phương với dòng có hàng vạn ô trống). */
+/**
+ * Bỏ các ô trống " | " ở cuối dòng, đi lùi từng ô. Regex /( \| ?)+$/ chạy theo bình phương khi giữa dòng có hàng vạn ô trống
+ * rồi mới tới ô có chữ (ô lạc ở cột XFD: 0,8 giây mỗi hàng).
+ */
 function dropTrailingCells(line: string): string {
   let end = line.length;
   for (;;) {
@@ -95,37 +98,44 @@ function dropTrailingCells(line: string): string {
   }
 }
 
-/** Số dấu "<" ">" tối đa trong các giá trị có ngoặc của một thẻ; quá thì thẻ đọc theo quy tắc đơn giản (xem tagEnd). */
+/** Số dấu "<" ">" tối đa trong các giá trị có ngoặc của một thẻ, khi công quét uổng của cả trang đã hết (xem tagEnd). */
 const TAG_BRACKETS = 32;
 const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 
 /**
  * Vị trí ngay sau ">" của thẻ bắt đầu ở i (h[i] là "<"); -1 nếu đó không phải thẻ. Ngoặc chỉ mở giá trị khi đứng ngay sau "="
- * (có thể cách bằng khoảng trắng), như trình duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức), còn
- * ngoặc thừa ở chỗ khác (width="10"", title=it's) là ký tự thường. Ngoài ngoặc gặp "<" là không phải thẻ. Ngoặc không đóng, hay
- * quá TAG_BRACKETS dấu "<" ">" trong ngoặc: bỏ qua ngoặc, thẻ dừng ở ">" đầu tiên (như "<[^<>]+>"). Nhờ vậy mỗi lần thử chỉ quét
- * tới vài chục dấu "<" ">" phía sau, nên cả trang chạy tuyến tính dù thẻ hỏng kiểu gì.
+ * (có thể cách bằng khoảng trắng), như trình duyệt: giá trị trong ngoặc được chứa "<" và ">" (alt="a<b" của ảnh công thức,
+ * data-mathml của MathJax 2), còn ngoặc thừa ở chỗ khác (width="10"", title=it's) là ký tự thường. Ngoài ngoặc gặp "<" là không
+ * phải thẻ. Ngoặc không đóng: bỏ qua ngoặc, thẻ dừng ở ">" đầu tiên (như "<[^<>]+>").
+ * Thẻ đọc được thì phần đã quét không bị quét lại; chỉ lượt thất bại là quét uổng, và số ký tự quét uổng trừ vào budget (của cả
+ * trang). Hết budget thì quá TAG_BRACKETS dấu "<" ">" trong ngoặc cũng coi như ngoặc không đóng, nên trang hỏng kiểu gì vẫn tuyến tính.
  */
-function tagEnd(h: string, i: number): number {
+function tagEnd(h: string, i: number, budget: { left: number }): number {
+  const cap = budget.left > 0 ? Infinity : TAG_BRACKETS;
   let brackets = 0;
   let afterEq = false;
-  for (let j = i + 1; j < h.length; j++) {
+  let j = i + 1;
+  for (; j < h.length; j++) {
     const c = h.charCodeAt(j);
     if (c === 62) return j + 1; // >
-    if (c === 60) return -1; // <
+    if (c === 60) break; // <
     if ((c === 34 || c === 39) && afterEq) {
       let k = j + 1;
       for (; k < h.length && h.charCodeAt(k) !== c; k++) {
         const x = h.charCodeAt(k);
-        if ((x === 60 || x === 62) && ++brackets > TAG_BRACKETS) break;
+        if ((x === 60 || x === 62) && ++brackets > cap) break;
       }
-      if (k >= h.length || h.charCodeAt(k) !== c) return plainTagEnd(h, i);
+      if (k >= h.length || h.charCodeAt(k) !== c) {
+        budget.left -= k - i;
+        return plainTagEnd(h, i);
+      }
       j = k;
       afterEq = false;
     } else if (c === 61) afterEq = true; // =
     else if (!isSpace(c)) afterEq = false;
   }
-  return plainTagEnd(h, i);
+  budget.left -= j - i;
+  return j < h.length ? -1 : plainTagEnd(h, i);
 }
 function plainTagEnd(h: string, i: number): number {
   for (let j = i + 1; j < h.length; j++) {
@@ -145,7 +155,8 @@ const TAG_NAME = /[A-Za-z][\w:-]*/y;
  * bỏ phần mở, giữ chữ phía sau. Vị trí đóng tìm được (hay "không còn") được nhớ, nên không tìm lại từ đầu cho mỗi lần mở.
  */
 function markup(h: string): string {
-  const lower = h.toLowerCase();
+  // Chỉ hạ A–Z (tên thẻ chỉ có các chữ đó): toLowerCase đổi "İ" thành 2 ký tự, làm lệch mọi vị trí dùng để cắt h.
+  const lower = h.replace(/[A-Z]+/g, (s) => s.toLowerCase());
   const found = new Map<string, { at: number; end: number } | null>();
   const closing = (key: string, from: number, end: (at: number) => number): { at: number; end: number } | null => {
     const known = found.get(key);
@@ -165,6 +176,8 @@ function markup(h: string): string {
     const c = lower.charCodeAt(at + name.length + 2);
     return c === 62 || c === 47 || isSpace(c) ? plainTagEnd(h, at) : -1;
   };
+  // Công quét uổng cho phép của cả trang (xem tagEnd): đủ cho mọi trang đúng chuẩn, vẫn chặn trang hỏng làm chậm theo bình phương.
+  const budget = { left: 4 * h.length };
   const out: string[] = [];
   const text = (from: number, to: number) => out.push(h.slice(from, to).replace(/</g, "&lt;"));
   let from = 0;
@@ -175,12 +188,14 @@ function markup(h: string): string {
     if (h.startsWith("<!--", i)) {
       // "<!-->" và "<!--->" là chú thích rỗng, như trình duyệt.
       const c = h.startsWith(">", i + 4) ? { end: i + 5 } : h.startsWith("->", i + 4) ? { end: i + 6 } : closing("-->", i + 4, (at) => at + 3);
-      end = c ? c.end : tagEnd(h, i);
+      end = c ? c.end : tagEnd(h, i, budget);
     } else {
       const close = h[i + 1] === "/";
       TAG_NAME.lastIndex = i + (close ? 2 : 1);
       const name = TAG_NAME.exec(h)?.[0].toLowerCase();
-      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i);
+      if (name || h[i + 1] === "!" || h[i + 1] === "?") end = tagEnd(h, i, budget);
+      // Thẻ đóng hỏng (</>, </ p>) bỏ tới đúng ">" đầu tiên, kể cả ">" sau =", như trình duyệt: nó không có thuộc tính.
+      else if (close) end = plainTagEnd(h, i);
       if (end >= 0 && name && !close && (name === "script" || name === "style" || name === "head")) {
         const c = closing(`</${name}`, end, closeTagEnd(name));
         if (c) end = c.end;
@@ -216,7 +231,7 @@ export function htmlToText(html: string): string {
 
 /** Gọn dấu cách quanh " | ", bỏ ô trống ở cuối hàng và khoảng trắng đầu, cuối mỗi dòng. */
 const tidyRows = (s: string) =>
-  s.replace(/[ \t]+\| /g, " | ").replace(/( \| ?)+$/gm, "").split("\n").map((l) => l.trim()).join("\n");
+  s.replace(/[ \t]+\| /g, " | ").split("\n").map((l) => dropTrailingCells(l).trim()).join("\n");
 
 // ——— PDF, Word ———
 
@@ -645,18 +660,37 @@ export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
     if (ws["!ref"]) {
       const r = XLSX.utils.decode_range(ws["!ref"]);
       r.e.r = Math.min(r.e.r, SHEET_ROWS - 1);
+      // ODS: SheetJS điền đủ ô lặp (number-columns-repeated) nhưng chỉ tính ô đầu vào vùng, nên nới vùng theo dữ liệu thật.
+      for (const row of data ?? []) if (row && row.length - 1 > r.e.c) r.e.c = row.length - 1;
       ws["!ref"] = XLSX.utils.encode_range(r);
     }
   }
   return { text: sheetLines(wb), cut };
 }
 
+/**
+ * Nối các ô của một hàng bằng " | ". Ô không có chữ được bỏ qua, nên khoảng trống từ 200 ô viết gọn thành " | … | ":
+ * ô lạc ở cột XFD trên nhiều hàng làm mỗi hàng dài 49.000 ký tự, ăn hết trần chữ hoặc làm hết bộ nhớ.
+ */
+function rowText(r: unknown[]): string {
+  let out = "";
+  let last = -1;
+  r.forEach((c, i) => {
+    const t = String(c ?? "").replace(/\s+/g, " ").trim();
+    if (!t) return; // forEach chỉ bỏ qua lỗ; công thức trả về "" hay ô chỉ có dấu cách cũng là ô trống
+    const n = last < 0 ? i : i - last; // số " | " đứng trước ô này
+    out += (n > 200 ? " | … | " : " | ".repeat(n)) + t;
+    last = i;
+  });
+  return out;
+}
+
 function sheetLines(wb: XLSX.WorkBook): string {
   return wb.SheetNames.map((name) => {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false, defval: "" });
-    const lines = rows
-      .map((r) => r.map((c) => String(c ?? "").replace(/\s+/g, " ").trim()).join(" | ").replace(/( \| ?)+$/, "").trim())
-      .filter((l) => l.replace(/[\s|]/g, ""));
+    // Không defval: ô trống thành lỗ trong mảng, nên hàng chỉ dài tới ô có chữ cuối cùng. defval: "" tạo đủ ô trống theo bề
+    // rộng của cả trang cho mọi hàng: một hàng kẻ kín 16.384 cột (hay một ô lạc ở cột XFD) với 20.000 hàng là 327 triệu ô.
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, blankrows: false });
+    const lines = rows.map((r) => dropTrailingCells(rowText(r)).trim()).filter((l) => l.replace(/[\s|]/g, ""));
     return lines.length ? `## ${name}\n${lines.join("\n")}` : "";
   }).filter(Boolean).join("\n\n");
 }

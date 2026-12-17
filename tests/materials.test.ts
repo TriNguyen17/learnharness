@@ -290,6 +290,90 @@ test("a spreadsheet longer than the 20,000 rows read is marked truncated; one th
   expect((await extractText("khong-dim.xlsx", new Uint8Array(await nodim.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).truncated).toBe(true);
 }, 60_000);
 
+test("a table row with a wide gap of empty cells before its last cell is read in linear time (spreadsheet, Word XML)", async () => {
+  const XLSX = await import("xlsx");
+  // Ô ở cột A và cột cuối XFD: giữa là 16.382 ô trống.
+  const ws = XLSX.utils.aoa_to_sheet([["Đầu"]]);
+  for (let r = 1; r <= 10; r++) Object.assign(ws, { [`A${r}`]: { t: "s", v: `Hàng ${r}` }, [`XFD${r}`]: { t: "s", v: "cuối" } });
+  ws["!ref"] = "A1:XFD10";
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Rộng");
+  const xlsx = new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const tc = (t = "") => `<w:tc>${t && `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`}</w:tc>`;
+  const row = `<w:tr>${tc("đầu")}${"<w:tc></w:tc>".repeat(16_382)}${tc("cuối")}</w:tr>`;
+  const word = `<?xml version="1.0"?><?mso-application progid="Word.Document"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:body><w:tbl>${row.repeat(10)}</w:tbl></w:body></w:wordDocument>`;
+  const gap = " | ".repeat(16_382);
+  const t = Date.now();
+  expect((await extractText("rong.xlsx", xlsx)).text.split("\n")[1]).toBe("Hàng 1 | … | cuối");
+  expect((await extractText("rong.xml", enc(word))).text.split("\n")[0]).toBe(`đầu${gap} | cuối`);
+  expect(Date.now() - t).toBeLessThan(2000);
+}, 120_000);
+
+test("an OpenDocument sheet whose rows all end in repeated cells keeps those columns (LibreOffice writes 8, 8, 8 as one cell repeated 3 times)", async () => {
+  const row = (name: string, n: number) => `<table:table-row><table:table-cell office:value-type="string"><text:p>${name}</text:p></table:table-cell><table:table-cell table:number-columns-repeated="3" office:value-type="float" office:value="${n}"><text:p>${n}</text:p></table:table-cell></table:table-row>`;
+  const fods = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Diem">${row("An", 8)}${row("Bình", 7)}</table:table></office:spreadsheet></office:body></office:document>`;
+  expect((await extractText("diem.fods", new TextEncoder().encode(fods))).text).toBe("## Diem\nAn | 8 | 8 | 8\nBình | 7 | 7 | 7");
+});
+
+test("a sheet with one row filled across all 16,384 columns, or one stray cell in column XFD, does not pad every other row to that width", async () => {
+  const XLSX = await import("xlsx");
+  // ODS: LibreOffice ghi hàng kẻ "-" kín chiều ngang thành một ô lặp 16.384 lần (file thật 83 KB đã làm server hết bộ nhớ).
+  const cell = (v: string, n = 1) => `<table:table-cell${n > 1 ? ` table:number-columns-repeated="${n}"` : ""} office:value-type="string"><text:p>${v}</text:p></table:table-cell>`;
+  const body = `<table:table-row>${cell("-", 16_384)}</table:table-row>${Array.from({ length: 3000 }, (_, i) => `<table:table-row>${cell(`Hàng ${i}`)}${cell("a")}${cell("b")}</table:table-row>`).join("")}`;
+  const fods = enc(`<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Kẻ">${body}</table:table></office:spreadsheet></office:body></office:document>`);
+  let t = Date.now();
+  const ods = (await extractText("ke.fods", fods)).text.split("\n");
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect([ods[1].split(" | ").length, ods[2], ods.length]).toEqual([16_384, "Hàng 0 | a | b", 3002]);
+  // xlsx: một ô lạc ở XFD1 làm vùng của trang rộng 16.384 cột. Ô thêm thẳng vào XML: XLSX.write duyệt trọn vùng, mất cả chục giây.
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: 4000 }, (_, i) => [`Hàng ${i}`])), "Lạc");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  expect(sheet).toContain('ref="A1:A4000"');
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A4000"', 'ref="A1:XFD4000"').replace("</row>", '<c r="XFD1" t="inlineStr"><is><t>lạc</t></is></c></row>'));
+  const xlsx = await z.generateAsync({ type: "uint8array" });
+  t = Date.now();
+  const lines = (await extractText("lac.xlsx", xlsx)).text.split("\n");
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect([lines[1], lines[2], lines.length]).toEqual(["Hàng 0 | … | lạc", "Hàng 1", 4001]);
+}, 120_000);
+
+test("stray cells in column XFD on many rows do not fill the text limit with empty cells; a short gap keeps every cell", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(Array.from({ length: 20_000 }, (_, i) => [`Hàng ${i}`])), "Lạc");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  // Ô lạc ở XFD trên mỗi hàng thứ 100 (200 hàng), và ô ở cột E trên hàng 2: khoảng trống 3 ô giữ nguyên.
+  let n = 0;
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A20000"', 'ref="A1:XFD20000"').replace(/<\/row>/g, (m) => {
+    n++;
+    return n === 2 ? '<c r="E2" t="inlineStr"><is><t>e</t></is></c></row>' : n % 100 === 1 ? `<c r="XFD${n}" t="inlineStr"><is><t>lạc</t></is></c></row>` : m;
+  }));
+  const r = await extractText("lac-nhieu.xlsx", await z.generateAsync({ type: "uint8array" }));
+  const lines = r.text.split("\n");
+  expect([r.truncated, lines.length, lines[1], lines[2], lines[20_000]]).toEqual([false, 20_001, "Hàng 0 | … | lạc", "Hàng 1 |  |  |  | e", "Hàng 19999"]);
+}, 120_000);
+
+test("a formula that returns \"\" counts as an empty cell: no stray | … lines, and a long run of them is still shortened", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Tên"], ["An"], ["Bình"]]), "Công");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  // Cột Tổng (IP, cột 250) là =IF(...;"";...) kéo sẵn xuống hàng 4 chưa có người; hàng 3 có 365 ô công thức rỗng trước ô NC.
+  const empty = (ref: string) => `<c r="${ref}" t="str"><f>""</f><v></v></c>`;
+  let n = 0;
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A3"', 'ref="A1:NC4"').replace(/<\/row>/g, () => {
+    n++;
+    if (n === 3) return `${Array.from({ length: 365 }, (_, i) => empty(XLSX.utils.encode_cell({ r: 2, c: i + 1 }))).join("")}<c r="NC3" t="inlineStr"><is><t>z</t></is></c></row>`;
+    return `${empty(`IP${n}`)}</row>`;
+  }).replace("</sheetData>", `<row r="4">${empty("IP4")}</row></sheetData>`));
+  const r = await extractText("cong.xlsx", await z.generateAsync({ type: "uint8array" }));
+  expect(r.text).toBe("## Công\nTên\nAn\nBình | … | z");
+});
+
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
@@ -318,6 +402,23 @@ test("a real spreadsheet that unpacks past the 100 MB archive limit is still rea
   const pivot = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
   pivot.file("xl/pivotCache/pivotCacheRecords1.xml", " ".repeat(60 * 1024 * 1024), { compression: "DEFLATE" });
   expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
+  // SheetJS tìm bảng chuỗi theo [Content_Types].xml, không theo tên: bảng chuỗi giấu ở phần được miễn vẫn chịu trần 50 MB.
+  for (const hidden of ["xl/model/item.data", "content.xml", "xl/media/s.bin"]) {
+    const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx", bookSST: true }) as Buffer);
+    const types = (await z.file("[Content_Types].xml")!.async("string")).replace("/xl/sharedStrings.xml", `/${hidden}`);
+    expect(types).toContain(hidden);
+    z.file("[Content_Types].xml", types);
+    z.file(hidden, `${await z.file("xl/sharedStrings.xml")!.async("string")}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
+    z.remove("xl/sharedStrings.xml");
+    await expect(extractText("giau.xlsx", new Uint8Array(await z.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).rejects.toThrow("quá nhiều chữ");
+  }
+  // Dữ liệu Power Pivot (xl/model/item.data) SheetJS cũng không đọc.
+  pivot.file("xl/model/item.data", new Uint8Array(60 * 1024 * 1024), { compression: "DEFLATE" });
+  expect((await extractText("pivot.xlsx", new Uint8Array(await pivot.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
+  // ODS để cả bảng trong content.xml ở gốc, như trang tính của xlsx: chỉ chịu trần tổng 200 MB.
+  const ods = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "ods" }) as Buffer);
+  ods.file("content.xml", `${await ods.file("content.xml")?.async("string") ?? ""}${" ".repeat(60 * 1024 * 1024)}`, { compression: "DEFLATE" });
+  expect((await extractText("bang.ods", new Uint8Array(await ods.generateAsync({ type: "uint8array", compression: "DEFLATE" })))).text).toContain("Ô đầu");
 }, 120_000);
 
 test("htmlToText recognises tags whose quoted attributes contain '<' or '>', and drops HTML comments, still in linear time", async () => {
@@ -371,6 +472,28 @@ test("a comment that mentions <script> or <style> without closing it drops nothi
   expect(Date.now() - t).toBeLessThan(2000);
   expect(htmlToText(`<a ${"b".repeat(9_000_000)}`).length).toBeGreaterThan(8_000_000);
 }, 30_000);
+
+test("a Turkish İ (two characters once lowercased) does not shift where comments and scripts are cut", async () => {
+  const { htmlToText } = await import("../server/materials");
+  const page = (n: number) => `<p>${"İ".repeat(n)}</p><!-- menu --><p>Bài một.</p><script>var a=1;</script><p>Đoạn hai.</p><script>goi(ma);</script><p>Đoạn ba.</p>`;
+  for (const n of [1, 8, 30, 200]) expect(htmlToText(page(n))).toBe(`${"İ".repeat(n)}\n\nBài một.\n\nĐoạn hai.\n\nĐoạn ba.\n\n`);
+});
+
+test("a tag whose quoted values hold many '<' '>' (MathJax 2 data-mathml, iframe srcdoc) is still a tag, not text", async () => {
+  const { htmlToText } = await import("../server/materials");
+  const mathml = `<math xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;>${"<mi>x</mi><mo>+</mo>".repeat(8)}</math>`;
+  expect(htmlToText(`<p>Công thức <span class="MathJax" data-mathml="${mathml}" role="presentation">x+x</span> là tổng.</p>`)).toBe("Công thức x+x là tổng.\n\n");
+  expect(htmlToText(`<p>A<iframe srcdoc="<html>${"<p>trong</p>".repeat(10)}</html>"></iframe>B</p>`)).toBe("AB\n\n");
+  expect(htmlToText(`<p><a title="x" data-content="<ul>${"<li>mục</li>".repeat(9)}</ul>">link</a></p>`)).toBe("link\n\n");
+});
+
+test("a broken closing tag (</>, </ p>) is dropped like in a browser, not shown as text", async () => {
+  const { htmlToText } = await import("../server/materials");
+  expect(htmlToText("<p>a</>b</ p>c</p>")).toBe("abc\n\n");
+  expect(htmlToText("<p>cuối </")).toBe("cuối </");
+  // Như trình duyệt, thẻ đóng hỏng dừng ở ">" đầu tiên, kể cả ">" nằm sau =" (không coi đó là ngoặc của thuộc tính).
+  expect(htmlToText('<p>x </ y="1 > 0 đoạn một</p><p>đoạn hai</p><a href="u">link</a><p>cuối</p>')).toBe("x  0 đoạn một\n\nđoạn hai\n\nlinkcuối\n\n");
+});
 
 test("an old math page's named entities for Greek letters and math symbols decode: &pi;r&sup2; reads as πr²", async () => {
   const { htmlToText } = await import("../server/materials");

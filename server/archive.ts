@@ -16,8 +16,10 @@ export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
  * Bảng tính (xlsx, ods…) nén rất tốt, nên file thật cũng hay bung ra quá 100 MB; SheetJS chỉ đọc 20.000 hàng đầu. Đo: bảng
  * số tốn khoảng 4–5 MB RAM mỗi MB giải nén (160 MB: 0,7 GB, 2,2 giây). Bảng nhiều chữ tốn hơn nhiều, vì SheetJS đọc trọn bảng
  * chuỗi dùng chung (sharedStrings.xml) dù chỉ lấy 20.000 hàng: khoảng 14 MB RAM mỗi MB (95 MB: 1,4 GB, 6 giây), nên phần đó có
- * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây). Trần đó áp cho mọi phần trừ trang tính, hình và những phần SheetJS không đọc (pivot, đối tượng nhúng, biểu đồ): .xlsb để bảng
- * chuỗi ở sharedStrings.bin, và file có thể đặt tên phần khác (SheetJS tìm theo kiểu nội dung, không theo tên).
+ * trần riêng MAX_SHARED_STRINGS_BYTES (khoảng 0,7 GB, 2,6 giây). Trần đó áp cho mọi phần trừ trang tính (cả content.xml của
+ * ODS, chứa trọn bảng), hình và những phần SheetJS không đọc (pivot, Power Pivot, đối tượng nhúng, biểu đồ): .xlsb để bảng
+ * chuỗi ở sharedStrings.bin, và file có thể đặt tên phần khác (SheetJS tìm theo kiểu nội dung, không theo tên). Phần khai là
+ * bảng chuỗi trong [Content_Types].xml luôn chịu trần đó, dù tên được miễn.
  */
 export const MAX_SHEET_BYTES = 200 * 1024 * 1024;
 export const MAX_SHARED_STRINGS_BYTES = 50 * 1024 * 1024;
@@ -115,13 +117,24 @@ export async function openZip(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES): Pro
  * Kiểm cỡ giải nén thật của cả zip (đếm, không giữ dữ liệu) trước khi đưa cho thư viện tự mở zip (mammoth, SheetJS): các
  * thư viện đó giải nén trọn mọi phần vào bộ nhớ.
  */
-export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES, part?: { except: RegExp; max: number; why: string }): Promise<void> {
+export async function checkZipSize(bytes: Uint8Array, total = MAX_ARCHIVE_BYTES, part?: { except: RegExp; types: RegExp; max: number; why: string }): Promise<void> {
   const zip = await JSZip.loadAsync(bytes);
+  const key = (name: string) => name.toLowerCase().replace(/\\/g, "/").replace(/^\//, "");
+  // Thư viện tìm phần theo kiểu khai trong [Content_Types].xml, không theo tên: phần khai kiểu `types` luôn chịu trần riêng,
+  // dù tên nằm trong `except` (chống giấu bảng chuỗi ở xl/model/ hay content.xml).
+  const ct = part && zip.file(/^\[content_types\]\.xml$/i)[0];
+  const declared = new Set<string>();
+  if (part && ct) {
+    for (const [tag] of new TextDecoder().decode((await inflate(ct, 1024 * 1024)).data).matchAll(/<(?:\w+:)?Override\b[^>]*>/g)) {
+      const name = /PartName\s*=\s*["']([^"']*)/.exec(tag)?.[1];
+      if (name && part.types.test(tag)) declared.add(key(name));
+    }
+  }
   let used = 0;
   for (const f of Object.values(zip.files)) {
     if (f.dir) continue;
     // Trần riêng (part) cho mọi phần trừ `except`; vượt thì báo lý do dễ hiểu (why) kèm tên phần.
-    const own = part && !part.except.test(f.name) ? part.max : Infinity;
+    const own = part && (!part.except.test(f.name) || declared.has(key(f.name))) ? part.max : Infinity;
     const max = Math.min(total - used, own);
     used += (await inflate(f, max, false).catch((e) => {
       if (!(e instanceof TooBig)) throw e;
