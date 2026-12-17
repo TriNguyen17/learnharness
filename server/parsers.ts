@@ -669,16 +669,17 @@ export function sheetText(bytes: Uint8Array): { text: string; cut: boolean } {
 }
 
 /**
- * Nối các ô của một hàng bằng " | ". forEach bỏ qua lỗ (ô trống), nên khoảng trống dài hơn 200 ô viết gọn thành " | … | ":
+ * Nối các ô của một hàng bằng " | ". Ô không có chữ được bỏ qua, nên khoảng trống từ 200 ô viết gọn thành " | … | ":
  * ô lạc ở cột XFD trên nhiều hàng làm mỗi hàng dài 49.000 ký tự, ăn hết trần chữ hoặc làm hết bộ nhớ.
  */
 function rowText(r: unknown[]): string {
   let out = "";
   let last = -1;
   r.forEach((c, i) => {
+    const t = String(c ?? "").replace(/\s+/g, " ").trim();
+    if (!t) return; // forEach chỉ bỏ qua lỗ; công thức trả về "" hay ô chỉ có dấu cách cũng là ô trống
     const n = last < 0 ? i : i - last; // số " | " đứng trước ô này
-    out += n > 200 ? " | … | " : " | ".repeat(n);
-    out += String(c ?? "").replace(/\s+/g, " ").trim();
+    out += (n > 200 ? " | … | " : " | ".repeat(n)) + t;
     last = i;
   });
   return out;

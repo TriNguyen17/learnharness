@@ -356,6 +356,24 @@ test("stray cells in column XFD on many rows do not fill the text limit with emp
   expect([r.truncated, lines.length, lines[1], lines[2], lines[20_000]]).toEqual([false, 20_001, "Hàng 0 | … | lạc", "Hàng 1 |  |  |  | e", "Hàng 19999"]);
 }, 120_000);
 
+test("a formula that returns \"\" counts as an empty cell: no stray | … lines, and a long run of them is still shortened", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Tên"], ["An"], ["Bình"]]), "Công");
+  const z = await JSZip.loadAsync(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
+  const sheet = await z.file("xl/worksheets/sheet1.xml")!.async("string");
+  // Cột Tổng (IP, cột 250) là =IF(...;"";...) kéo sẵn xuống hàng 4 chưa có người; hàng 3 có 365 ô công thức rỗng trước ô NC.
+  const empty = (ref: string) => `<c r="${ref}" t="str"><f>""</f><v></v></c>`;
+  let n = 0;
+  z.file("xl/worksheets/sheet1.xml", sheet.replace('ref="A1:A3"', 'ref="A1:NC4"').replace(/<\/row>/g, () => {
+    n++;
+    if (n === 3) return `${Array.from({ length: 365 }, (_, i) => empty(XLSX.utils.encode_cell({ r: 2, c: i + 1 }))).join("")}<c r="NC3" t="inlineStr"><is><t>z</t></is></c></row>`;
+    return `${empty(`IP${n}`)}</row>`;
+  }).replace("</sheetData>", `<row r="4">${empty("IP4")}</row></sheetData>`));
+  const r = await extractText("cong.xlsx", await z.generateAsync({ type: "uint8array" }));
+  expect(r.text).toBe("## Công\nTên\nAn\nBình | … | z");
+});
+
 test("a real spreadsheet that unpacks past the 100 MB archive limit is still read (sheets have their own 200 MB limit); a bigger one is refused", async () => {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
